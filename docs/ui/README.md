@@ -17,7 +17,18 @@ Design canvas (owner access): https://claude.ai/artifact/6coyAjYh8aLCLoxGya3SWu
 
 Open the design canvas link above to see the screens rendered. The `.dc.html` sources here are the authoritative copy.
 
-## How to use the sources
+## Pending: iteration 1b (version 0.1, F-001)
+Screens and states needed before F-001 (authentication and users) is implemented. They reuse the iteration 1 tokens and the app shell from `source/Main.dc.html`. Behaviour is specified in `docs/specs.md` (F-001 acceptance criteria).
+
+| Screen / state | Contents |
+|---|---|
+| Login states | Invalid credentials error (one generic message), MFA code step after a correct password, placement of the lockout notice, session-expired notice |
+| MFA enrollment | QR code, manual key, confirm-code field; "required for admins" variant that blocks the rest of the app until done |
+| Password change | Forced change after a temporary password (blocks the rest of the app), and voluntary change from the user menu |
+| User menu | In the shell header: profile, change password, MFA, theme switch (dark / light), logout |
+| Users admin (Admin) | Users list with global role, MFA and status (active, disabled, locked); create user, showing the temporary password once; actions: disable / enable, reset password, reset MFA, unlock, change role, with confirmations |
+| Audit log (Admin) | Optional in this iteration: filterable list of audit events |
+
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.
 - Product name: **whisker**, always lowercase in the UI wordmark. Use the SVGs in `docs/brand/` for the logo and favicon; do not redraw them.
