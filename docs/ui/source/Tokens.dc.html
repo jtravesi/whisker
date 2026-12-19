@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Design tokens</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{text-decoration:none}
+</style>
+</helmet>
+<div style="width:1440px;min-height:900px;box-sizing:border-box;padding:40px;background:#0A0D12;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:24px">
+<div style="display:flex;flex-direction:column;gap:6px"><h1 style="margin:0;font-size:28px;font-weight:700;color:#E6EBF2">Design tokens</h1><p style="margin:0;font-size:14px;color:#9BA6B5">Palette: Periwinkle. Dark is the default theme; light is optional per user. Low severity uses teal so it is never confused with the brand colour. Severity is always shown with its label, never by colour alone.</p></div>
+<div style="display:flex;flex-wrap:wrap;gap:24px"><section style="flex:1 1 560px;min-width:0;box-sizing:border-box;padding:28px;border-radius:14px;background:#0D1117;border:1px solid #232B37;display:flex;flex-direction:column;gap:22px">
+<h2 style="margin:0;font-size:18px;font-weight:700;color:#E6EBF2">Dark (default)</h2>
+<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px"><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#0D1117;border:1px solid #232B37"></div><span style="font-size:12px;color:#E6EBF2;font-weight:600">bg</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#9BA6B5">#0D1117</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#121820;border:1px solid #232B37"></div><span style="font-size:12px;color:#E6EBF2;font-weight:600">surface</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#9BA6B5">#121820</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#232B37;border:1px solid #232B37"></div><span style="font-size:12px;color:#E6EBF2;font-weight:600">border</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#9BA6B5">#232B37</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#E6EBF2;border:1px solid #232B37"></div><span style="font-size:12px;color:#E6EBF2;font-weight:600">text</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#9BA6B5">#E6EBF2</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#9BA6B5;border:1px solid #232B37"></div><span style="font-size:12px;color:#E6EBF2;font-weight:600">muted</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#9BA6B5">#9BA6B5</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#A5B4FC;border:1px solid #232B37"></div><span style="font-size:12px;color:#E6EBF2;font-weight:600">accent</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#9BA6B5">#A5B4FC</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#B9C4FF;border:1px solid #232B37"></div><span style="font-size:12px;color:#E6EBF2;font-weight:600">link</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#9BA6B5">#B9C4FF</span></div></div>
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:12px;font-weight:600;color:#9BA6B5;text-transform:uppercase;letter-spacing:.04em">Severity</span><div style="display:flex;gap:8px;flex-wrap:wrap"><span style="padding:4px 10px;border-radius:999px;background:#3A1621;color:#FF9AAE;font-size:12px;font-weight:600">Critical</span><span style="padding:4px 10px;border-radius:999px;background:#3A2414;color:#FFB27F;font-size:12px;font-weight:600">High</span><span style="padding:4px 10px;border-radius:999px;background:#352E12;color:#F5D67E;font-size:12px;font-weight:600">Medium</span><span style="padding:4px 10px;border-radius:999px;background:#0F2A2E;color:#7FDCEB;font-size:12px;font-weight:600">Low</span><span style="padding:4px 10px;border-radius:999px;background:#1C222B;color:#C2CAD5;font-size:12px;font-weight:600">Info</span></div></div>
+<div style="padding:18px;border-radius:10px;background:#121820;border:1px solid #232B37;display:flex;flex-direction:column;gap:8px">
+<span style="font-size:26px;font-weight:700;color:#E6EBF2">Findings</span>
+<span style="font-size:14px;color:#E6EBF2">Body text, 14 px Inter. <a href="#" style="color:#B9C4FF">A link</a></span>
+<span style="font-size:13px;color:#9BA6B5">Secondary text, 13 px</span>
+<code style="font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#E6EBF2">routes/search.ts:23 · JetBrains Mono</code>
+<div style="display:flex;gap:10px;margin-top:6px"><button style="height:40px;padding:0 16px;border-radius:8px;border:none;background:#A5B4FC;color:#151A45;font:600 14px Inter,sans-serif">Primary</button><button style="height:40px;padding:0 16px;border-radius:8px;border:1px solid #232B37;background:#121820;color:#E6EBF2;font:500 14px Inter,sans-serif">Secondary</button></div>
+</div>
+</section><section style="flex:1 1 560px;min-width:0;box-sizing:border-box;padding:28px;border-radius:14px;background:#F6F6FC;border:1px solid #DBDCEE;display:flex;flex-direction:column;gap:22px">
+<h2 style="margin:0;font-size:18px;font-weight:700;color:#13152A">Light</h2>
+<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px"><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#F6F6FC;border:1px solid #DBDCEE"></div><span style="font-size:12px;color:#13152A;font-weight:600">bg</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#565A75">#F6F6FC</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#FFFFFF;border:1px solid #DBDCEE"></div><span style="font-size:12px;color:#13152A;font-weight:600">surface</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#565A75">#FFFFFF</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#DBDCEE;border:1px solid #DBDCEE"></div><span style="font-size:12px;color:#13152A;font-weight:600">border</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#565A75">#DBDCEE</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#13152A;border:1px solid #DBDCEE"></div><span style="font-size:12px;color:#13152A;font-weight:600">text</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#565A75">#13152A</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#565A75;border:1px solid #DBDCEE"></div><span style="font-size:12px;color:#13152A;font-weight:600">muted</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#565A75">#565A75</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#4F46E5;border:1px solid #DBDCEE"></div><span style="font-size:12px;color:#13152A;font-weight:600">accent</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#565A75">#4F46E5</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="height:56px;border-radius:8px;background:#4338CA;border:1px solid #DBDCEE"></div><span style="font-size:12px;color:#13152A;font-weight:600">link</span><span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#565A75">#4338CA</span></div></div>
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:12px;font-weight:600;color:#565A75;text-transform:uppercase;letter-spacing:.04em">Severity</span><div style="display:flex;gap:8px;flex-wrap:wrap"><span style="padding:4px 10px;border-radius:999px;background:#FDE4E9;color:#A3122F;font-size:12px;font-weight:600">Critical</span><span style="padding:4px 10px;border-radius:999px;background:#FFE9D9;color:#9A3D00;font-size:12px;font-weight:600">High</span><span style="padding:4px 10px;border-radius:999px;background:#FFF4CC;color:#7A5A00;font-size:12px;font-weight:600">Medium</span><span style="padding:4px 10px;border-radius:999px;background:#D5F3F6;color:#0B6672;font-size:12px;font-weight:600">Low</span><span style="padding:4px 10px;border-radius:999px;background:#EEF1F5;color:#4B5563;font-size:12px;font-weight:600">Info</span></div></div>
+<div style="padding:18px;border-radius:10px;background:#FFFFFF;border:1px solid #DBDCEE;display:flex;flex-direction:column;gap:8px">
+<span style="font-size:26px;font-weight:700;color:#13152A">Findings</span>
+<span style="font-size:14px;color:#13152A">Body text, 14 px Inter. <a href="#" style="color:#4338CA">A link</a></span>
+<span style="font-size:13px;color:#565A75">Secondary text, 13 px</span>
+<code style="font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#13152A">routes/search.ts:23 · JetBrains Mono</code>
+<div style="display:flex;gap:10px;margin-top:6px"><button style="height:40px;padding:0 16px;border-radius:8px;border:none;background:#4F46E5;color:#FFFFFF;font:600 14px Inter,sans-serif">Primary</button><button style="height:40px;padding:0 16px;border-radius:8px;border:1px solid #DBDCEE;background:#FFFFFF;color:#13152A;font:500 14px Inter,sans-serif">Secondary</button></div>
+</div>
+</section></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

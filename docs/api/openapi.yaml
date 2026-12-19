@@ -1,0 +1,36 @@
+openapi: 3.1.0
+info:
+  title: "whisker API"
+  version: 0.0.0
+  description: >
+    API contract (spec-first). Change this file first, then regenerate the Go server
+    interfaces with oapi-codegen and the frontend client. Endpoints are added per version
+    as described in docs/roadmap.md.
+  license:
+    name: MIT
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      summary: Liveness check
+      security: []
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: session
+security:
+  - sessionCookie: []

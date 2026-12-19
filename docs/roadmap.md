@@ -1,0 +1,77 @@
+# Roadmap
+
+Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each version lists the features (`F-xxx` in `specs.md`) it delivers.
+
+## Rules
+- One GitHub milestone per version (`v0.1`, `v0.2`, ...). Issues reference feature IDs.
+- No CI/CD before 1.0. Local `make check` is the quality gate.
+- A version is done when all its items meet their acceptance criteria and it is tagged `v0.x.0`.
+- **The web UI is designed with Claude Design from the start (F-016).** The tool must be usable from the browser from 0.1, since code is uploaded there.
+- Each version starts with a Claude Design iteration for the screens it adds; the handoff goes to `docs/ui/` before Claude Code implements those screens. Shared design tokens and components are defined in the first iteration and reused afterwards.
+
+## Versions
+### 0.1 · Foundations and SAST
+- [x] Claude Design iteration 1: design tokens (dark and light), layout; screens for login, projects, code upload, scan launch and progress, findings list and detail (F-016). Users and project members screens still to design
+- [x] Repo docs: LICENSE (MIT), README, SECURITY.md, PR/issue templates, `.env.example`
+- [ ] Makefile and Docker Compose
+- [ ] Go backend skeleton (chi, oapi-codegen, sqlc, migrations), `docs/api/openapi.yaml`, React skeleton
+- [ ] Local auth, Admin bootstrap, sessions, audit log (F-001)
+- [ ] Projects and per-project roles (F-001, F-002)
+- [ ] Archive upload with safe extraction (F-003, SEC-13)
+- [ ] Tool job runner via docker-socket-proxy, no-network SAST containers (SEC-10..12)
+- [ ] Opengrep with generic rules (F-004)
+- [ ] Trivy SCA and secrets, offline DB job (F-005, F-006)
+- [ ] Normalised findings with CWE and OWASP Top 10:2025 mapping (F-013 partial)
+- [ ] Implement the iteration 1 screens in React
+
+### 0.2 · Triage, scoring and dashboard
+- [ ] Claude Design iteration: dashboard, triage panel, CVSS editor, scan history
+- [ ] Fingerprints and deduplication across tools and scans
+- [ ] Triage: statuses, comments, history, editable report texts (F-012)
+- [ ] CVSS 3.1 and 4.0, per-project version, CAPEC (F-013)
+- [ ] Dashboard: global and per project, filters, scan history (F-011)
+
+### 0.3 · DAST black box
+- [ ] Claude Design iteration: targets, scope and authorisation screens
+- [ ] scope-gateway, scope configuration, authorisation record (SEC-01..03)
+- [ ] ZAP crawl, passive and active scan (F-007)
+
+### 0.4 · DAST gray box
+- [ ] Claude Design iteration: authentication setup and login test
+- [ ] Form, header/cookie, browser-based and recorded-script authentication, TOTP, login test, two test users (F-008)
+
+### 0.5 · White box and first stack (JavaScript/TypeScript)
+- [ ] Claude Design iteration: correlated finding view (code ↔ HTTP side by side)
+- [ ] Rule pack and route extraction for Express/Node (F-004)
+- [ ] Correlation SAST ↔ DAST (F-009)
+- [ ] Juice Shop benchmark with expected results
+
+### 0.6 · Verification I
+- [ ] Claude Design iteration: verification verdicts, evidence and PoC views
+- [ ] Verifier framework, evidence and PoC (F-015)
+- [ ] SQLi (sqlmap), XSS (headless browser), path traversal, open redirect, SSTI
+- [ ] Nuclei (F-010)
+
+### 0.7 · Verification II
+- [ ] Self-hosted OOB server: SSRF, command injection, XXE, blind SSTI
+- [ ] IDOR / broken access control with two users
+
+### 0.8 · Reports
+- [ ] Claude Design iteration: report templates (executive and technical) and report generation screen
+- [ ] Executive and technical reports, HTML and PDF, English and Spanish, branding (F-014)
+
+### 0.9 · Remaining stacks
+- [ ] Java (Spring) + WebGoat, PHP (Laravel, plain PHP) + DVWA, Python (Django, Flask, FastAPI): rule packs, route extraction, benchmarks (F-004, F-009)
+
+### 1.0 · Release
+- [ ] Security hardening review against `security.md`
+- [ ] CI/CD: tests, image builds, signed images on GHCR, SBOM, dependency updates (SEC-72)
+- [ ] Dogfooding scan of the tool itself
+- [ ] User documentation: install with Docker, first scan
+
+## Architecture decisions
+| ID | Decision |
+|---|---|
+| A-01 | Backend in Go |
+| A-02 | Frontend in React + TypeScript + Vite |
+| A-03 | chi + oapi-codegen (spec-first) + sqlc + pgx |

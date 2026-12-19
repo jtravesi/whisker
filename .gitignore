@@ -1,0 +1,24 @@
+# Environment and secrets
+.env
+*.pem
+*.key
+
+# Go
+/backend/bin/
+*.test
+*.out
+coverage.*
+
+# Node / frontend
+node_modules/
+/web/dist/
+.pnpm-store/
+
+# Runtime data
+/data/
+*.log
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store

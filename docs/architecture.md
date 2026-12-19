@@ -1,0 +1,116 @@
+# Architecture
+
+Status: Draft for review.
+
+![Architecture overview](architecture.svg)
+
+## 1. Style
+**Modular monolith + workers.** One backend service with well-separated modules, a worker that orchestrates scans, and every security tool running in its own short-lived container. The product is an **aggregator**: it does not implement scanning engines, it runs open source tools, normalises their output and offers one place to triage and report.
+
+Backend language: **Go**. Single static binary per service (`api`, `worker`), small images, strong concurrency for orchestrating many tool containers. Web stack: **chi** router, **spec-first API** with `docs/api/openapi.yaml` as the contract and **oapi-codegen** generating server interfaces (the frontend client is generated from the same file), **sqlc** + **pgx** for PostgreSQL with hand-written, reviewed SQL, versioned migrations (goose or golang-migrate). Project-level authorisation filters are part of every project-scoped query (SEC-30/31). Route extraction uses tree-sitter through Go bindings (cgo). PDF reports are rendered from HTML in a sandboxed headless Chromium container with network disabled (SEC-52).
+
+## 2. Scan modes
+| Mode | What runs | Input |
+|---|---|---|
+| SAST only | Code analysis (Opengrep) + SCA + secrets | Source code |
+| Black box | DAST, unauthenticated | Target URL |
+| Gray box | DAST, authenticated | Target URL + credentials / login method |
+| White box | Authenticated DAST + full SAST, with correlation between both | Source code + target URL + credentials |
+
+## 3. Services
+| Service | Role |
+|---|---|
+| `web` | SPA in **React + TypeScript + Vite**, built from the Claude Design handoff and served as static files by an unprivileged nginx container. TanStack Query for data, TanStack Table for large findings lists, API client generated from `docs/api/openapi.yaml`, pnpm, Vitest and Playwright for tests |
+| `api` | REST API (OpenAPI), authentication, RBAC, projects, scans, triage, reports. Never touches Docker |
+| `worker` | Runs scan pipelines, launches tool containers, parses and normalises output, deduplicates, correlates |
+| `postgres` | Persistent data and job queue |
+| `docker-socket-proxy` | Exposes only the Docker API calls the worker needs |
+| `oob` | Self-hosted interactsh server for out-of-band verification (SSRF, command injection, XXE). Reachable only from the scan network and the targets in scope |
+| `scope-gateway` | Egress proxy for all DAST traffic. Enforces the project's scope, logs every request. The only route from the scan network to targets |
+| Tool containers | Ephemeral, rootless, resource-limited, pinned by digest. SAST jobs have no network; DAST jobs only reach the scope-gateway |
+
+## 4. Tool integrations
+| Category | Tool | Licence | Status |
+|---|---|---|---|
+| SAST (code) | Opengrep + project rule packs in `rules/` | LGPL-2.1 | Decided |
+| SCA (dependencies) | Trivy (filesystem mode, offline DB) | Apache-2.0 | Decided |
+| Secrets | Trivy secret scanner | Apache-2.0 | Decided |
+| DAST | OWASP ZAP (Automation Framework, authentication helper) | Apache-2.0 | Decided |
+| DAST known issues | Nuclei | MIT | Decided |
+| Verification | sqlmap, Playwright headless browser, interactsh (OOB) | GPLv2 / Apache-2.0 / MIT | Decided |
+| Import | Generic SARIF | — | Proposed |
+
+Licence note: GPL tools run as separate processes in their own containers and are not linked or vendored, which is compatible with an MIT project. Check every new tool's licence. Trivy had its release pipeline compromised in March 2026 (CVE-2026-33634): its image is pinned by digest to a release outside the affected range, its signature is verified, and upgrades are reviewed manually (security.md SEC-74). Its vulnerability DB is refreshed by a separate job and mounted read-only.
+
+### Adapter interface
+Every tool is a plugin with:
+- `category`: `sast` | `sca` | `secrets` | `dast` | `import`
+- `image`: container image pinned by digest
+- `build_job(context) -> JobSpec`: command, mounts, network (`none` or `scan`), CPU/memory/time limits
+- `parse(raw_output) -> Iterable[Finding]`: native output to the normalised model, including CWE, OWASP and CVSS mapping
+
+Adding a tool = adapter + real output fixtures + parser tests + taxonomy mapping. Nothing else changes.
+
+## 5. Backend modules
+| Module | Responsibility |
+|---|---|
+| `auth` | Users, sessions, roles and permissions, audit log |
+| `projects` | Projects, members, targets, scope, credentials, code uploads |
+| `scans` | Scan lifecycle: queued → running → parsing → done / failed, per tool job |
+| `tools` | Adapters |
+| `findings` | Normalised findings, fingerprints, deduplication across tools and scans |
+| `correlation` | Linking SAST and DAST findings in white box mode |
+| `taxonomy` | CWE, OWASP Top 10:2025 and MITRE mapping data |
+| `scoring` | CVSS vectors and scores, severity |
+| `triage` | Triage states, comments, assignment, history |
+| `reports` | Executive and technical report generation |
+
+Modules talk through internal service interfaces, never through each other's tables.
+
+## 6. Core data model
+- **Project**: name, description, members with roles, targets, scope, credentials (encrypted), code sources.
+- **Scan**: project, mode, tools, status, started/finished, triggered by.
+- **Finding**: `id, scan_id, category (sast|sca|secrets|dast), tool, tool_version, rule_id, title, description, cwe[], capec[], owasp_top10, cvss {v3_1: {vector, score}, v4_0: {vector, score}, estimated, adjusted}, severity, confidence, location` where location is one of:
+  - code: `file, start_line, end_line, snippet, dataflow[]`
+  - dependency: `package, version, ecosystem, fixed_version, cve[]`
+  - secret: `file, line, secret_type, redacted_match`
+  - http: `method, url, path_template, parameter, evidence (request/response)`
+  - plus `fingerprint` and `raw_ref`.
+- **Vulnerability** (what the dashboard shows): one or more findings deduplicated or correlated into one issue, with triage state, assignee, CVSS (tool-provided or analyst-adjusted), history.
+
+Fingerprints keep findings stable across scans so triage carries over (new / persistent / fixed).
+
+## 7. Taxonomy and scoring
+- **CWE** (MITRE) is the pivot. Tools that do not report CWE get it from per-tool mapping tables.
+- **OWASP Top 10:2025** is derived from CWE using MITRE's CWE view 1450 (*OWASP Top Ten (2025) Category*).
+- **CAPEC** attack patterns derived from MITRE's CWE↔CAPEC relationships; verifiers record the CAPEC pattern they exercised. ATT&CK is not used.
+- **CVSS**: both 3.1 and 4.0 vectors stored per finding; the project setting selects which one is displayed and reported. SCA findings take the CVE's vectors; others get default vectors per rule/CWE (tables in `taxonomy/`), adjustable by analysts.
+- Mapping tables are versioned data files under `taxonomy/`, with tests.
+
+## 8. Reports
+Two report types generated from the triaged vulnerabilities of a project or scan:
+- **Executive**: risk summary, counts by severity and OWASP category, trends, top issues.
+- **Technical**: every vulnerability with description, location, evidence, CVSS vector, CWE/OWASP, reproduction steps and remediation.
+Formats: HTML and PDF from a single HTML template (PDF rendered in a sandboxed headless browser or HTML-to-PDF library with network disabled, SEC-52). Report texts come from the vulnerability's triage-edited fields.
+
+## 9. Deployment (Docker)
+- `docker-compose.yml` runs the full stack; `docker-compose.dev.yml` adds hot reload; `docker-compose.targets.yml` starts vulnerable apps for local testing.
+- All configuration via environment variables; `.env.example` contains placeholders only. Nothing from any real deployment lives in the repo.
+- Networks: `frontend`, `backend`, `scan` (DAST jobs ↔ scope-gateway). SAST jobs run with `network: none`.
+- TLS termination is left to the operator's reverse proxy; the stack exposes one configurable port.
+- Multi-stage builds, minimal base images, non-root users, images pinned by digest.
+
+## 10. Repository layout
+```
+/                 CLAUDE.md, README.md, LICENSE (MIT), SECURITY.md, Makefile, docker-compose*.yml, .env.example
+/docs             specs.md, architecture.md, architecture.svg, security.md, roadmap.md, api/openapi.yaml, ui/
+/backend          service code and tests
+/web              frontend
+/rules            Opengrep rule packs with tests
+/taxonomy         CWE / CAPEC / OWASP / CVSS mapping data
+/tools            Dockerfiles and adapter configuration for tool containers
+/tests/targets    vulnerable apps for local integration tests
+/.github          PR and issue templates (no workflows until 1.0)
+```
+
+Security requirements are in `security.md`.

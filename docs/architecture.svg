@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 860" width="1200" height="860" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" xmlns:c2pa="http://c2pa.org/manifest">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/>
+    </marker>
+    <style>
+      .zone{fill:none;stroke-width:1.5;stroke-dasharray:6 5;rx:14}
+      .zl{font-size:12px;font-weight:600;letter-spacing:.06em}
+      .box{stroke-width:1.5;rx:10}
+      .t{font-size:15px;font-weight:600;fill:#0f172a}
+      .s{font-size:11.5px;fill:#475569}
+      .ln{stroke:#475569;stroke-width:1.6;fill:none;marker-end:url(#arr)}
+      .lr{stroke:#b91c1c;stroke-width:1.8;fill:none;marker-end:url(#arrRed)}
+      .lbl{font-size:11px;fill:#334155}
+    </style>
+  </defs>
+  <rect width="1200" height="860" fill="#ffffff"/>
+  <text x="40" y="44" font-size="22" font-weight="700" fill="#0f172a">Architecture overview</text>
+  <text x="40" y="66" font-size="13" fill="#64748b">Single host, everything in Docker Compose. Dashed boxes are Docker networks.</text>
+
+  <!-- Operator -->
+  <rect x="40" y="110" width="170" height="64" class="box" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="125" y="138" text-anchor="middle" class="t">User browser</text>
+  <text x="125" y="157" text-anchor="middle" class="s">via operator's reverse proxy</text>
+
+  <!-- frontend network -->
+  <rect x="250" y="92" width="300" height="100" class="zone" stroke="#2563eb"/>
+  <text x="264" y="110" class="zl" fill="#2563eb">FRONTEND NETWORK</text>
+  <rect x="290" y="118" width="220" height="58" class="box" fill="#eff6ff" stroke="#2563eb"/>
+  <text x="400" y="143" text-anchor="middle" class="t">web</text>
+  <text x="400" y="161" text-anchor="middle" class="s">UI from Claude Design handoff</text>
+
+  <!-- backend network -->
+  <rect x="250" y="222" width="900" height="190" class="zone" stroke="#7c3aed"/>
+  <text x="264" y="240" class="zl" fill="#7c3aed">BACKEND NETWORK</text>
+  <rect x="290" y="256" width="220" height="64" class="box" fill="#f5f3ff" stroke="#7c3aed"/>
+  <text x="400" y="282" text-anchor="middle" class="t">api</text>
+  <text x="400" y="300" text-anchor="middle" class="s">REST · auth · RBAC · reports</text>
+  <rect x="590" y="256" width="220" height="64" class="box" fill="#f5f3ff" stroke="#7c3aed"/>
+  <text x="700" y="282" text-anchor="middle" class="t">worker</text>
+  <text x="700" y="300" text-anchor="middle" class="s">orchestrates scans · normalises</text>
+  <rect x="890" y="256" width="220" height="64" class="box" fill="#f5f3ff" stroke="#7c3aed"/>
+  <text x="1000" y="282" text-anchor="middle" class="t">postgres</text>
+  <text x="1000" y="300" text-anchor="middle" class="s">data · job queue</text>
+  <rect x="590" y="342" width="220" height="54" class="box" fill="#fff7ed" stroke="#ea580c"/>
+  <text x="700" y="366" text-anchor="middle" class="t">docker-socket-proxy</text>
+  <text x="700" y="383" text-anchor="middle" class="s">allow-listed Docker API only</text>
+  <rect x="290" y="342" width="220" height="54" class="box" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="400" y="366" text-anchor="middle" class="t">volumes</text>
+  <text x="400" y="383" text-anchor="middle" class="s">workspaces · raw output · evidence</text>
+
+  <!-- SAST isolated -->
+  <rect x="40" y="452" width="520" height="190" class="zone" stroke="#059669"/>
+  <text x="54" y="470" class="zl" fill="#059669">SAST JOBS · NO NETWORK</text>
+  <rect x="64" y="486" width="150" height="60" class="box" fill="#ecfdf5" stroke="#059669"/>
+  <text x="139" y="512" text-anchor="middle" class="t">Opengrep</text>
+  <text x="139" y="530" text-anchor="middle" class="s">code · custom rules</text>
+  <rect x="226" y="486" width="150" height="60" class="box" fill="#ecfdf5" stroke="#059669"/>
+  <text x="301" y="512" text-anchor="middle" class="t">SCA (Trivy)</text>
+  <text x="301" y="530" text-anchor="middle" class="s">dependencies</text>
+  <rect x="388" y="486" width="150" height="60" class="box" fill="#ecfdf5" stroke="#059669"/>
+  <text x="463" y="512" text-anchor="middle" class="t">Secrets (Trivy)</text>
+  <text x="463" y="530" text-anchor="middle" class="s">keys · tokens</text>
+  <rect x="64" y="562" width="474" height="58" class="box" fill="#f0fdf4" stroke="#86efac"/>
+  <text x="301" y="587" text-anchor="middle" class="t">Source workspace (read-only mount)</text>
+  <text x="301" y="605" text-anchor="middle" class="s">uploaded archive · ephemeral</text>
+
+  <!-- DAST egress -->
+  <rect x="600" y="452" width="550" height="190" class="zone" stroke="#dc2626"/>
+  <text x="614" y="470" class="zl" fill="#dc2626">DAST JOBS · SCAN NETWORK</text>
+  <rect x="624" y="486" width="150" height="60" class="box" fill="#fef2f2" stroke="#dc2626"/>
+  <text x="699" y="512" text-anchor="middle" class="t">ZAP</text>
+  <text x="699" y="530" text-anchor="middle" class="s">crawl · auth · scan</text>
+  <rect x="786" y="486" width="150" height="60" class="box" fill="#fef2f2" stroke="#dc2626"/>
+  <text x="861" y="512" text-anchor="middle" class="t">Targeted tools</text>
+  <text x="861" y="530" text-anchor="middle" class="s">sqlmap · nuclei</text>
+  <rect x="948" y="486" width="180" height="60" class="box" fill="#fef2f2" stroke="#dc2626"/>
+  <text x="1038" y="512" text-anchor="middle" class="t">Headless browser</text>
+  <text x="1038" y="530" text-anchor="middle" class="s">auth · XSS verification</text>
+  <rect x="740" y="568" width="270" height="56" class="box" fill="#fee2e2" stroke="#b91c1c"/>
+  <text x="875" y="592" text-anchor="middle" class="t">scope-gateway</text>
+  <text x="875" y="610" text-anchor="middle" class="s">egress proxy · enforces scope · logs all</text>
+
+  <rect x="1024" y="568" width="116" height="56" class="box" fill="#fef2f2" stroke="#dc2626"/>
+  <text x="1082" y="592" text-anchor="middle" class="t">oob</text>
+  <text x="1082" y="610" text-anchor="middle" class="s">interactsh</text>
+  <!-- Targets -->
+  <rect x="740" y="708" width="270" height="64" class="box" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="875" y="735" text-anchor="middle" class="t">Authorised targets</text>
+  <text x="875" y="754" text-anchor="middle" class="s">web apps in declared scope only</text>
+  <rect x="240" y="708" width="300" height="64" class="box" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="390" y="735" text-anchor="middle" class="t">Code input</text>
+  <text x="390" y="754" text-anchor="middle" class="s">archive upload via UI (Git: future)</text>
+
+  <!-- Arrows -->
+  <path d="M210,142 L288,146" class="ln"/>
+  <path d="M400,176 L400,254" class="ln"/>
+  <text x="408" y="220" class="lbl">REST / JSON (OpenAPI)</text>
+  <path d="M510,288 L588,288" class="ln"/>
+  <text x="520" y="280" class="lbl">enqueue</text>
+  <path d="M810,288 L888,288" class="ln"/>
+  <path d="M510,272 C640,232 820,232 900,262" class="ln"/>
+  <path d="M700,320 L700,340" class="ln"/>
+  <path d="M640,396 L320,484" class="ln"/>
+  <path d="M760,396 L800,484" class="ln"/>
+  <text x="430" y="438" class="lbl">starts ephemeral containers</text>
+  <path d="M699,546 L800,566" class="lr"/>
+  <path d="M861,546 L866,566" class="lr"/>
+  <path d="M1038,546 L950,566" class="lr"/>
+  <path d="M875,624 L875,706" class="lr"/>
+  <path d="M1010,738 C1070,720 1085,680 1082,626" class="ln" stroke-dasharray="4 3"/>
+  <text x="1040" y="700" class="lbl">callbacks</text>
+  <text x="884" y="670" class="lbl" fill="#b91c1c">only route out</text>
+  <path d="M390,706 L340,622" class="ln"/>
+  <path d="M590,316 L520,350" class="ln"/>
+
+  <!-- Legend -->
+  <rect x="40" y="800" width="1110" height="40" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+  <line x1="60" y1="820" x2="96" y2="820" class="ln"/>
+  <text x="104" y="824" class="lbl">internal call</text>
+  <line x1="210" y1="820" x2="246" y2="820" class="lr"/>
+  <text x="254" y="824" class="lbl">traffic towards targets (scope-checked)</text>
+  <text x="520" y="824" class="lbl">api never accesses Docker · scanners run rootless, resource-limited, pinned by digest</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTpjNThkNmIzZC05YWUzLTQ5NzYtODI4YS1kMjQ4MTg2YjcxMjEAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaAF/N+pFiH5haDf33boApjsAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDo1MDk5NzRjMS02MGFlLTRlZDUtYTBhMi0wOGNmOGMxY2IyN2JscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNoyEThBKIfflrDIdmFx7WJ1QAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFgghprl/uGd630hungxCuL1bs0B6apxSdbYK7hZU9xaaU2kZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaOWsm1YLt7YZsv3UtY1SMIMAAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYIIo18Jmf5G01hzaKU9iQmypNvVvb86qxfDFkZrSZJSyeZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GSBsZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOmM1OGQ2YjNkLTlhZTMtNDk3Ni04MjhhLWQyNDgxODZiNzEyMS9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOmIyM2YwZjBkLTkwNGItNDFiNS1hZTY3LWE0MjYwZmE1NGJiNHJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCCGmuX+4Z3rfSG6eDEK4vVuzQHpqnFJ1tgruFlT3FppTaJjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggyzXsozrnXpYpJcXPivcSqAan9BH+6BCuJjaUdlupSwuiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFggnPEvpIWXZST5ehupJabLqpxlsSW6TXYHQ9zlUyjWaP50Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQNAKO1RjlQ+7Jv/+qT/chQN9Cqbu17/AGJO+15TDWl+NT33CwVs4b/z8eYG3fyX+vaGvq8FHOWNc+cR3Y2PuXZM=</c2pa:manifest></metadata></svg>
