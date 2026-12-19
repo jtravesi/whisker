@@ -7,7 +7,7 @@ Status: Draft for review.
 ## 1. Style
 **Modular monolith + workers.** One backend service with well-separated modules, a worker that orchestrates scans, and every security tool running in its own short-lived container. The product is an **aggregator**: it does not implement scanning engines, it runs open source tools, normalises their output and offers one place to triage and report.
 
-Backend language: **Go**. Single static binary per service (`api`, `worker`), small images, strong concurrency for orchestrating many tool containers. Web stack: **chi** router, **spec-first API** with `docs/api/openapi.yaml` as the contract and **oapi-codegen** generating server interfaces (the frontend client is generated from the same file), **sqlc** + **pgx** for PostgreSQL with hand-written, reviewed SQL, versioned migrations (goose or golang-migrate). Project-level authorisation filters are part of every project-scoped query (SEC-30/31). Route extraction uses tree-sitter through Go bindings (cgo). PDF reports are rendered from HTML in a sandboxed headless Chromium container with network disabled (SEC-52).
+Backend language: **Go**. Single static binary per service (`api`, `worker`), small images, strong concurrency for orchestrating many tool containers. Web stack: **chi** router, **spec-first API** with `docs/api/openapi.yaml` as the contract and **oapi-codegen** generating server interfaces (the frontend client is generated from the same file), **sqlc** + **pgx** for PostgreSQL with hand-written, reviewed SQL, versioned SQL migrations with **goose**, embedded in the binary and applied by a one-shot `migrate` service before `api` and `worker` start. Project-level authorisation filters are part of every project-scoped query (SEC-30/31). Route extraction uses tree-sitter through Go bindings (cgo). PDF reports are rendered from HTML in a sandboxed headless Chromium container with network disabled (SEC-52).
 
 ## 2. Scan modes
 | Mode | What runs | Input |
@@ -94,7 +94,7 @@ Two report types generated from the triaged vulnerabilities of a project or scan
 Formats: HTML and PDF from a single HTML template (PDF rendered in a sandboxed headless browser or HTML-to-PDF library with network disabled, SEC-52). Report texts come from the vulnerability's triage-edited fields.
 
 ## 9. Deployment (Docker)
-- `docker-compose.yml` runs the full stack; `docker-compose.dev.yml` adds hot reload; `docker-compose.targets.yml` starts vulnerable apps for local testing.
+- `docker-compose.yml` runs the full stack; `docker-compose.check.yml` holds the toolchain for `make gen` and `make check` (separate project, ephemeral test database); `docker-compose.dev.yml` adds hot reload; `docker-compose.targets.yml` starts vulnerable apps for local testing.
 - All configuration via environment variables; `.env.example` contains placeholders only. Nothing from any real deployment lives in the repo.
 - Networks: `frontend`, `backend`, `scan` (DAST jobs ↔ scope-gateway). SAST jobs run with `network: none`.
 - TLS termination is left to the operator's reverse proxy; the stack exposes one configurable port.

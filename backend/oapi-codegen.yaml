@@ -1,0 +1,10 @@
+# Generates the HTTP server interfaces from docs/api/openapi.yaml (spec-first).
+# Run `make gen` after changing the spec.
+package: httpapi
+output: api.gen.go  # relative to internal/httpapi (go:generate working dir)
+generate:
+  models: true
+  chi-server: true
+  strict-server: true
+output-options:
+  skip-prune: false

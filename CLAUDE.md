@@ -47,7 +47,8 @@ Everything in the repo is written in **English**: code, comments, docs, commits,
 ## Commands
 Defined in v0.1 (backend in Go, frontend in React + TypeScript). Everything runs in Docker:
 - `make up` / `make down`: start/stop the stack (`docker compose`)
-- `make check`: lint, type check and tests inside containers
+- `make gen`: regenerate code from `docs/api/openapi.yaml`, SQL queries and migrations (commit the result)
+- `make check`: lint, type check, tests and generated-code freshness, inside containers
 - `make test-targets`: start the local vulnerable apps used by integration tests
 
 ## Non-negotiable rules

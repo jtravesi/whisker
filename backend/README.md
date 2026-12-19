@@ -1,3 +1,25 @@
 # backend
 
-Go services (`server` API and `worker`). Created in version 0.1. See docs/architecture.md.
+Go services: `api` (REST API, `cmd/api`) and `worker` (scan pipelines, `cmd/worker`), built into one image. See [docs/architecture.md](../docs/architecture.md).
+
+## Layout
+| Path | Contents |
+|---|---|
+| `cmd/api` | API server. Subcommands: `serve` (default), `migrate`, `healthcheck` |
+| `cmd/worker` | Worker service |
+| `internal/config` | Configuration from environment variables (secrets never logged) |
+| `internal/httpapi` | Handlers and middleware. `api.gen.go` is generated from `docs/api/openapi.yaml` |
+| `internal/db` | Connection pool and goose migrations (`migrations/`, embedded) |
+| `internal/db/queries` | Hand-written SQL; `internal/db/sqlc` is generated from it |
+| `internal/logging` | Structured JSON logger |
+
+## Code generation
+Spec-first: change `docs/api/openapi.yaml`, SQL queries or migrations, then run `make gen` from the repository root and commit the generated files. `make check` fails if they are out of date.
+
+Tools (oapi-codegen, sqlc) are declared with `tool` directives in `go.mod`, so their versions are locked in `go.sum`.
+
+## Migrations
+SQL files in `internal/db/migrations`, named `NNNNN_description.sql` with `-- +goose Up` / `-- +goose Down` sections. The one-shot `migrate` service applies them before `api` and `worker` start.
+
+## Tests
+`make check` runs golangci-lint and `go test -race` inside containers, with an ephemeral PostgreSQL for integration tests (`TEST_DATABASE_URL`). Each integration test creates and drops its own database.

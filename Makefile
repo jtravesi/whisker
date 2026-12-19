@@ -1,0 +1,53 @@
+# whisker. Everything runs in Docker: the host only needs Docker and Make.
+
+SHELL := /bin/sh
+.DEFAULT_GOAL := help
+
+# Generated files are written as the host user, not root.
+export HOST_UID := $(shell id -u)
+export HOST_GID := $(shell id -g)
+
+COMPOSE := docker compose
+CHECK   := docker compose -f docker-compose.check.yml
+
+.PHONY: help up down logs ps gen check check-backend test-targets
+
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+up: .env ## Build and start the stack
+	$(COMPOSE) up -d --build
+
+down: ## Stop the stack (data volumes are kept)
+	$(COMPOSE) down
+
+logs: ## Follow the stack logs
+	$(COMPOSE) logs -f
+
+ps: ## Show stack containers
+	$(COMPOSE) ps -a
+
+.env:
+	@echo ".env not found: run 'cp .env.example .env' and fill in the values" >&2; exit 1
+
+gen: ## Regenerate code from docs/api/openapi.yaml, SQL queries and migrations
+	$(CHECK) run --rm --build --no-deps backend-dev go generate ./...
+
+check: check-backend ## Lint, type check and tests (inside containers)
+
+# Runs every step, tears down the check containers and fails if any step failed.
+check-backend:
+	@status=0; \
+	$(CHECK) build --quiet backend-dev || exit 1; \
+	echo "==> generated code up to date"; \
+	$(CHECK) run --rm --no-deps backend-dev ./scripts/check-generated.sh || status=1; \
+	echo "==> golangci-lint"; \
+	$(CHECK) run --rm golangci-lint || status=1; \
+	echo "==> go test"; \
+	$(CHECK) run --rm backend-dev go test -race -count=1 ./... || status=1; \
+	$(CHECK) down --remove-orphans >/dev/null 2>&1; \
+	if [ $$status -ne 0 ]; then echo "check-backend: FAILED" >&2; else echo "check-backend: OK"; fi; \
+	exit $$status
+
+test-targets: ## Start the local vulnerable apps for integration tests
+	@echo "No test targets yet: vulnerable apps arrive with DAST (v0.3) in docker-compose.targets.yml." >&2; exit 1
