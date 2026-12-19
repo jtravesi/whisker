@@ -15,6 +15,7 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [x] Repo docs: LICENSE (MIT), README, SECURITY.md, PR/issue templates, `.env.example`
 - [x] Makefile and Docker Compose
 - [x] Go backend skeleton (chi, oapi-codegen, sqlc, migrations), `docs/api/openapi.yaml`, React skeleton
+- [ ] Claude Design iteration 1b: login states, MFA enrollment, password change, user menu, users admin (F-001, F-016)
 - [ ] Local auth, Admin bootstrap, sessions, audit log (F-001)
 - [ ] Projects and per-project roles (F-001, F-002)
 - [ ] Archive upload with safe extraction (F-003, SEC-13)

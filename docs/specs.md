@@ -38,6 +38,55 @@ An open source **aggregator of security tools** for web applications. It runs SA
 
 - Admin has all permissions on every project. Configurable roles may come after 1.0.
 
+#### Acceptance criteria
+**Accounts**
+- No self sign-up. Accounts are created by an Admin from the web UI, or with the `api users create` CLI until the Users screens exist.
+- Username: 3–64 characters `[a-z0-9._-]`, unique and case-insensitive. Optional display name. Global role: `admin` or `user` (per-project roles in F-002).
+- Accounts are disabled, never deleted, so the audit history stays complete. Disabling an account revokes all its sessions immediately.
+- There is always at least one active admin with MFA enabled: an admin cannot disable their own account or remove their own admin role.
+
+**First admin bootstrap (SEC-25)**
+- On api start, if no users exist and `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD` are set, that admin is created (password policy applies) and the event is audited.
+- If users already exist and the variables are still set, they are ignored and a warning asks the operator to remove them.
+- If no users exist and the variables are not set, the api starts and logs how to create the first admin with the CLI. There is never a default password.
+- The bootstrap admin must enroll MFA at first login.
+
+**Passwords (SEC-20)**
+- Hashed with Argon2id. Length 12–128 characters, no composition rules, must differ from the username. An offline breached-password list is not part of 0.1.
+- Changing the password requires the current one and revokes the user's other sessions.
+- An Admin password reset sets a temporary password that must be changed at the next login, and revokes the user's sessions.
+
+**Login and lockout (SEC-22)**
+- Login with username and password, plus a TOTP code when MFA is enabled. The code field is requested after a correct password.
+- One generic error for unknown user, wrong password, wrong code, disabled or locked account. The response time does not reveal whether the user exists.
+- 5 consecutive failed attempts lock the account for 1 minute; each further failure doubles the lock, up to 60 minutes. A successful login resets the counter. An Admin can unlock the account.
+
+**MFA (SEC-21)**
+- TOTP (RFC 6238): SHA-1, 6 digits, 30-second step, ±1 step tolerance. Each code is accepted only once (replay protection).
+- Enrollment shows a QR code and the manual key; MFA is enabled only after the user confirms a valid code. The seed is encrypted at rest with `SECRETS_ENCRYPTION_KEY` (SEC-40) and never returned by the API again.
+- Users may disable their own MFA with their password and a current code. Admins cannot disable MFA.
+- An admin without MFA, or a user with a temporary password, gets a restricted session that only allows MFA enrollment or password change, and logout, until done.
+- Recovery: an Admin resets a user's MFA (the user enrolls again at next login). The `api users reset-mfa` CLI covers a locked-out last admin. No recovery codes in 0.1.
+
+**Sessions and CSRF (SEC-23, SEC-24)**
+- Opaque 256-bit random token, stored only as a hash. Cookie with the `__Host-` prefix and `HttpOnly; Secure; SameSite=Lax; Path=/`. A new session is created on every login.
+- Idle timeout 30 minutes and absolute timeout 12 hours, configurable through environment variables. Logout deletes the session server-side.
+- The web UI must be served over HTTPS (the operator's TLS proxy) or from `localhost`, since the cookie is `Secure`.
+- State-changing requests require a session-bound CSRF token header and a same-origin `Origin`. The login request checks `Origin` (login CSRF).
+
+**Audit log (SEC-60, SEC-61)**
+- Audited events: login success and failure (the failure reason is visible only to admins), logout, password changed and reset, MFA enrolled, disabled and reset, user created, disabled and enabled, global role changed, account unlocked, bootstrap admin created, and every CLI action.
+- Each entry records time, actor user ID, action, target user ID, outcome, request ID and client IP. Never passwords, codes, tokens, or the username typed for an account that does not exist.
+- The audit log is append-only for the application. Admins read it through the API; its screen comes later.
+
+**API**
+- Self-service: current user, change password, enroll and disable MFA, logout.
+- Admin: list, create, change role or display name, disable and enable, reset password, reset MFA, unlock.
+- Deny by default: every endpoint requires an authenticated, unrestricted session unless the API contract marks it public (health, login). Roles are checked server-side (SEC-30).
+- Every endpoint has authorization tests, including non-admin and IDOR cases (SEC-32).
+
+**Out of scope for 0.1:** SSO/OIDC, recovery codes, breached-password list, listing or remotely revoking sessions, email.
+
 ### F-002 Projects
 - Create, edit, archive projects. Each project has members, targets (URLs), scope and code sources.
 - Scope: allowed hosts/paths for dynamic scans.
