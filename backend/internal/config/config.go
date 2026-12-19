@@ -50,10 +50,15 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		return def
 	}
-	required := func(key string) string {
+	// Passwords keep surrounding whitespace (it may be intentional);
+	// names are trimmed like every other value.
+	required := func(key string, trim bool) string {
 		v := getenv(key)
 		if strings.TrimSpace(v) == "" {
 			errs = append(errs, fmt.Errorf("%s is required", key))
+		}
+		if trim {
+			v = strings.TrimSpace(v)
 		}
 		return v
 	}
@@ -62,9 +67,9 @@ func Load(getenv func(string) string) (Config, error) {
 		HTTPAddr: get("HTTP_ADDR", ":8080"),
 		DB: DB{
 			Host:     get("POSTGRES_HOST", "postgres"),
-			Name:     required("POSTGRES_DB"),
-			User:     required("POSTGRES_USER"),
-			Password: required("POSTGRES_PASSWORD"),
+			Name:     required("POSTGRES_DB", true),
+			User:     required("POSTGRES_USER", true),
+			Password: required("POSTGRES_PASSWORD", false),
 			SSLMode:  get("POSTGRES_SSLMODE", "disable"),
 		},
 	}
@@ -83,14 +88,44 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, errors.New("POSTGRES_SSLMODE is not a valid libpq sslmode"))
 	}
 
-	if _, _, err := net.SplitHostPort(cfg.HTTPAddr); err != nil {
-		errs = append(errs, errors.New("HTTP_ADDR must be host:port or :port"))
+	if _, err := ParseHTTPAddr(cfg.HTTPAddr); err != nil {
+		errs = append(errs, err)
 	}
 
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))
 	}
 	return cfg, nil
+}
+
+// ParseHTTPAddr validates the api listen address and returns the URL the
+// local container healthcheck must call. Only all-interfaces (":8080",
+// "0.0.0.0:8080", "[::]:8080") or loopback hosts are accepted, so the
+// healthcheck always reaches the server on the loopback interface.
+func ParseHTTPAddr(addr string) (healthURL string, err error) {
+	addr = strings.TrimSpace(addr)
+	invalid := errors.New("HTTP_ADDR must be :port, 0.0.0.0:port, [::]:port or a loopback address with a port")
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", invalid
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", invalid
+	}
+	probeHost := "127.0.0.1"
+	switch host {
+	case "", "0.0.0.0":
+	case "::":
+		probeHost = "::1"
+	default:
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return "", invalid
+		}
+		probeHost = ip.String()
+	}
+	return "http://" + net.JoinHostPort(probeHost, strconv.Itoa(port)) + "/api/v1/health", nil
 }
 
 // ConnString returns the libpq URL for pgx. It contains the password:

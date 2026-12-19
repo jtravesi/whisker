@@ -12,11 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -30,6 +29,13 @@ func main() {
 	cmd := "serve"
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
+	}
+
+	switch cmd {
+	case "serve", "migrate", "healthcheck":
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, migrate or healthcheck)\n", cmd)
+		os.Exit(2)
 	}
 
 	if cmd == "healthcheck" {
@@ -51,13 +57,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	switch cmd {
-	case "serve":
-		err = serve(ctx, cfg, logger)
-	case "migrate":
+	if cmd == "migrate" {
 		err = migrate(ctx, cfg, logger)
-	default:
-		err = fmt.Errorf("unknown command %q (want serve, migrate or healthcheck)", cmd)
+	} else {
+		err = serve(ctx, cfg, logger)
 	}
 	if err != nil {
 		logger.Error("exiting", "command", cmd, "error", err)
@@ -131,24 +134,19 @@ func migrate(ctx context.Context, cfg config.Config, logger *slog.Logger) error 
 	return nil
 }
 
-// healthcheck calls the health endpoint on the loopback interface.
-// Only the port comes from HTTP_ADDR, validated as a number; the host is fixed.
+// healthcheck calls the health endpoint on the loopback interface, using the
+// same HTTP_ADDR validation as the server (config.ParseHTTPAddr).
 func healthcheck(addr string) error {
-	port := 8080
-	if addr != "" {
-		_, p, err := net.SplitHostPort(addr)
-		if err != nil {
-			return fmt.Errorf("invalid HTTP_ADDR: %w", err)
-		}
-		port, err = strconv.Atoi(p)
-		if err != nil || port < 1 || port > 65535 {
-			return errors.New("invalid HTTP_ADDR port")
-		}
+	if strings.TrimSpace(addr) == "" {
+		addr = ":8080"
+	}
+	url, err := config.ParseHTTPAddr(addr)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/health", port)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil) //nolint:gosec // G704: fixed loopback host, numeric port
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil) //nolint:gosec // G704: loopback-only URL built by config.ParseHTTPAddr
 	if err != nil {
 		return err
 	}

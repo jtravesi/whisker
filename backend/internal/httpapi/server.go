@@ -7,6 +7,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -32,7 +33,7 @@ func (s *Server) GetHealth(_ context.Context, _ GetHealthRequestObject) (GetHeal
 func NewRouter(logger *slog.Logger, srv StrictServerInterface) http.Handler {
 	r := chi.NewRouter()
 	r.Use(
-		chimw.RequestID,
+		requestID,
 		accessLog(logger),
 		recoverer(logger),
 		securityHeaders,
@@ -70,6 +71,11 @@ func requestErrorHandler(logger *slog.Logger) func(http.ResponseWriter, *http.Re
 	return func(w http.ResponseWriter, r *http.Request, err error) {
 		logger.InfoContext(r.Context(), "invalid request",
 			"request_id", chimw.GetReqID(r.Context()), "error", err)
+		// Bodies without Content-Length hit the limit while being decoded.
+		if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid request")
 	}
 }

@@ -44,19 +44,9 @@ func newTestDatabase(t *testing.T) *pgxpool.Pool {
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 		t.Fatalf("create test database: %v", err)
 	}
-
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	pool, err := Connect(ctx, u.String())
-	if err != nil {
-		t.Fatalf("Connect: %v", err)
-	}
-
+	// Registered before connecting so the database is dropped even if
+	// Connect fails. Cleanups run last-in first-out: the pool closes first.
 	t.Cleanup(func() {
-		pool.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		conn, err := pgx.Connect(ctx, base)
@@ -69,6 +59,17 @@ func newTestDatabase(t *testing.T) *pgxpool.Pool {
 			t.Errorf("drop test database: %v", err)
 		}
 	})
+
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	pool, err := Connect(ctx, u.String())
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	t.Cleanup(pool.Close)
 	return pool
 }
 

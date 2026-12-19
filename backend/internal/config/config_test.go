@@ -57,9 +57,13 @@ func TestLoadInvalidValues(t *testing.T) {
 		"POSTGRES_SSLMODE": "maybe",
 		"HTTP_ADDR":        "8080",
 	}
+	for _, addr := range []string{"10.0.0.5:8080", "api:8080", ":0", ":99999"} {
+		cases["HTTP_ADDR="+addr] = addr
+	}
 	for key, value := range cases {
 		t.Run(key, func(t *testing.T) {
 			e := validEnv()
+			key, _, _ := strings.Cut(key, "=")
 			e[key] = value
 			_, err := Load(env(e))
 			if err == nil {
@@ -115,5 +119,48 @@ func TestConnStringEscapesCredentials(t *testing.T) {
 	want := "postgres://whisker:s3cr3t-p%40ss%2Fword@postgres:5432/whisker?sslmode=disable"
 	if got != want {
 		t.Errorf("ConnString = %q, want %q", got, want)
+	}
+}
+
+func TestLoadTrimsNamesButNotPassword(t *testing.T) {
+	e := validEnv()
+	e["POSTGRES_USER"] = " whisker "
+	e["POSTGRES_DB"] = "whisker\n"
+	e["POSTGRES_PASSWORD"] = " spaced "
+	cfg, err := Load(env(e))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.DB.User != "whisker" || cfg.DB.Name != "whisker" {
+		t.Errorf("names not trimmed: user=%q db=%q", cfg.DB.User, cfg.DB.Name)
+	}
+	if cfg.DB.Password != " spaced " {
+		t.Errorf("password was modified")
+	}
+}
+
+func TestParseHTTPAddr(t *testing.T) {
+	cases := map[string]string{
+		":8080":          "http://127.0.0.1:8080/api/v1/health",
+		" :9090 ":        "http://127.0.0.1:9090/api/v1/health",
+		"0.0.0.0:8080":   "http://127.0.0.1:8080/api/v1/health",
+		"[::]:8080":      "http://[::1]:8080/api/v1/health",
+		"127.0.0.1:8081": "http://127.0.0.1:8081/api/v1/health",
+		"[::1]:8082":     "http://[::1]:8082/api/v1/health",
+	}
+	for addr, want := range cases {
+		got, err := ParseHTTPAddr(addr)
+		if err != nil {
+			t.Errorf("ParseHTTPAddr(%q): %v", addr, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("ParseHTTPAddr(%q) = %q, want %q", addr, got, want)
+		}
+	}
+	for _, addr := range []string{"", "8080", "10.0.0.5:8080", "localhost:8080", ":0", ":http"} {
+		if _, err := ParseHTTPAddr(addr); err == nil {
+			t.Errorf("ParseHTTPAddr(%q): expected error", addr)
+		}
 	}
 }

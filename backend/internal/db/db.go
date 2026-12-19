@@ -67,9 +67,19 @@ func NewMigrator(pool *pgxpool.Pool) (*Migrator, error) {
 	return &Migrator{provider: provider}, nil
 }
 
-// Up applies all pending migrations and logs each one.
+// Up applies all pending migrations and logs each one. On failure goose
+// reports what was already committed through *goose.PartialError; those
+// migrations and the failed one are logged so the operator knows the state.
 func (m *Migrator) Up(ctx context.Context, logger *slog.Logger) error {
 	results, err := m.provider.Up(ctx)
+	var partial *goose.PartialError
+	if errors.As(err, &partial) {
+		results = partial.Applied
+		if partial.Failed != nil {
+			defer logger.Error("migration failed",
+				"version", partial.Failed.Source.Version, "file", partial.Failed.Source.Path)
+		}
+	}
 	for _, r := range results {
 		logger.Info("migration applied", "version", r.Source.Version, "file", r.Source.Path, "duration", r.Duration)
 	}

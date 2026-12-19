@@ -152,3 +152,69 @@ func TestAccessLogOmitsQueryString(t *testing.T) {
 		t.Errorf("access log missing path: %s", logs.String())
 	}
 }
+
+func TestRequestIDIsServerGenerated(t *testing.T) {
+	h, logs := newTestRouter(t, &Server{})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/health", nil)
+	req.Header.Set("X-Request-Id", "forged-id")
+	h.ServeHTTP(rec, req)
+
+	id := rec.Header().Get("X-Request-Id")
+	if len(id) != 32 || id == "forged-id" {
+		t.Errorf("X-Request-Id = %q, want a 32-char server-generated ID", id)
+	}
+	if strings.Contains(logs.String(), "forged-id") {
+		t.Errorf("client request ID reached the logs: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), id) {
+		t.Errorf("logs do not carry the generated request ID: %s", logs.String())
+	}
+}
+
+func TestRequestErrorHandlerMapsBodyLimitTo413(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	handler := requestErrorHandler(logger)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", nil)
+
+	rec := httptest.NewRecorder()
+	handler(rec, req, &http.MaxBytesError{Limit: maxRequestBody})
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("MaxBytesError: status = %d, want 413", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	handler(rec, req, io.ErrUnexpectedEOF)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("other error: status = %d, want 400", rec.Code)
+	}
+}
+
+type partialPanicServer struct{}
+
+func (partialPanicServer) GetHealth(context.Context, GetHealthRequestObject) (GetHealthResponseObject, error) {
+	return partialThenPanic{}, nil
+}
+
+type partialThenPanic struct{}
+
+func (partialThenPanic) VisitGetHealthResponse(w http.ResponseWriter) error {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"partial":`))
+	panic("mid-stream")
+}
+
+func TestPanicAfterResponseStartedDoesNotAppendError(t *testing.T) {
+	h, logs := newTestRouter(t, partialPanicServer{})
+	rec := do(h, http.MethodGet, "/api/v1/health", nil)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, want the 200 already sent", rec.Code)
+	}
+	if body := rec.Body.String(); body != `{"partial":` {
+		t.Errorf("body = %q, want only the partial output", body)
+	}
+	if !strings.Contains(logs.String(), `"response_started":true`) {
+		t.Errorf("panic not logged as mid-response: %s", logs.String())
+	}
+}
