@@ -1,0 +1,102 @@
+/* Generated from docs/ui/tokens.json by scripts/gen-tokens.ts. Do not edit: run `make gen`. */
+
+:root {
+  --font-ui: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 36px;
+  --space-9: 48px;
+  --wordmark-weight: 700;
+  --wordmark-letter-spacing: -0.03em;
+}
+
+:root:not([data-theme="light"]) {
+  color-scheme: dark;
+  --color-bg: #0D1117;
+  --color-sidebar: #0F141B;
+  --color-surface: #121820;
+  --color-surface-2: #141A23;
+  --color-input: #0F141B;
+  --color-border: #232B37;
+  --color-border-strong: #2C3644;
+  --color-row-hover: #161D27;
+  --color-text: #E6EBF2;
+  --color-text-2: #C9D1DC;
+  --color-muted: #9BA6B5;
+  --color-accent: #A5B4FC;
+  --color-accent-soft: #22264A;
+  --color-link: #B9C4FF;
+  --color-on-accent: #151A45;
+  --color-accent-hover: #D3DAFF;
+  --severity-critical-dot: #FF5C7A;
+  --severity-critical-bg: #3A1621;
+  --severity-critical-fg: #FF9AAE;
+  --severity-high-dot: #FF8A3D;
+  --severity-high-bg: #3A2414;
+  --severity-high-fg: #FFB27F;
+  --severity-medium-dot: #F2C94C;
+  --severity-medium-bg: #352E12;
+  --severity-medium-fg: #F5D67E;
+  --severity-low-dot: #3CC6D9;
+  --severity-low-bg: #0F2A2E;
+  --severity-low-fg: #7FDCEB;
+  --severity-info-dot: #8B96A5;
+  --severity-info-bg: #1C222B;
+  --severity-info-fg: #C2CAD5;
+  --status-open-bg: #1A2230;
+  --status-open-fg: #B7C0CC;
+  --status-confirmed-bg: #1D2A1F;
+  --status-confirmed-fg: #8FDDA6;
+  --status-false-positive-bg: #2A1E1E;
+  --status-false-positive-fg: #E0A8A8;
+  --status-accepted-risk-bg: #2A2333;
+  --status-accepted-risk-fg: #CDB8F0;
+  --status-fixed-bg: #14262A;
+  --status-fixed-fg: #7FD6E0;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #F6F6FC;
+  --color-sidebar: #FFFFFF;
+  --color-surface: #FFFFFF;
+  --color-surface-2: #F9FAFC;
+  --color-input: #FFFFFF;
+  --color-border: #DBDCEE;
+  --color-border-strong: #C5CDD8;
+  --color-row-hover: #F1F4F8;
+  --color-text: #13152A;
+  --color-text-2: #2B3442;
+  --color-muted: #565A75;
+  --color-accent: #4F46E5;
+  --color-accent-soft: #E7E8FC;
+  --color-link: #4338CA;
+  --color-on-accent: #FFFFFF;
+  --color-accent-hover: #4338CA;
+  --severity-critical-dot: #D9294B;
+  --severity-critical-bg: #FDE4E9;
+  --severity-critical-fg: #A3122F;
+  --severity-high-dot: #E0681A;
+  --severity-high-bg: #FFE9D9;
+  --severity-high-fg: #9A3D00;
+  --severity-medium-dot: #C99A00;
+  --severity-medium-bg: #FFF4CC;
+  --severity-medium-fg: #7A5A00;
+  --severity-low-dot: #0E9AAE;
+  --severity-low-bg: #D5F3F6;
+  --severity-low-fg: #0B6672;
+  --severity-info-dot: #6B7280;
+  --severity-info-bg: #EEF1F5;
+  --severity-info-fg: #4B5563;
+}

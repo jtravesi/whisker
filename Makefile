@@ -10,7 +10,7 @@ export HOST_GID := $(shell id -g)
 COMPOSE := docker compose
 CHECK   := docker compose -f docker-compose.check.yml
 
-.PHONY: help up down logs ps gen check check-backend test-targets
+.PHONY: help up down logs ps gen check check-backend check-web test-targets
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -30,10 +30,11 @@ ps: ## Show stack containers
 .env:
 	@echo ".env not found: run 'cp .env.example .env' and fill in the values" >&2; exit 1
 
-gen: ## Regenerate code from docs/api/openapi.yaml, SQL queries and migrations
+gen: ## Regenerate code from docs/api/openapi.yaml, SQL, migrations and docs/ui/tokens.json
 	$(CHECK) run --rm --build --no-deps backend-dev go generate ./...
+	$(CHECK) run --rm --build --no-deps web-dev sh -c 'pnpm install --frozen-lockfile && pnpm gen'
 
-check: check-backend ## Lint, type check and tests (inside containers)
+check: check-backend check-web ## Lint, type check and tests (inside containers)
 
 # Runs every step, tears down the check containers and fails if any step failed.
 check-backend:
@@ -47,6 +48,18 @@ check-backend:
 	$(CHECK) run --rm backend-dev go test -race -count=1 ./... || status=1; \
 	$(CHECK) down --remove-orphans >/dev/null 2>&1; \
 	if [ $$status -ne 0 ]; then echo "check-backend: FAILED" >&2; else echo "check-backend: OK"; fi; \
+	exit $$status
+
+# Same pattern as check-backend: every step runs, failure is reported at the end.
+check-web:
+	@status=0; \
+	$(CHECK) build --quiet web-dev || exit 1; \
+	$(CHECK) run --rm --no-deps web-dev pnpm install --frozen-lockfile || exit 1; \
+	for step in check:generated lint format:check typecheck test build; do \
+		echo "==> $$step"; \
+		$(CHECK) run --rm --no-deps -e NO_COLOR=1 web-dev pnpm -s $$step || status=1; \
+	done; \
+	if [ $$status -ne 0 ]; then echo "check-web: FAILED" >&2; else echo "check-web: OK"; fi; \
 	exit $$status
 
 test-targets: ## Start the local vulnerable apps for integration tests

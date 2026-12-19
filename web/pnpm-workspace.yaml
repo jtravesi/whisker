@@ -1,0 +1,2 @@
+# Supply chain: refuse package versions published less than 14 days ago.
+minimumReleaseAge: 20160

@@ -46,6 +46,19 @@ services:
       GOLANGCI_LINT_CACHE: /cache/lint
     command: ["golangci-lint", "run", "./..."]
 
+  web-dev:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      target: dev
+    image: whisker-web-dev:local
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    volumes:
+      - .:/src
+      - web-cache:/cache
+    working_dir: /src/web
+
 volumes:
   go-cache:
   lint-cache:
+  web-cache:
