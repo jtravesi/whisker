@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { buildCss, THEMES, type Tokens } from "./gen-tokens.ts";
+import { buildCss, missingThemeGroups, THEMES, type Tokens } from "./gen-tokens.ts";
 
 const tokensPath = fileURLToPath(new URL("../../docs/ui/tokens.json", import.meta.url));
 const tokens = JSON.parse(readFileSync(tokensPath, "utf8")) as Tokens;
@@ -53,6 +53,12 @@ describe("gen-tokens", () => {
       expect(body).toContain(`--radius-${key}: ${value}px;`);
     }
     tokens.space.forEach((value, i) => expect(body).toContain(`--space-${i + 1}: ${value}px;`));
+  });
+
+  it("reports theme groups missing from tokens.json", () => {
+    const partial = structuredClone(tokens);
+    delete partial.status.light;
+    expect(missingThemeGroups(partial)).toContain("status.light");
   });
 
   it("rejects values that are not plain tokens", () => {

@@ -99,6 +99,18 @@ export function buildCss(tokens: Tokens): string {
   ].join("\n");
 }
 
+/** Theme groups that tokens.json does not define (design gaps to report). */
+export function missingThemeGroups(tokens: Tokens): string[] {
+  const missing: string[] = [];
+  for (const theme of THEMES) {
+    if (!tokens.themes[theme]) missing.push(`themes.${theme}`);
+    for (const group of ["severity", "status"] as const) {
+      if (!tokens[group][theme]) missing.push(`${group}.${theme}`);
+    }
+  }
+  return missing;
+}
+
 if (import.meta.main) {
   const [input, output] = process.argv.slice(2);
   if (!input || !output) {
@@ -106,5 +118,9 @@ if (import.meta.main) {
     process.exit(2);
   }
   const tokens = JSON.parse(readFileSync(input, "utf8")) as Tokens;
+  for (const gap of missingThemeGroups(tokens)) {
+    // Not invented here: needs a Claude Design iteration (docs/ui/README.md).
+    console.warn(`warning: docs/ui/tokens.json has no ${gap}; its CSS variables are undefined`);
+  }
   writeFileSync(output, buildCss(tokens));
 }

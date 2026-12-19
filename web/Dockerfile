@@ -13,7 +13,7 @@ ARG PNPM_VERSION
 RUN npm install --global "pnpm@${PNPM_VERSION}" && mkdir -p /cache && chmod 1777 /cache
 ENV HOME=/tmp \
     CI=true \
-    npm_config_store_dir=/cache/pnpm-store
+    pnpm_config_store_dir=/cache/pnpm-store
 WORKDIR /src/web
 
 FROM dev AS build
