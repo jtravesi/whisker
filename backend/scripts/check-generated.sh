@@ -1,0 +1,25 @@
+#!/bin/sh
+# Fails if generated code (oapi-codegen, sqlc) is out of date with
+# docs/api/openapi.yaml, the SQL queries or the migrations.
+# Regenerates into a temporary copy, so the working tree is never modified.
+set -eu
+
+repo=/src
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+mkdir -p "$tmp/docs"
+cp -R "$repo/docs/api" "$tmp/docs/api"
+cp -R "$repo/backend" "$tmp/backend"
+
+cd "$tmp/backend"
+go generate ./...
+
+status=0
+for f in internal/httpapi/api.gen.go internal/db/sqlc; do
+  if ! diff -r "$repo/backend/$f" "$tmp/backend/$f" >/dev/null; then
+    echo "out of date: backend/$f (run 'make gen' and commit the result)" >&2
+    status=1
+  fi
+done
+exit "$status"

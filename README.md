@@ -16,7 +16,19 @@
 - [API contract](docs/api/openapi.yaml)
 
 ## Running
-Everything runs with Docker. Instructions arrive with version 0.1.
+Everything runs with Docker; the host only needs Docker and Make.
+
+```sh
+cp .env.example .env   # then fill in the values
+make up                # build and start the stack
+make down              # stop it
+```
+
+## Development
+```sh
+make gen     # regenerate code from docs/api/openapi.yaml and SQL
+make check   # lint, type check and tests, inside containers
+```
 
 ## Legal and responsible use
 Only scan applications you are authorised to test. Dynamic scans and exploitability checks send attack traffic to the declared targets.

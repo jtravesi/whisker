@@ -1,0 +1,98 @@
+# whisker stack. Start with `make up` after creating .env from .env.example.
+# Images pinned by digest (SEC-70). TLS is terminated by the operator's reverse proxy.
+name: whisker
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=16m"]
+
+x-backend-env: &backend-env
+  POSTGRES_HOST: postgres
+  POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+  POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  postgres:
+    image: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    user: postgres
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits: {cpus: "2", memory: 1g, pids: 256}
+    restart: unless-stopped
+
+  # One-shot: applies database migrations, then api and worker start.
+  migrate:
+    <<: *hardening
+    build:
+      context: ./backend
+      target: runtime
+    image: whisker-backend:local
+    command: ["migrate"]
+    environment: *backend-env
+    networks: [backend]
+    depends_on:
+      postgres: {condition: service_healthy}
+    deploy:
+      resources:
+        limits: {cpus: "0.5", memory: 128m, pids: 64}
+    restart: "no"
+
+  api:
+    <<: *hardening
+    image: whisker-backend:local
+    pull_policy: never
+    command: ["serve"]
+    environment: *backend-env
+    networks: [backend]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/api", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 256m, pids: 128}
+    restart: unless-stopped
+
+  worker:
+    <<: *hardening
+    image: whisker-backend:local
+    pull_policy: never
+    entrypoint: ["/usr/local/bin/worker"]
+    environment: *backend-env
+    networks: [backend]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 256m, pids: 128}
+    restart: unless-stopped
+
+networks:
+  # Internal only: no route to the outside. The web service (public port) joins it later.
+  backend:
+    internal: true
+
+volumes:
+  pgdata:
