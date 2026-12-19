@@ -17,18 +17,20 @@ Design canvas (owner access): https://claude.ai/artifact/6coyAjYh8aLCLoxGya3SWu
 
 Open the design canvas link above to see the screens rendered. The `.dc.html` sources here are the authoritative copy.
 
-## Pending: iteration 1b (version 0.1, F-001)
-Screens and states needed before F-001 (authentication and users) is implemented. They reuse the iteration 1 tokens and the app shell from `source/Main.dc.html`. Behaviour is specified in `docs/specs.md` (F-001 acceptance criteria).
+## Iteration 1b (version 0.1, F-001)
+Authentication and users. Reuses the iteration 1 tokens and shell. Each screen comes in dark and light (`*Light.dc.html`). Behaviour: `docs/specs.md`, F-001 acceptance criteria.
 
-| Screen / state | Contents |
-|---|---|
-| Login states | Invalid credentials error (one generic message), MFA code step after a correct password, placement of the lockout notice, session-expired notice |
-| MFA enrollment | QR code, manual key, confirm-code field; "required for admins" variant that blocks the rest of the app until done |
-| Password change | Forced change after a temporary password (blocks the rest of the app), and voluntary change from the user menu |
-| User menu | In the shell header: profile, change password, MFA, theme switch (dark / light), logout |
-| Users admin (Admin) | Users list with global role, MFA and status (active, disabled, locked); create user, showing the temporary password once; actions: disable / enable, reset password, reset MFA, unlock, change role, with confirmations |
-| Audit log (Admin) | Optional in this iteration: filterable list of audit events |
+| Screen | Source (authoritative) | Notes |
+|---|---|---|
+| Login states | `source/LoginStates.dc.html`, `source/LoginStatesLight.dc.html` | Default (code field hidden), failed attempt (one generic message), MFA step, session expired; static lockout notice under the form |
+| MFA enrollment, required for admins | `source/MfaRequired.dc.html`, `source/MfaRequiredLight.dc.html` | QR, manual key, confirm code, wrong-code state; blocks the app, only Log out |
+| Forced password change | `source/PasswordForced.dc.html`, `source/PasswordForcedLight.dc.html` | After an admin reset; live rule checklist; blocks the app, only Log out |
+| User menu and account | `source/Account.dc.html`, `source/AccountLight.dc.html` | User menu (profile, password, MFA, theme, log out); read-only profile; voluntary password change; MFA off / on (user) / on (admin) |
+| Users admin | `source/Users.dc.html`, `source/UsersLight.dc.html` | Users list with role, MFA, status, last login; row actions; self-lockout actions disabled with the reason |
+| Users admin dialogs | `source/UsersDialogs.dc.html`, `source/UsersDialogsLight.dc.html` | Create user, temporary password shown once, change role, disable, enable, reset password, reset MFA, unlock |
+| Audit log | `source/AuditLog.dc.html`, `source/AuditLogLight.dc.html` | Read-only table with filters and pagination (tab next to Users) |
 
+## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.
 - Product name: **whisker**, always lowercase in the UI wordmark. Use the SVGs in `docs/brand/` for the logo and favicon; do not redraw them.

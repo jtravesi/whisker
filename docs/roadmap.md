@@ -11,11 +11,11 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 
 ## Versions
 ### 0.1 · Foundations and SAST
-- [x] Claude Design iteration 1: design tokens (dark and light), layout; screens for login, projects, code upload, scan launch and progress, findings list and detail (F-016). Users and project members screens still to design
+- [x] Claude Design iteration 1: design tokens (dark and light), layout; screens for login, projects, code upload, scan launch and progress, findings list and detail (F-016). Project members screen still to design
 - [x] Repo docs: LICENSE (MIT), README, SECURITY.md, PR/issue templates, `.env.example`
 - [x] Makefile and Docker Compose
 - [x] Go backend skeleton (chi, oapi-codegen, sqlc, migrations), `docs/api/openapi.yaml`, React skeleton
-- [ ] Claude Design iteration 1b: login states, MFA enrollment, password change, user menu, users admin (F-001, F-016)
+- [x] Claude Design iteration 1b: login states, MFA enrollment, password change, user menu, users admin (F-001, F-016)
 - [ ] Local auth, Admin bootstrap, sessions, audit log (F-001)
 - [ ] Projects and per-project roles (F-001, F-002)
 - [ ] Archive upload with safe extraction (F-003, SEC-13)
