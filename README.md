@@ -20,7 +20,7 @@ Everything runs with Docker; the host only needs Docker and Make.
 
 ```sh
 cp .env.example .env   # then fill in the values
-make up                # build and start the stack
+make up                # build and start the stack on APP_PORT (web UI and /api)
 make down              # stop it
 ```
 

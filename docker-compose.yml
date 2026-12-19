@@ -89,8 +89,34 @@ services:
         limits: {cpus: "1", memory: 256m, pids: 128}
     restart: unless-stopped
 
+  # SPA + reverse proxy to the api. The only published port of the stack.
+  web:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      target: runtime
+    image: whisker-web:local
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    networks: [frontend, backend]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 128m, pids: 128}
+    restart: unless-stopped
+
 networks:
-  # Internal only: no route to the outside. The web service (public port) joins it later.
+  # Published port only (web).
+  frontend: {}
+  # Internal only: no route to the outside.
   backend:
     internal: true
 

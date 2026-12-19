@@ -1,0 +1,6 @@
+# Only what the web image needs from the repository root context.
+*
+!web/
+!docs/brand/
+web/node_modules/
+web/dist/
