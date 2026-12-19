@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config holds the settings shared by the api and worker services.
@@ -21,6 +23,42 @@ type Config struct {
 	HTTPAddr string
 	LogLevel slog.Level
 	DB       DB
+	Session  Session
+	// TrustedProxies are the operator's reverse proxies (CIDRs) whose
+	// X-Forwarded-For entries are skipped when resolving the client IP.
+	TrustedProxies []netip.Prefix
+	Bootstrap      Bootstrap
+}
+
+// Session holds the session timeouts (SEC-23).
+type Session struct {
+	IdleTimeout     time.Duration
+	AbsoluteTimeout time.Duration
+}
+
+// Bootstrap holds the optional first-admin credentials (SEC-25).
+type Bootstrap struct {
+	Username string
+	Password string
+}
+
+// Set reports whether both bootstrap variables are present.
+func (b Bootstrap) Set() bool { return b.Username != "" && b.Password != "" }
+
+// String implements fmt.Stringer without the password.
+func (b Bootstrap) String() string {
+	if b.Password == "" {
+		return "{username:" + b.Username + "}"
+	}
+	return "{username:" + b.Username + " password:" + redacted + "}"
+}
+
+// GoString keeps %#v from printing the password.
+func (b Bootstrap) GoString() string { return b.String() }
+
+// LogValue implements slog.LogValuer without the password.
+func (b Bootstrap) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("username", b.Username), slog.Bool("password_set", b.Password != ""))
 }
 
 // DB holds the PostgreSQL connection settings.
@@ -90,6 +128,40 @@ func Load(getenv func(string) string) (Config, error) {
 
 	if _, err := ParseHTTPAddr(cfg.HTTPAddr); err != nil {
 		errs = append(errs, err)
+	}
+
+	duration := func(key, def string, min, max time.Duration) time.Duration {
+		d, err := time.ParseDuration(get(key, def))
+		if err != nil || d < min || d > max {
+			errs = append(errs, fmt.Errorf("%s must be a duration between %s and %s", key, min, max))
+		}
+		return d
+	}
+	cfg.Session.IdleTimeout = duration("SESSION_IDLE_TIMEOUT", "30m", time.Minute, 24*time.Hour)
+	cfg.Session.AbsoluteTimeout = duration("SESSION_ABSOLUTE_TIMEOUT", "12h", time.Hour, 30*24*time.Hour)
+	if cfg.Session.AbsoluteTimeout < cfg.Session.IdleTimeout {
+		errs = append(errs, errors.New("SESSION_ABSOLUTE_TIMEOUT must not be shorter than SESSION_IDLE_TIMEOUT"))
+	}
+
+	for _, field := range strings.FieldsFunc(get("TRUSTED_PROXIES", ""), func(r rune) bool { return r == ',' || r == ' ' }) {
+		prefix, err := netip.ParsePrefix(field)
+		if err != nil {
+			errs = append(errs, errors.New("TRUSTED_PROXIES must be a comma-separated list of CIDRs"))
+			break
+		}
+		cfg.TrustedProxies = append(cfg.TrustedProxies, prefix.Masked())
+	}
+
+	// Both or neither; the password keeps surrounding whitespace.
+	cfg.Bootstrap = Bootstrap{
+		Username: get("BOOTSTRAP_ADMIN_USERNAME", ""),
+		Password: getenv("BOOTSTRAP_ADMIN_PASSWORD"),
+	}
+	if (cfg.Bootstrap.Username == "") != (strings.TrimSpace(cfg.Bootstrap.Password) == "") {
+		errs = append(errs, errors.New("BOOTSTRAP_ADMIN_USERNAME and BOOTSTRAP_ADMIN_PASSWORD must be set together"))
+	}
+	if strings.TrimSpace(cfg.Bootstrap.Password) == "" {
+		cfg.Bootstrap.Password = ""
 	}
 
 	if len(errs) > 0 {

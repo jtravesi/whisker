@@ -14,6 +14,9 @@ x-backend-env: &backend-env
   POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
   LOG_LEVEL: ${LOG_LEVEL:-info}
+  SESSION_IDLE_TIMEOUT: ${SESSION_IDLE_TIMEOUT:-30m}
+  SESSION_ABSOLUTE_TIMEOUT: ${SESSION_ABSOLUTE_TIMEOUT:-12h}
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
 
 services:
   postgres:
@@ -60,7 +63,11 @@ services:
     image: whisker-backend:local
     pull_policy: never
     command: ["serve"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # One-time first admin (SEC-25): only the api needs these.
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
     networks: [backend]
     depends_on:
       migrate: {condition: service_completed_successfully}

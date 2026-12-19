@@ -75,9 +75,9 @@ An open source **aggregator of security tools** for web applications. It runs SA
 - State-changing requests require a session-bound CSRF token header and a same-origin `Origin`. The login request checks `Origin` (login CSRF).
 
 **Audit log (SEC-60, SEC-61)**
-- Audited events: login success and failure (the failure reason is visible only to admins), logout, password changed and reset, MFA enrolled, disabled and reset, user created, disabled and enabled, global role changed, account unlocked, bootstrap admin created, and every CLI action.
+- Audited events: login success and failure (the failure reason is visible only to admins), logout, password changed and reset, MFA enrolled, disabled and reset, user created, disabled and enabled, global role changed, account locked and unlocked, bootstrap admin created, and every CLI action.
 - Each entry records time, actor user ID, action, target user ID, outcome, request ID and client IP. Never passwords, codes, tokens, or the username typed for an account that does not exist.
-- The audit log is append-only for the application. Admins read it through the API; its screen comes later.
+- The audit log is append-only for the application and kept indefinitely (no automatic purge, no export in 0.1). Admins read it through the API and the Audit log screen.
 
 **API**
 - Self-service: current user, change password, enroll and disable MFA, logout.

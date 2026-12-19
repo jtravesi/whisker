@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testPassword = "s3cr3t-p@ss/word"
@@ -162,5 +164,75 @@ func TestParseHTTPAddr(t *testing.T) {
 		if _, err := ParseHTTPAddr(addr); err == nil {
 			t.Errorf("ParseHTTPAddr(%q): expected error", addr)
 		}
+	}
+}
+
+func TestSessionAndProxyDefaults(t *testing.T) {
+	cfg, err := Load(env(validEnv()))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Session.IdleTimeout != 30*time.Minute || cfg.Session.AbsoluteTimeout != 12*time.Hour {
+		t.Errorf("session timeouts = %v / %v, want 30m / 12h", cfg.Session.IdleTimeout, cfg.Session.AbsoluteTimeout)
+	}
+	if len(cfg.TrustedProxies) != 0 || cfg.Bootstrap.Set() {
+		t.Errorf("unexpected defaults: proxies=%v bootstrap=%v", cfg.TrustedProxies, cfg.Bootstrap)
+	}
+}
+
+func TestSessionProxyAndBootstrapValues(t *testing.T) {
+	e := validEnv()
+	e["SESSION_IDLE_TIMEOUT"] = "15m"
+	e["SESSION_ABSOLUTE_TIMEOUT"] = "8h"
+	e["TRUSTED_PROXIES"] = "10.0.0.0/8, 2001:db8::/32"
+	e["BOOTSTRAP_ADMIN_USERNAME"] = "admin"
+	e["BOOTSTRAP_ADMIN_PASSWORD"] = testPassword
+	cfg, err := Load(env(e))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Session.IdleTimeout != 15*time.Minute || cfg.Session.AbsoluteTimeout != 8*time.Hour {
+		t.Errorf("session timeouts = %v / %v", cfg.Session.IdleTimeout, cfg.Session.AbsoluteTimeout)
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("2001:db8::/32")}
+	if len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[0] != want[0] || cfg.TrustedProxies[1] != want[1] {
+		t.Errorf("TrustedProxies = %v, want %v", cfg.TrustedProxies, want)
+	}
+	if !cfg.Bootstrap.Set() || cfg.Bootstrap.Username != "admin" {
+		t.Errorf("bootstrap not loaded: %v", cfg.Bootstrap)
+	}
+
+	var logs bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logs, nil)).Info("config", "bootstrap", cfg.Bootstrap)
+	for name, out := range map[string]string{
+		"%+v": fmt.Sprintf("%+v", cfg), "%#v": fmt.Sprintf("%#v", cfg.Bootstrap), "slog": logs.String(),
+	} {
+		if strings.Contains(out, testPassword) {
+			t.Errorf("%s exposes the bootstrap password: %s", name, out)
+		}
+	}
+}
+
+func TestSessionProxyAndBootstrapInvalid(t *testing.T) {
+	cases := map[string]map[string]string{
+		"SESSION_IDLE_TIMEOUT":     {"SESSION_IDLE_TIMEOUT": "10s"},
+		"SESSION_ABSOLUTE_TIMEOUT": {"SESSION_IDLE_TIMEOUT": "2h", "SESSION_ABSOLUTE_TIMEOUT": "1h"},
+		"TRUSTED_PROXIES":          {"TRUSTED_PROXIES": "10.0.0.0/8,not-a-cidr"},
+		"BOOTSTRAP_ADMIN_PASSWORD": {"BOOTSTRAP_ADMIN_USERNAME": "admin"},
+	}
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := validEnv()
+			for k, v := range extra {
+				e[k] = v
+			}
+			_, err := Load(env(e))
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), name) {
+				t.Errorf("error %q does not mention %s", err, name)
+			}
+		})
 	}
 }
