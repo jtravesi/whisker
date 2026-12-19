@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -98,7 +99,7 @@ func requestValidator(spec *openapi3.T, logger *slog.Logger) MiddlewareFunc {
 		Options: openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc},
 		ErrorHandlerWithOpts: func(ctx context.Context, err error, w http.ResponseWriter, _ *http.Request, opts oapimw.ErrorHandlerOpts) {
 			logger.InfoContext(ctx, "request rejected by schema validation",
-				"request_id", chimw.GetReqID(ctx), "error", err)
+				"request_id", chimw.GetReqID(ctx), "reason", validationReason(err))
 			if opts.StatusCode == http.StatusNotFound {
 				writeError(w, http.StatusNotFound, "not found")
 				return
@@ -111,6 +112,29 @@ func requestValidator(spec *openapi3.T, logger *slog.Logger) MiddlewareFunc {
 			writeError(w, http.StatusBadRequest, "invalid request")
 		},
 	})
+}
+
+// validationReason describes a validation failure without the offending
+// value: kin-openapi schema errors embed it, and a login body carries the
+// password (SEC-41).
+func validationReason(err error) string {
+	var reqErr *openapi3filter.RequestError
+	if !errors.As(err, &reqErr) {
+		return "request does not match the API contract"
+	}
+	where := "body"
+	if reqErr.Parameter != nil {
+		where = reqErr.Parameter.In + " parameter " + reqErr.Parameter.Name
+	}
+	var schemaErr *openapi3.SchemaError
+	if errors.As(err, &schemaErr) {
+		field := strings.Join(schemaErr.JSONPointer(), "/")
+		return fmt.Sprintf("%s: field %q fails %q", where, field, schemaErr.SchemaField)
+	}
+	if reqErr.Reason != "" {
+		return where + ": " + reqErr.Reason
+	}
+	return where + ": invalid"
 }
 
 // Generic error bodies only; details go to the server log (SEC-53).

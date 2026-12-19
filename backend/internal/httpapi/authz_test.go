@@ -410,3 +410,28 @@ func TestChunkedOversizedBodyIs413(t *testing.T) {
 		t.Fatalf("status = %d, want 413", rec.Code)
 	}
 }
+
+func TestValidationLogsNeverContainThePassword(t *testing.T) {
+	var logs strings.Builder
+	fa := &fakeAuth{loginP: alice}
+	h, err := NewRouter(slog.New(slog.NewJSONHandler(&logs, nil)), NewServer(fa), fa, RouterConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const secret = "my-real-password-123"
+	for _, body := range []string{
+		`{"username":"a","password":"` + secret + `","extra":1}`,
+		`{"password":"` + secret + `"}`,
+		`{"username":"a","password":"` + secret + `","code":"abc"}`,
+	} {
+		if rec := serve(h, http.MethodPost, "/api/v1/auth/login", body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s: status = %d, want 400", body, rec.Code)
+		}
+	}
+	if strings.Contains(logs.String(), secret) {
+		t.Fatalf("validation log contains the password: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "request rejected by schema validation") {
+		t.Fatalf("validation failures not logged: %s", logs.String())
+	}
+}
