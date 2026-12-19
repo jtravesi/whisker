@@ -128,6 +128,33 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 	return i, err
 }
 
+const getUserForUpdate = `-- name: GetUserForUpdate :one
+SELECT id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at FROM users WHERE id = $1 FOR UPDATE
+`
+
+// Locks the user row for the rest of the transaction, so concurrent sign-in
+// attempts see each other's lockout updates.
+func (q *Queries) GetUserForUpdate(ctx context.Context, id uuid.UUID) (User, error) {
+	row := q.db.QueryRow(ctx, getUserForUpdate, id)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.DisplayName,
+		&i.GlobalRole,
+		&i.PasswordHash,
+		&i.PasswordMustChange,
+		&i.MfaEnabled,
+		&i.FailedLogins,
+		&i.LockedUntil,
+		&i.DisabledAt,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const lockBootstrap = `-- name: LockBootstrap :exec
 SELECT pg_advisory_xact_lock(7300112001)
 `

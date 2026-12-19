@@ -71,6 +71,10 @@ paths:
                 $ref: "#/components/schemas/LoginError"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/auth/logout:
     post:
@@ -205,6 +209,18 @@ components:
             $ref: "#/components/schemas/Error"
     Forbidden:
       description: Not allowed (role, restricted session, CSRF or origin check)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooManyRequests:
+      description: Too many attempts from this client; retry later
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ServiceUnavailable:
+      description: Temporarily unable to process the request; retry later
       content:
         application/json:
           schema:

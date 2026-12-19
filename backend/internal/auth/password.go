@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -77,10 +78,20 @@ func NewHasher(maxConcurrent int) (*Hasher, error) {
 	return h, nil
 }
 
+// ErrBusy means every hashing slot stayed taken for maxHashWait: the
+// request fails fast instead of queueing behind a flood of sign-ins.
+var ErrBusy = errors.New("password hashing busy")
+
+const maxHashWait = 5 * time.Second
+
 func (h *Hasher) acquire(ctx context.Context) error {
+	t := time.NewTimer(maxHashWait)
+	defer t.Stop()
 	select {
 	case h.sem <- struct{}{}:
 		return nil
+	case <-t.C:
+		return ErrBusy
 	case <-ctx.Done():
 		return ctx.Err()
 	}

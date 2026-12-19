@@ -37,3 +37,8 @@ UPDATE users SET disabled_at = sqlc.arg(now)::timestamptz, updated_at = sqlc.arg
 -- Serialises the first-admin bootstrap across api replicas.
 -- name: LockBootstrap :exec
 SELECT pg_advisory_xact_lock(7300112001);
+
+-- Locks the user row for the rest of the transaction, so concurrent sign-in
+-- attempts see each other's lockout updates.
+-- name: GetUserForUpdate :one
+SELECT * FROM users WHERE id = @id FOR UPDATE;

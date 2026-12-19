@@ -22,12 +22,18 @@ func (s *Server) Login(ctx context.Context, req LoginRequestObject) (LoginRespon
 	if req.Body == nil {
 		return Login400JSONResponse{BadRequestJSONResponse{Error: "invalid request"}}, nil
 	}
-	token, p, err := s.auth.Login(ctx, req.Body.Username, req.Body.Password, req.Body.Code, requestMeta(ctx))
+	meta := requestMeta(ctx)
+	if !s.loginLimiter.Allow(meta.ClientIP, time.Now()) {
+		return Login429JSONResponse{TooManyRequestsJSONResponse{Error: "too many requests"}}, nil
+	}
+	token, p, err := s.auth.Login(ctx, req.Body.Username, req.Body.Password, req.Body.Code, meta)
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		return Login401JSONResponse{Error: InvalidCredentials}, nil
 	case errors.Is(err, auth.ErrMFARequired):
 		return Login401JSONResponse{Error: MfaRequired}, nil
+	case errors.Is(err, auth.ErrBusy):
+		return Login503JSONResponse{ServiceUnavailableJSONResponse{Error: "busy"}}, nil
 	case err != nil:
 		return nil, err
 	}

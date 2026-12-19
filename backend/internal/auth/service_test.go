@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -56,6 +57,7 @@ func newFixture(t *testing.T) *fixture {
 	svc := NewService(pool, h, Config{IdleTimeout: 30 * time.Minute, AbsoluteTimeout: 12 * time.Hour},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	svc.now = clock.now
+	svc.failureFloor = 0 // TestFailureFloor covers it
 	return &fixture{svc: svc, pool: pool, q: sqlc.New(pool), clock: clock, hasher: h}
 }
 
@@ -474,5 +476,51 @@ func TestPurgeExpiredSessions(t *testing.T) {
 	}
 	if n, err := PurgeExpiredSessions(ctx, f.q, f.clock.t.Add(31*time.Minute), 30*time.Minute); err != nil || n != 1 {
 		t.Fatalf("purge of an idle session = %d, %v; want 1", n, err)
+	}
+}
+
+func TestConcurrentFailuresCannotBypassLockout(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	u, temp := f.createUser(t, "maria", RoleUser)
+
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			_, _, _ = f.svc.Login(ctx, "maria", "not the password", nil, testMeta)
+		})
+	}
+	wg.Wait()
+
+	fresh := f.user(t, u.ID)
+	if fresh.FailedLogins != 5 || fresh.LockedUntil == nil {
+		t.Fatalf("after 12 concurrent failures: failed=%d locked=%v; want exactly 5 counted and a lock",
+			fresh.FailedLogins, fresh.LockedUntil)
+	}
+	if _, _, err := f.svc.Login(ctx, "maria", temp, nil, testMeta); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("correct password while locked: %v", err)
+	}
+}
+
+func TestFailureFloor(t *testing.T) {
+	f := newFixture(t)
+	f.svc.failureFloor = 300 * time.Millisecond
+	start := time.Now()
+	_, _, err := f.svc.Login(context.Background(), "nobody-here", "some password", nil, testMeta)
+	if !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 300*time.Millisecond {
+		t.Fatalf("failed login returned after %v, want >= 300ms", elapsed)
+	}
+}
+
+func TestBootstrapIgnoresLeftoverInvalidValues(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.createUser(t, "lucas", RoleUser)
+	created, err := f.svc.Bootstrap(ctx, "Not Valid", "short")
+	if err != nil || created {
+		t.Fatalf("Bootstrap with users present = %v, %v; want false, nil", created, err)
 	}
 }

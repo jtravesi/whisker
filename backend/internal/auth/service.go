@@ -37,6 +37,10 @@ const touchInterval = time.Minute
 // MaxDisplayNameLength matches the database constraint.
 const MaxDisplayNameLength = 128
 
+// minFailureDuration is the minimum time a failed sign-in takes. It hides the
+// small differences in database work between failure causes (SEC-22).
+const minFailureDuration = 250 * time.Millisecond
+
 // Service implements sign-in, sessions and account creation.
 type Service struct {
 	pool   *pgxpool.Pool
@@ -44,11 +48,13 @@ type Service struct {
 	cfg    Config
 	now    func() time.Time
 	logger *slog.Logger
+	// failureFloor is minFailureDuration; tests lower it.
+	failureFloor time.Duration
 }
 
 // NewService returns an auth service backed by pool.
 func NewService(pool *pgxpool.Pool, hasher PasswordHasher, cfg Config, logger *slog.Logger) *Service {
-	return &Service{pool: pool, hasher: hasher, cfg: cfg, now: time.Now, logger: logger}
+	return &Service{pool: pool, hasher: hasher, cfg: cfg, now: time.Now, logger: logger, failureFloor: minFailureDuration}
 }
 
 // SessionMaxAge is the cookie lifetime: the absolute session timeout.
@@ -67,6 +73,28 @@ func (s *Service) inTx(ctx context.Context, fn func(q *sqlc.Queries) error) erro
 // and disabled paths spend the same password-hashing time as a wrong
 // password, so neither the message nor the timing reveals the cause (SEC-22).
 func (s *Service) Login(ctx context.Context, username, password string, code *string, meta RequestMeta) (string, Principal, error) {
+	start := time.Now()
+	token, p, err := s.login(ctx, username, password, code, meta)
+	if errors.Is(err, ErrInvalidCredentials) {
+		waitUntil(ctx, start.Add(s.failureFloor))
+	}
+	return token, p, err
+}
+
+func waitUntil(ctx context.Context, deadline time.Time) {
+	d := time.Until(deadline)
+	if d <= 0 {
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
+	}
+}
+
+func (s *Service) login(ctx context.Context, username, password string, code *string, meta RequestMeta) (string, Principal, error) {
 	now := s.now()
 	username = strings.ToLower(strings.TrimSpace(username))
 
@@ -108,7 +136,19 @@ func (s *Service) Login(ctx context.Context, username, password string, code *st
 	}
 
 	token, csrf := newToken(), newToken()
+	lockedMeanwhile := false
 	err = s.inTx(ctx, func(q *sqlc.Queries) error {
+		// Re-check under a row lock: a concurrent attempt may have locked or
+		// disabled the account while this password was being verified.
+		cur, err := q.GetUserForUpdate(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		if cur.DisabledAt != nil || (cur.LockedUntil != nil && now.Before(*cur.LockedUntil)) {
+			lockedMeanwhile = true
+			return nil
+		}
+		u = cur
 		if err := q.RecordSuccessfulLogin(ctx, sqlc.RecordSuccessfulLoginParams{Now: now, ID: u.ID}); err != nil {
 			return err
 		}
@@ -129,6 +169,9 @@ func (s *Service) Login(ctx context.Context, username, password string, code *st
 	if err != nil {
 		return "", Principal{}, fmt.Errorf("create session: %w", err)
 	}
+	if lockedMeanwhile {
+		return "", Principal{}, s.failure(ctx, now, &u.ID, audit.ReasonLocked, meta)
+	}
 	return token, principalFor(u, csrf, hashToken(token)), nil
 }
 
@@ -148,6 +191,19 @@ func (s *Service) failure(ctx context.Context, now time.Time, target *uuid.UUID,
 // consecutive failure, and audits both.
 func (s *Service) countFailure(ctx context.Context, now time.Time, userID uuid.UUID, reason string, meta RequestMeta) error {
 	err := s.inTx(ctx, func(q *sqlc.Queries) error {
+		// Under a row lock, attempts that were verified concurrently are
+		// serialised: once one of them locks the account, the others are
+		// recorded as locked and not counted.
+		cur, err := q.GetUserForUpdate(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if cur.LockedUntil != nil && now.Before(*cur.LockedUntil) {
+			return audit.Record(ctx, q, now, audit.Event{
+				Action: audit.ActionLogin, Target: &userID, Reason: audit.ReasonLocked,
+				RequestID: meta.RequestID, ClientIP: meta.ClientIP,
+			})
+		}
 		row, err := q.RecordFailedLogin(ctx, sqlc.RecordFailedLoginParams{Now: now, ID: userID})
 		if err != nil {
 			return err
@@ -276,15 +332,10 @@ func (s *Service) CreateUser(ctx context.Context, actor *uuid.UUID, nu NewUser, 
 }
 
 // Bootstrap creates the first admin from the operator-provided credentials
-// if no user exists yet (SEC-25). It returns false when users already exist.
+// if no user exists yet (SEC-25). Once users exist the values are ignored
+// without validation, so leftover variables never block start-up.
 func (s *Service) Bootstrap(ctx context.Context, username, password string) (bool, error) {
 	username = strings.TrimSpace(username)
-	if err := ValidateUsername(username); err != nil {
-		return false, fmt.Errorf("BOOTSTRAP_ADMIN_USERNAME: %w", err)
-	}
-	if err := ValidatePassword(username, password); err != nil {
-		return false, fmt.Errorf("BOOTSTRAP_ADMIN_PASSWORD: %w", err)
-	}
 	now := s.now()
 	created := false
 	err := s.inTx(ctx, func(q *sqlc.Queries) error {
@@ -294,6 +345,12 @@ func (s *Service) Bootstrap(ctx context.Context, username, password string) (boo
 		n, err := q.CountUsers(ctx)
 		if err != nil || n > 0 {
 			return err
+		}
+		if err := ValidateUsername(username); err != nil {
+			return fmt.Errorf("BOOTSTRAP_ADMIN_USERNAME: %w", err)
+		}
+		if err := ValidatePassword(username, password); err != nil {
+			return fmt.Errorf("BOOTSTRAP_ADMIN_PASSWORD: %w", err)
 		}
 		hash, err := s.hasher.Hash(ctx, password)
 		if err != nil {

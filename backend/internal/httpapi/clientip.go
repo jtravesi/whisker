@@ -12,8 +12,11 @@ import (
 // The api is only reachable through the web container (nginx), which appends
 // the address it saw to X-Forwarded-For. The chain is walked from the right:
 // the rightmost entry is nginx's peer; entries that belong to the operator's
-// reverse proxies (trusted) are skipped. Values a client puts in the header
-// sit further left and are never picked unless every hop is trusted.
+// reverse proxies (trusted) are skipped. Each proxy appends the peer it
+// received the request from, so the first untrusted entry from the right is
+// the address the nearest trusted proxy saw: the client. Values a client
+// puts in the header sit further left and are never reached. This relies on
+// trusted proxies appending to X-Forwarded-For, as nginx, Caddy and Traefik do.
 func clientIP(r *http.Request, trusted []netip.Prefix) *netip.Addr {
 	var chain []netip.Addr
 	for _, header := range r.Header.Values("X-Forwarded-For") {

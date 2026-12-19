@@ -236,3 +236,15 @@ func TestSessionProxyAndBootstrapInvalid(t *testing.T) {
 		})
 	}
 }
+
+func TestInvalidDurationReportsOnlyItself(t *testing.T) {
+	e := validEnv()
+	e["SESSION_ABSOLUTE_TIMEOUT"] = "12hours"
+	_, err := Load(env(e))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "must not be shorter") {
+		t.Errorf("parse error also reported a misleading comparison: %v", err)
+	}
+}

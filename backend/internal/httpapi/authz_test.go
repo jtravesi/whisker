@@ -370,3 +370,43 @@ func TestLogoutRequiresCSRFToken(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginRateLimitedPerClient(t *testing.T) {
+	fa := &fakeAuth{loginErr: auth.ErrInvalidCredentials}
+	h := newAuthRouter(t, fa)
+	body := `{"username":"a","password":"b"}`
+	xff := withHeader("X-Forwarded-For", "198.51.100.20")
+	for i := range loginBurst {
+		if rec := serve(h, http.MethodPost, "/api/v1/auth/login", body, xff); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	if rec := serve(h, http.MethodPost, "/api/v1/auth/login", body, xff); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("over the limit: status = %d, want 429", rec.Code)
+	}
+	other := withHeader("X-Forwarded-For", "198.51.100.21")
+	if rec := serve(h, http.MethodPost, "/api/v1/auth/login", body, other); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("other client: status = %d, want 401", rec.Code)
+	}
+}
+
+func TestLoginBusyIs503(t *testing.T) {
+	h := newAuthRouter(t, &fakeAuth{loginErr: auth.ErrBusy})
+	rec := serve(h, http.MethodPost, "/api/v1/auth/login", `{"username":"a","password":"b"}`)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+}
+
+func TestChunkedOversizedBodyIs413(t *testing.T) {
+	h := newAuthRouter(t, &fakeAuth{loginP: alice})
+	big := `{"username":"a","password":"` + strings.Repeat("x", maxRequestBody) + `"}`
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/auth/login", strings.NewReader(big))
+	req.ContentLength = -1 // chunked: limitBody cannot reject it up front
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", rec.Code)
+	}
+}

@@ -26,14 +26,15 @@ const maxRequestBody = 1 << 20 // 1 MiB
 
 // Server implements StrictServerInterface.
 type Server struct {
-	auth AuthService
+	auth         AuthService
+	loginLimiter *ipLimiter
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
 // NewServer returns the API handlers.
 func NewServer(authSvc AuthService) *Server {
-	return &Server{auth: authSvc}
+	return &Server{auth: authSvc, loginLimiter: newIPLimiter(loginInterval, loginBurst)}
 }
 
 // GetHealth is a liveness check: it does not touch the database.
@@ -100,6 +101,11 @@ func requestValidator(spec *openapi3.T, logger *slog.Logger) MiddlewareFunc {
 				"request_id", chimw.GetReqID(ctx), "error", err)
 			if opts.StatusCode == http.StatusNotFound {
 				writeError(w, http.StatusNotFound, "not found")
+				return
+			}
+			// Bodies without Content-Length hit limitBody while validated.
+			if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
+				writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 				return
 			}
 			writeError(w, http.StatusBadRequest, "invalid request")

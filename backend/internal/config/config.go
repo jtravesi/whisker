@@ -130,16 +130,18 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, err)
 	}
 
-	duration := func(key, def string, min, max time.Duration) time.Duration {
+	duration := func(key, def string, min, max time.Duration) (time.Duration, bool) {
 		d, err := time.ParseDuration(get(key, def))
 		if err != nil || d < min || d > max {
 			errs = append(errs, fmt.Errorf("%s must be a duration between %s and %s", key, min, max))
+			return 0, false
 		}
-		return d
+		return d, true
 	}
-	cfg.Session.IdleTimeout = duration("SESSION_IDLE_TIMEOUT", "30m", time.Minute, 24*time.Hour)
-	cfg.Session.AbsoluteTimeout = duration("SESSION_ABSOLUTE_TIMEOUT", "12h", time.Hour, 30*24*time.Hour)
-	if cfg.Session.AbsoluteTimeout < cfg.Session.IdleTimeout {
+	var idleOK, absOK bool
+	cfg.Session.IdleTimeout, idleOK = duration("SESSION_IDLE_TIMEOUT", "30m", time.Minute, 24*time.Hour)
+	cfg.Session.AbsoluteTimeout, absOK = duration("SESSION_ABSOLUTE_TIMEOUT", "12h", time.Hour, 30*24*time.Hour)
+	if idleOK && absOK && cfg.Session.AbsoluteTimeout < cfg.Session.IdleTimeout {
 		errs = append(errs, errors.New("SESSION_ABSOLUTE_TIMEOUT must not be shorter than SESSION_IDLE_TIMEOUT"))
 	}
 
