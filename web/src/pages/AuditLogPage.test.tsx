@@ -1,0 +1,117 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { setSession } from "../api/client.ts";
+import { actionLabel, formatLastLogin } from "../features/users/format.ts";
+import { adminUser, fakeApi } from "../test/fakeApi.ts";
+import { renderApp } from "../test/render.tsx";
+
+afterEach(() => {
+  setSession(null);
+  vi.unstubAllGlobals();
+});
+
+function event(id: number, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    at: "2026-12-19T21:38:04.123Z",
+    action: "login",
+    outcome: "success",
+    details: {},
+    ...extra,
+  };
+}
+
+describe("audit labels", () => {
+  it("follows the design wording", () => {
+    expect(actionLabel({ action: "login", details: {} })).toBe("Sign-in");
+    expect(actionLabel({ action: "role_changed", details: { from: "user", to: "admin" } })).toBe(
+      "Role changed: User → Admin",
+    );
+    expect(actionLabel({ action: "something_new", details: {} })).toBe("something_new");
+  });
+
+  it("shows audit times in UTC whatever offset the API uses", async () => {
+    const { formatUtc } = await import("../features/users/format.ts");
+    expect(formatUtc("2026-12-19T22:38:04+01:00")).toBe("2026-12-19 21:38:04");
+    expect(formatUtc("2026-12-19T21:38:04.123Z")).toBe("2026-12-19 21:38:04");
+  });
+
+  it("formats last login relative to today", () => {
+    const now = new Date(2026, 11, 19, 22, 0);
+    expect(formatLastLogin(new Date(2026, 11, 19, 21, 38).toISOString(), now)).toBe("Today 21:38");
+    expect(formatLastLogin(new Date(2026, 11, 18, 10, 15).toISOString(), now)).toBe(
+      "Yesterday 10:15",
+    );
+    expect(formatLastLogin(new Date(2026, 10, 12, 9, 0).toISOString(), now)).toBe("12 Nov 2026");
+    expect(formatLastLogin(undefined, now)).toBe("Never");
+  });
+});
+
+describe("AuditLogPage", () => {
+  it("shows events, the total and pages with before_id", async () => {
+    const page1 = Array.from({ length: 50 }, (_, i) => event(120 - i));
+    const page2 = [
+      event(70, {
+        action: "role_changed",
+        outcome: "success",
+        details: { from: "user", to: "admin" },
+        actor: { id: adminUser.id, username: "jose" },
+        target: { id: adminUser.id, username: "lucas" },
+        client_ip: "192.0.2.14",
+      }),
+      event(69, { outcome: "failure", reason: "bad_password" }),
+    ];
+    const api = fakeApi({
+      "GET /api/v1/auth/me": () => ({ status: 200, body: adminUser }),
+      "GET /api/v1/users": () => ({ status: 200, body: { users: [] } }),
+      "GET /api/v1/audit-events": (req) => {
+        const before = new URL(req.url).searchParams.get("before_id");
+        return before === "71"
+          ? { status: 200, body: { events: page2, total: 52 } }
+          : { status: 200, body: { events: page1, total: 52, next_before_id: 71 } };
+      },
+    });
+    renderApp("/users/audit");
+    const user = userEvent.setup();
+
+    expect(await screen.findByText("Showing 1–50 of 52 events")).toBeTruthy();
+    expect(screen.getAllByText("2026-12-19 21:38:04")).toHaveLength(50);
+    expect(api.calls.some((c) => c.path === "/api/v1/audit-events")).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Showing 51–52 of 52 events")).toBeTruthy();
+    expect(screen.getByText("Role changed: User → Admin")).toBeTruthy();
+    expect(screen.getByText("Failed")).toBeTruthy();
+    expect(screen.getByText("192.0.2.14")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Previous" }));
+    await waitFor(() => expect(screen.getByText("Showing 1–50 of 52 events")).toBeTruthy());
+  });
+
+  it("sends the filters and the date range", async () => {
+    const urls: URL[] = [];
+    fakeApi({
+      "GET /api/v1/auth/me": () => ({ status: 200, body: adminUser }),
+      "GET /api/v1/users": () => ({ status: 200, body: { users: [] } }),
+      "GET /api/v1/audit-events": (req) => {
+        urls.push(new URL(req.url));
+        return { status: 200, body: { events: [], total: 0 } };
+      },
+    });
+    renderApp("/users/audit");
+    const user = userEvent.setup();
+    await screen.findByText("Showing 0 of 0 events");
+    expect(urls[0]?.searchParams.get("from")).not.toBeNull(); // last 7 days by default
+    expect(urls[0]?.searchParams.get("to")).not.toBeNull(); // snapshot upper bound
+    await user.selectOptions(screen.getByLabelText("Action"), "password_reset");
+    await user.selectOptions(screen.getByLabelText("Date"), "all");
+    await waitFor(() => {
+      const last = urls.at(-1);
+      expect(last?.searchParams.get("action")).toBe("password_reset");
+      expect(last?.searchParams.get("from")).toBeNull();
+    });
+  });
+});

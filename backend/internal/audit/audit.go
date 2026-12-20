@@ -132,3 +132,13 @@ func (r *Reader) Search(ctx context.Context, f Filter) ([]sqlc.SearchAuditEvents
 	}
 	return r.q.SearchAuditEvents(ctx, p)
 }
+
+// Count returns how many events match f, across all pages (f.BeforeID and
+// f.Limit are ignored).
+func (r *Reader) Count(ctx context.Context, f Filter) (int64, error) {
+	p := sqlc.CountAuditEventsParams{UserID: f.UserID, FromAt: f.From, ToAt: f.To}
+	if f.Action != "" {
+		p.Action = &f.Action
+	}
+	return r.q.CountAuditEvents(ctx, p)
+}

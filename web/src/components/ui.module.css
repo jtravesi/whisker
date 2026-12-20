@@ -146,6 +146,14 @@
   background: var(--color-accent-soft);
   color: var(--color-accent-hover);
 }
+.chipViolet {
+  background: var(--color-violet-bg);
+  color: var(--color-violet-fg);
+}
+.chipDanger {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-fg);
+}
 
 .card {
   padding: 24px;

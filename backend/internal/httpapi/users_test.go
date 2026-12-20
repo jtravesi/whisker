@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jtravesi/whisker/backend/internal/audit"
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 )
@@ -162,5 +165,38 @@ func TestUserResponsesCarryNoSecrets(t *testing.T) {
 				t.Errorf("response contains %q: %s", bad, rec)
 			}
 		}
+	}
+}
+
+type fakeAudit struct{ last audit.Filter }
+
+func (f *fakeAudit) Search(_ context.Context, flt audit.Filter) ([]sqlc.SearchAuditEventsRow, error) {
+	f.last = flt
+	return []sqlc.SearchAuditEventsRow{{ID: 7, At: time.Now(), Action: "login", Outcome: "success", Details: []byte("{}")}}, nil
+}
+
+func (f *fakeAudit) Count(context.Context, audit.Filter) (int64, error) { return 214, nil }
+
+func TestAuditEventsIncludeTotal(t *testing.T) {
+	admin := auth.Principal{UserID: uuid.New(), Username: "maria", Role: auth.RoleAdmin, Restrictions: []auth.Restriction{}, CSRFToken: "csrf-maria"}
+	fa := &fakeAuth{sessions: map[string]auth.Principal{"tok-maria": admin}}
+	ar := &fakeAudit{}
+	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, ar), fa, RouterConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := serve(h, http.MethodGet, "/api/v1/audit-events?action=login&limit=1&before_id=9", "", withCookie("tok-maria"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	var body AuditEventList
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Total != 214 || len(body.Events) != 1 || body.NextBeforeId == nil || *body.NextBeforeId != 7 {
+		t.Fatalf("body = %+v", body)
+	}
+	if ar.last.Action != "login" || ar.last.BeforeID != 9 || ar.last.Limit != 1 {
+		t.Fatalf("filter passed = %+v", ar.last)
 	}
 }

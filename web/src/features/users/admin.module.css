@@ -1,0 +1,171 @@
+/* Shared by the Users and Audit log screens (designs: Users, AuditLog). */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.titles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.eyebrow {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+}
+.tabs {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--color-divider);
+}
+.tab {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-muted);
+  border-bottom: 2px solid transparent;
+  text-decoration: none;
+}
+.tab:hover {
+  text-decoration: none;
+  color: var(--color-text);
+}
+.tab[aria-current="page"] {
+  font-weight: 600;
+  color: var(--color-text);
+  border-bottom-color: var(--color-accent);
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.search {
+  flex: 1 1 260px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-input);
+  color: var(--color-muted);
+}
+.search:focus-within {
+  border-color: var(--color-accent);
+}
+.search input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font: 14px var(--font-ui);
+  outline: none;
+}
+.select {
+  height: 40px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-input);
+  color: var(--color-text-2);
+  font: 14px var(--font-ui);
+  cursor: pointer;
+}
+.select:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+.tableWrap {
+  position: relative;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  overflow-x: auto;
+}
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+}
+.table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-muted);
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-table-head);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.table td {
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--color-divider);
+  font-size: 14px;
+  color: var(--color-text);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+.mono {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+}
+.monoSmall {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--color-text-2);
+}
+.dim {
+  color: var(--color-text-2);
+}
+.nameCell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.actionsCell {
+  text-align: right;
+  width: 52px;
+}
+.empty {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--color-muted);
+  font-size: 14px;
+}
+.footer {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pagerButtons {
+  display: flex;
+  gap: 8px;
+}
+.pagerButton {
+  height: 36px;
+}

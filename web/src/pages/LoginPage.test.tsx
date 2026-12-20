@@ -57,7 +57,7 @@ describe("LoginPage", () => {
     await user.type(code, "123456");
     await user.click(screen.getByRole("button", { name: "Verify and sign in" }));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe("/account"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/users"));
     const logins = api.calls.filter((c) => c.path === "/api/v1/auth/login");
     expect(logins.at(-1)?.body).toEqual({
       username: "jose",
@@ -90,5 +90,17 @@ describe("LoginPage", () => {
       "Your session expired. Sign in again.",
     );
     expect(screen.getByLabelText<HTMLInputElement>("Username").value).toBe("jose");
+  });
+});
+
+describe("LoginPage empty fields", () => {
+  it("moves to the empty field instead of ignoring the click", async () => {
+    fakeApi(anonymous);
+    renderApp("/login");
+    const user = userEvent.setup();
+    await screen.findByLabelText("Username");
+    await user.type(screen.getByLabelText("Username"), "jose");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Password"));
   });
 });

@@ -24,3 +24,15 @@ WHERE (sqlc.narg(action)::text IS NULL OR a.action = sqlc.narg(action)::text)
   AND (sqlc.narg(before_id)::bigint IS NULL OR a.id < sqlc.narg(before_id)::bigint)
 ORDER BY a.id DESC
 LIMIT sqlc.arg(max_rows);
+
+-- Events matching the same filters as SearchAuditEvents, across all pages.
+-- name: CountAuditEvents :one
+SELECT count(*)
+FROM audit_log a
+LEFT JOIN users actor ON actor.id = a.actor_user_id
+LEFT JOIN users target ON target.id = a.target_user_id
+WHERE (sqlc.narg(action)::text IS NULL OR a.action = sqlc.narg(action)::text)
+  AND (sqlc.narg(user_id)::uuid IS NULL OR a.actor_user_id = sqlc.narg(user_id)::uuid
+       OR a.target_user_id = sqlc.narg(user_id)::uuid)
+  AND (sqlc.narg(from_at)::timestamptz IS NULL OR a.at >= sqlc.narg(from_at)::timestamptz)
+  AND (sqlc.narg(to_at)::timestamptz IS NULL OR a.at <= sqlc.narg(to_at)::timestamptz);

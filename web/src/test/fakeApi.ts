@@ -27,7 +27,7 @@ export const adminUser = {
   id: "6f1c2b1e-0000-4000-8000-000000000001",
   username: "jose",
   display_name: "Jose",
-  global_role: "admin" as const,
+  global_role: "admin" as "admin" | "user",
   mfa_enabled: true,
   restrictions: [] as ("mfa_enrollment" | "password_change")[],
   csrf_token: "csrf-1",

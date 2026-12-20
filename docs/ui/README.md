@@ -28,7 +28,7 @@ Authentication and users. Reuses the iteration 1 tokens and shell. Each screen c
 | User menu and account | `source/Account.dc.html`, `source/AccountLight.dc.html` | User menu (profile, password, MFA, theme, log out); read-only profile; voluntary password change; MFA off / on (user) / on (admin) |
 | Users admin | `source/Users.dc.html`, `source/UsersLight.dc.html` | Users list with role, MFA, status, last login; row actions; self-lockout actions disabled with the reason |
 | Users admin dialogs | `source/UsersDialogs.dc.html`, `source/UsersDialogsLight.dc.html` | Create user, temporary password shown once, change role, disable, enable, reset password, reset MFA, unlock |
-| Audit log | `source/AuditLog.dc.html`, `source/AuditLogLight.dc.html` | Read-only table with filters and pagination (tab next to Users). The "Export CSV" button and the "kept for 365 days" footer are intentionally not implemented: no export in 0.1, and the log is kept indefinitely (`docs/specs.md`, F-001) |
+| Audit log | `source/AuditLog.dc.html`, `source/AuditLogLight.dc.html` | Read-only table with filters and pagination (tab next to Users). Intentionally not implemented: the "Export CSV" button and the "kept for 365 days" footer (no export in 0.1, the log is kept indefinitely, `docs/specs.md` F-001) and the free-text search box (the Action, User and Date filters remain) |
 
 ## Tokens derived from the iteration 1b sources
 The `.dc.html` sources use colours that the first `tokens.json` did not name. They were added to `tokens.json` with role names, taking the exact value each source uses in its dark and light variant. Nothing new was invented. CSS uses only tokens.
@@ -57,10 +57,16 @@ The `.dc.html` sources use colours that the first `tokens.json` did not name. Th
 | `shadow-menu` | `rgba(0,0,0,.28)` | `rgba(0,0,0,.28)` | Menu shadow |
 | `shadow-dialog` | `rgba(0,0,0,.35)` | `rgba(0,0,0,.35)` | Dialog shadow |
 | `overlay` | `rgba(4,6,10,.62)` | `rgba(19,21,42,.42)` | Dialog backdrop |
+| `table-head` | `#131922` | `#F4F4FA` | Table header row (Users, Audit log) |
+| `nav-fg` | `#B7C0CC` | `#3B3F5C` | Sidebar navigation links |
 
 `status.light` now holds the light values the sources show for `open`, `confirmed` and `accepted-risk`. `false-positive` and `fixed` still have no light design.
 
 The light sources also use slightly different values for four roles that already had tokens: `text-2` (`#2E3150`), `border-strong` (`#C4C6DC`), `accent-hover` (`#3730A3`) and `surface-2` (`#F9F9FD`). The existing `tokens.json` values are kept, so every screen shares one palette. Changing them would be a decision for a future design iteration.
+
+Implementation notes for iteration 1b:
+- The filter buttons of the Users and Audit log screens ("Role: All ▾") are native `<select>` elements with the same look. Other designs use native selects too (Projects, FindingDetail), so no custom dropdown is drawn.
+- Empty results ("No users match these filters.") and errors inside dialogs use the existing table and error notice styles.
 
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.

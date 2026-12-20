@@ -81,7 +81,7 @@ export function homeFor(user: CurrentUser | null | undefined): string {
   if (!user) return sessionExpired ? "/login?expired=1" : "/login";
   if (user.restrictions.includes("password_change")) return "/setup/password";
   if (user.restrictions.includes("mfa_enrollment")) return "/setup/mfa";
-  return "/account";
+  return user.global_role === "admin" ? "/users" : "/account";
 }
 
 // The sign-in page keeps the username after a session expires (design:

@@ -13,6 +13,38 @@ import (
 	"github.com/google/uuid"
 )
 
+const countAuditEvents = `-- name: CountAuditEvents :one
+SELECT count(*)
+FROM audit_log a
+LEFT JOIN users actor ON actor.id = a.actor_user_id
+LEFT JOIN users target ON target.id = a.target_user_id
+WHERE ($1::text IS NULL OR a.action = $1::text)
+  AND ($2::uuid IS NULL OR a.actor_user_id = $2::uuid
+       OR a.target_user_id = $2::uuid)
+  AND ($3::timestamptz IS NULL OR a.at >= $3::timestamptz)
+  AND ($4::timestamptz IS NULL OR a.at <= $4::timestamptz)
+`
+
+type CountAuditEventsParams struct {
+	Action *string
+	UserID *uuid.UUID
+	FromAt *time.Time
+	ToAt   *time.Time
+}
+
+// Events matching the same filters as SearchAuditEvents, across all pages.
+func (q *Queries) CountAuditEvents(ctx context.Context, arg CountAuditEventsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAuditEvents,
+		arg.Action,
+		arg.UserID,
+		arg.FromAt,
+		arg.ToAt,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const insertAuditEvent = `-- name: InsertAuditEvent :exec
 INSERT INTO audit_log (at, actor_user_id, action, target_user_id, outcome, reason, request_id, client_ip, details)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)

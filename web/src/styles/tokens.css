@@ -61,6 +61,8 @@
   --color-shadow-menu: rgba(0,0,0,.28);
   --color-shadow-dialog: rgba(0,0,0,.35);
   --color-overlay: rgba(4,6,10,.62);
+  --color-table-head: #131922;
+  --color-nav-fg: #B7C0CC;
   --severity-critical-dot: #FF5C7A;
   --severity-critical-bg: #3A1621;
   --severity-critical-fg: #FF9AAE;
@@ -128,6 +130,8 @@
   --color-shadow-menu: rgba(0,0,0,.28);
   --color-shadow-dialog: rgba(0,0,0,.35);
   --color-overlay: rgba(19,21,42,.42);
+  --color-table-head: #F4F4FA;
+  --color-nav-fg: #3B3F5C;
   --severity-critical-dot: #D9294B;
   --severity-critical-bg: #FDE4E9;
   --severity-critical-fg: #A3122F;
