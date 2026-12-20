@@ -2,8 +2,6 @@
 
 Designed with Claude Design. Claude Code implements the web UI **only** from what is in this folder. If a screen or state is missing, stop and ask for a new design iteration instead of inventing it.
 
-Design canvas (owner access): https://claude.ai/artifact/6coyAjYh8aLCLoxGya3SWu
-
 ## Iteration 1 (version 0.1)
 | Screen | Source (authoritative) | Notes |
 |---|---|---|
@@ -15,7 +13,7 @@ Design canvas (owner access): https://claude.ai/artifact/6coyAjYh8aLCLoxGya3SWu
 | Design tokens | `source/Tokens.dc.html`, `tokens.json` | Periwinkle palette: dark (default) and light themes, severity colours, type |
 | Brand | `source/BrandFinal.dc.html`, `../brand/` | Logo (sitting kitten), wordmark, app icon, favicon |
 
-Open the design canvas link above to see the screens rendered. The `.dc.html` sources here are the authoritative copy.
+The `.dc.html` sources here are the authoritative copy.
 
 ## Iteration 1b (version 0.1, F-001)
 Authentication and users. Reuses the iteration 1 tokens and shell. Each screen comes in dark and light (`*Light.dc.html`). Behaviour: `docs/specs.md`, F-001 acceptance criteria.
