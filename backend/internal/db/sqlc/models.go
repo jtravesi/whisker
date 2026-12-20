@@ -47,4 +47,8 @@ type User struct {
 	LastLoginAt        *time.Time
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	MfaSecret          []byte
+	MfaLastStep        *int64
+	MfaPendingSecret   []byte
+	MfaPendingAt       *time.Time
 }

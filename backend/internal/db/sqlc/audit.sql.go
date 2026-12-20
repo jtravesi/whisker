@@ -114,3 +114,83 @@ func (q *Queries) ListAuditEventsForTarget(ctx context.Context, targetUserID *uu
 	}
 	return items, nil
 }
+
+const searchAuditEvents = `-- name: SearchAuditEvents :many
+SELECT a.id, a.at, a.actor_user_id, actor.username AS actor_username, a.action,
+       a.target_user_id, target.username AS target_username, a.outcome, a.reason,
+       a.client_ip, a.details
+FROM audit_log a
+LEFT JOIN users actor ON actor.id = a.actor_user_id
+LEFT JOIN users target ON target.id = a.target_user_id
+WHERE ($1::text IS NULL OR a.action = $1::text)
+  AND ($2::uuid IS NULL OR a.actor_user_id = $2::uuid
+       OR a.target_user_id = $2::uuid)
+  AND ($3::timestamptz IS NULL OR a.at >= $3::timestamptz)
+  AND ($4::timestamptz IS NULL OR a.at <= $4::timestamptz)
+  AND ($5::bigint IS NULL OR a.id < $5::bigint)
+ORDER BY a.id DESC
+LIMIT $6
+`
+
+type SearchAuditEventsParams struct {
+	Action   *string
+	UserID   *uuid.UUID
+	FromAt   *time.Time
+	ToAt     *time.Time
+	BeforeID *int64
+	MaxRows  int32
+}
+
+type SearchAuditEventsRow struct {
+	ID             int64
+	At             time.Time
+	ActorUserID    *uuid.UUID
+	ActorUsername  *string
+	Action         string
+	TargetUserID   *uuid.UUID
+	TargetUsername *string
+	Outcome        string
+	Reason         *string
+	ClientIp       *netip.Addr
+	Details        []byte
+}
+
+// Newest first, filtered; nullable arguments mean "no filter".
+func (q *Queries) SearchAuditEvents(ctx context.Context, arg SearchAuditEventsParams) ([]SearchAuditEventsRow, error) {
+	rows, err := q.db.Query(ctx, searchAuditEvents,
+		arg.Action,
+		arg.UserID,
+		arg.FromAt,
+		arg.ToAt,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchAuditEventsRow
+	for rows.Next() {
+		var i SearchAuditEventsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.ActorUserID,
+			&i.ActorUsername,
+			&i.Action,
+			&i.TargetUserID,
+			&i.TargetUsername,
+			&i.Outcome,
+			&i.Reason,
+			&i.ClientIp,
+			&i.Details,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

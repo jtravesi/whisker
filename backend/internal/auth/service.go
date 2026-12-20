@@ -16,6 +16,7 @@ import (
 
 	"github.com/jtravesi/whisker/backend/internal/audit"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
+	"github.com/jtravesi/whisker/backend/internal/secrets"
 )
 
 // PasswordHasher is implemented by *Hasher; tests substitute a counting one.
@@ -45,6 +46,7 @@ const minFailureDuration = 250 * time.Millisecond
 type Service struct {
 	pool   *pgxpool.Pool
 	hasher PasswordHasher
+	box    *secrets.Box
 	cfg    Config
 	now    func() time.Time
 	logger *slog.Logger
@@ -52,9 +54,10 @@ type Service struct {
 	failureFloor time.Duration
 }
 
-// NewService returns an auth service backed by pool.
-func NewService(pool *pgxpool.Pool, hasher PasswordHasher, cfg Config, logger *slog.Logger) *Service {
-	return &Service{pool: pool, hasher: hasher, cfg: cfg, now: time.Now, logger: logger, failureFloor: minFailureDuration}
+// NewService returns an auth service backed by pool. box encrypts TOTP
+// seeds at rest (SEC-40).
+func NewService(pool *pgxpool.Pool, hasher PasswordHasher, box *secrets.Box, cfg Config, logger *slog.Logger) *Service {
+	return &Service{pool: pool, hasher: hasher, box: box, cfg: cfg, now: time.Now, logger: logger, failureFloor: minFailureDuration}
 }
 
 // SessionMaxAge is the cookie lifetime: the absolute session timeout.
@@ -123,20 +126,26 @@ func (s *Service) login(ctx context.Context, username, password string, code *st
 		return "", Principal{}, fmt.Errorf("verify password: %w", err)
 	}
 	if !ok {
-		return "", Principal{}, s.countFailure(ctx, now, u.ID, audit.ReasonBadPassword, meta)
+		return "", Principal{}, s.countFailure(ctx, now, u.ID, audit.ActionLogin, audit.ReasonBadPassword, meta)
 	}
 
+	var mfaStep int64
 	if u.MfaEnabled {
 		if code == nil {
 			return "", Principal{}, ErrMFARequired
 		}
-		// TOTP verification arrives with the MFA change (F-001, PR 2). Until
-		// then no account can enable MFA; fail closed if one somehow has it.
-		return "", Principal{}, s.countFailure(ctx, now, u.ID, audit.ReasonBadCode, meta)
+		step, ok, err := s.checkTOTP(u, *code, now)
+		if err != nil {
+			return "", Principal{}, err
+		}
+		if !ok {
+			return "", Principal{}, s.countFailure(ctx, now, u.ID, audit.ActionLogin, audit.ReasonBadCode, meta)
+		}
+		mfaStep = step
 	}
 
 	token, csrf := newToken(), newToken()
-	lockedMeanwhile := false
+	lockedMeanwhile, replayed := false, false
 	err = s.inTx(ctx, func(q *sqlc.Queries) error {
 		// Re-check under a row lock: a concurrent attempt may have locked or
 		// disabled the account while this password was being verified.
@@ -149,6 +158,17 @@ func (s *Service) login(ctx context.Context, username, password string, code *st
 			return nil
 		}
 		u = cur
+		if u.MfaEnabled {
+			// A code is accepted once (SEC-21); a replayed one is a failure.
+			n, err := q.ConsumeMFAStep(ctx, sqlc.ConsumeMFAStepParams{Step: &mfaStep, ID: u.ID})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				replayed = true
+				return nil
+			}
+		}
 		if err := q.RecordSuccessfulLogin(ctx, sqlc.RecordSuccessfulLoginParams{Now: now, ID: u.ID}); err != nil {
 			return err
 		}
@@ -169,10 +189,29 @@ func (s *Service) login(ctx context.Context, username, password string, code *st
 	if err != nil {
 		return "", Principal{}, fmt.Errorf("create session: %w", err)
 	}
-	if lockedMeanwhile {
+	switch {
+	case lockedMeanwhile:
 		return "", Principal{}, s.failure(ctx, now, &u.ID, audit.ReasonLocked, meta)
+	case replayed:
+		return "", Principal{}, s.countFailure(ctx, now, u.ID, audit.ActionLogin, audit.ReasonBadCode, meta)
 	}
 	return token, principalFor(u, csrf, hashToken(token)), nil
+}
+
+// totpAAD binds an encrypted seed to its user row.
+func totpAAD(userID uuid.UUID) []byte { return []byte("totp:" + userID.String()) }
+
+// checkTOTP decrypts the user's seed and verifies code, returning the step.
+func (s *Service) checkTOTP(u sqlc.User, code string, now time.Time) (int64, bool, error) {
+	if u.MfaSecret == nil {
+		return 0, false, errors.New("mfa enabled without a secret")
+	}
+	seed, err := s.box.Open(u.MfaSecret, totpAAD(u.ID))
+	if err != nil {
+		return 0, false, fmt.Errorf("decrypt totp seed: %w", err)
+	}
+	step, ok := verifyTOTP(string(seed), code, now)
+	return step, ok, nil
 }
 
 // failure audits a rejected sign-in that does not count towards lockout.
@@ -187,9 +226,10 @@ func (s *Service) failure(ctx context.Context, now time.Time, target *uuid.UUID,
 	return ErrInvalidCredentials
 }
 
-// countFailure records a failed attempt, locks the account from the 5th
-// consecutive failure, and audits both.
-func (s *Service) countFailure(ctx context.Context, now time.Time, userID uuid.UUID, reason string, meta RequestMeta) error {
+// countFailure records a failed credential check (sign-in, or the password
+// or code confirming a sensitive change), locks the account from the 5th
+// consecutive failure, and audits both under action.
+func (s *Service) countFailure(ctx context.Context, now time.Time, userID uuid.UUID, action audit.Action, reason string, meta RequestMeta) error {
 	err := s.inTx(ctx, func(q *sqlc.Queries) error {
 		// Under a row lock, attempts that were verified concurrently are
 		// serialised: once one of them locks the account, the others are
@@ -200,7 +240,7 @@ func (s *Service) countFailure(ctx context.Context, now time.Time, userID uuid.U
 		}
 		if cur.LockedUntil != nil && now.Before(*cur.LockedUntil) {
 			return audit.Record(ctx, q, now, audit.Event{
-				Action: audit.ActionLogin, Target: &userID, Reason: audit.ReasonLocked,
+				Actor: actorFor(action, userID), Action: action, Target: &userID, Reason: audit.ReasonLocked,
 				RequestID: meta.RequestID, ClientIP: meta.ClientIP,
 			})
 		}
@@ -209,7 +249,7 @@ func (s *Service) countFailure(ctx context.Context, now time.Time, userID uuid.U
 			return err
 		}
 		if err := audit.Record(ctx, q, now, audit.Event{
-			Action: audit.ActionLogin, Target: &userID, Reason: reason,
+			Actor: actorFor(action, userID), Action: action, Target: &userID, Reason: reason,
 			RequestID: meta.RequestID, ClientIP: meta.ClientIP,
 		}); err != nil {
 			return err
@@ -230,6 +270,15 @@ func (s *Service) countFailure(ctx context.Context, now time.Time, userID uuid.U
 		return fmt.Errorf("record failed login: %w", err)
 	}
 	return ErrInvalidCredentials
+}
+
+// actorFor: a failed sign-in has no authenticated actor; a failed check
+// inside a session (password change, MFA disable) is by the user themselves.
+func actorFor(action audit.Action, userID uuid.UUID) *uuid.UUID {
+	if action == audit.ActionLogin {
+		return nil
+	}
+	return &userID
 }
 
 // Authenticate resolves a session token. Expired sessions and sessions of

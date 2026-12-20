@@ -73,7 +73,8 @@ Modules talk through internal service interfaces, never through each other's tab
 - **CSRF**: unsafe methods must come from the same origin (`Origin` equal to `Host`, `Sec-Fetch-Site` same-origin when present) and, when authenticated, carry the session's `X-CSRF-Token`. The operator's reverse proxy must preserve the `Host` header.
 - **Client IP** for the audit log: the rightmost `X-Forwarded-For` entry (appended by the web container's nginx), skipping the operator's proxies listed in `TRUSTED_PROXIES`.
 - **Audit log** (`audit` module): written in the same transaction as the change; a database trigger rejects UPDATE and DELETE.
-- **First admin**: `BOOTSTRAP_ADMIN_*` while no user exists, or `api users create` in the api container.
+- **First admin**: `BOOTSTRAP_ADMIN_*` while no user exists, or `api users create` in the api container. `api users reset-mfa` recovers a locked-out last admin.
+- **MFA**: TOTP (RFC 6238, implemented in `auth`), each time step accepted once. Seeds are encrypted by the `secrets` module: AES-256-GCM with `SECRETS_ENCRYPTION_KEY`, the additional data binding each ciphertext to its user row. Admin invariant checks (no self-lockout, at least one active admin with MFA) run under a row lock.
 
 ## 6. Core data model
 - **Project**: name, description, members with roles, targets, scope, credentials (encrypted), code sources.

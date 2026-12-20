@@ -6,6 +6,7 @@
 //	api migrate      apply database migrations and exit
 //	api healthcheck  probe the local /api/v1/health endpoint (container healthcheck)
 //	api users ...    manage accounts from the command line (see `api users help`)
+//	api secrets generate-key  print a new SECRETS_ENCRYPTION_KEY (needs no configuration)
 package main
 
 import (
@@ -22,11 +23,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jtravesi/whisker/backend/internal/audit"
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/config"
 	"github.com/jtravesi/whisker/backend/internal/db"
+	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/httpapi"
 	"github.com/jtravesi/whisker/backend/internal/logging"
+	"github.com/jtravesi/whisker/backend/internal/secrets"
 )
 
 func main() {
@@ -36,10 +40,19 @@ func main() {
 	}
 
 	switch cmd {
-	case "serve", "migrate", "healthcheck", "users":
+	case "serve", "migrate", "healthcheck", "users", "secrets":
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, migrate, healthcheck or users)\n", cmd)
+		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, migrate, healthcheck, users or secrets)\n", cmd)
 		os.Exit(2)
+	}
+
+	if cmd == "secrets" {
+		if len(os.Args) != 3 || os.Args[2] != "generate-key" {
+			fmt.Fprintln(os.Stderr, "usage: api secrets generate-key")
+			os.Exit(2)
+		}
+		fmt.Println(secrets.GenerateKey())
+		return
 	}
 
 	if cmd == "healthcheck" {
@@ -57,6 +70,13 @@ func main() {
 		os.Exit(2)
 	}
 	logger := logging.New(os.Stdout, "api", cfg.LogLevel)
+	if cmd == "serve" || cmd == "users" {
+		// Fail fast, before touching the database (SEC-40).
+		if err := cfg.RequireSecretsKey(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -89,7 +109,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	if err := bootstrapAdmin(ctx, authSvc, cfg.Bootstrap, logger); err != nil {
 		return err
 	}
-	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc), authSvc,
+	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool))), authSvc,
 		httpapi.RouterConfig{TrustedProxies: cfg.TrustedProxies})
 	if err != nil {
 		return err
@@ -135,11 +155,18 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 const maxConcurrentHashes = 4
 
 func newAuthService(pool *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (*auth.Service, error) {
+	if err := cfg.RequireSecretsKey(); err != nil {
+		return nil, err
+	}
+	box, err := secrets.New(cfg.SecretsKey)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: %w", err)
+	}
 	hasher, err := auth.NewHasher(maxConcurrentHashes)
 	if err != nil {
 		return nil, fmt.Errorf("password hasher: %w", err)
 	}
-	return auth.NewService(pool, hasher, auth.Config{
+	return auth.NewService(pool, hasher, box, auth.Config{
 		IdleTimeout:     cfg.Session.IdleTimeout,
 		AbsoluteTimeout: cfg.Session.AbsoluteTimeout,
 	}, logger), nil

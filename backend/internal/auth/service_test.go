@@ -18,6 +18,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/audit"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/dbtest"
+	"github.com/jtravesi/whisker/backend/internal/secrets"
 )
 
 // countingHasher wraps the real hasher and counts dummy verifications.
@@ -54,7 +55,15 @@ func newFixture(t *testing.T) *fixture {
 	pool := dbtest.NewMigrated(t)
 	h := &countingHasher{Hasher: newTestHasher(t)}
 	clock := &fakeClock{t: time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)}
-	svc := NewService(pool, h, Config{IdleTimeout: 30 * time.Minute, AbsoluteTimeout: 12 * time.Hour},
+	key, err := secrets.ParseKey(secrets.GenerateKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := secrets.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(pool, h, box, Config{IdleTimeout: 30 * time.Minute, AbsoluteTimeout: 12 * time.Hour},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	svc.now = clock.now
 	svc.failureFloor = 0 // TestFailureFloor covers it
@@ -346,22 +355,6 @@ func TestRestrictions(t *testing.T) {
 				t.Errorf("%s: restrictions = %v, want %v", c.user, p.Restrictions, c.want)
 			}
 		}
-	}
-}
-
-func TestMFAEnabledAccountFailsClosed(t *testing.T) {
-	f := newFixture(t)
-	ctx := context.Background()
-	u, temp := f.createUser(t, "ana", RoleUser)
-	if _, err := f.pool.Exec(ctx, "UPDATE users SET mfa_enabled = true WHERE id = $1", u.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := f.svc.Login(ctx, "ana", temp, nil, testMeta); !errors.Is(err, ErrMFARequired) {
-		t.Fatalf("without code: %v, want ErrMFARequired", err)
-	}
-	code := "123456"
-	if _, _, err := f.svc.Login(ctx, "ana", temp, &code, testMeta); !errors.Is(err, ErrInvalidCredentials) {
-		t.Fatalf("with code before TOTP support: %v, want ErrInvalidCredentials", err)
 	}
 }
 

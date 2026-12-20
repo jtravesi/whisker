@@ -64,7 +64,7 @@ An open source **aggregator of security tools** for web applications. It runs SA
 
 **MFA (SEC-21)**
 - TOTP (RFC 6238): SHA-1, 6 digits, 30-second step, ±1 step tolerance. Each code is accepted only once (replay protection).
-- Enrollment shows a QR code and the manual key; MFA is enabled only after the user confirms a valid code. The seed is encrypted at rest with `SECRETS_ENCRYPTION_KEY` (SEC-40) and never returned by the API again.
+- Enrollment shows a QR code and the manual key; MFA is enabled only after the user confirms a valid code within 10 minutes. The seed is encrypted at rest with `SECRETS_ENCRYPTION_KEY` (SEC-40), required for the api to start, and never returned by the API again.
 - Users may disable their own MFA with their password and a current code. Admins cannot disable MFA.
 - An admin without MFA, or a user with a temporary password, gets a restricted session that only allows MFA enrollment or password change, and logout, until done.
 - Recovery: an Admin resets a user's MFA (the user enrolls again at next login). The `api users reset-mfa` CLI covers a locked-out last admin. No recovery codes in 0.1.
@@ -82,7 +82,7 @@ An open source **aggregator of security tools** for web applications. It runs SA
 
 **API**
 - Self-service: current user, change password, enroll and disable MFA, logout.
-- Admin: list, create, change role or display name, disable and enable, reset password, reset MFA, unlock.
+- Admin: list, create, change role or display name, disable and enable, reset password, reset MFA, unlock. Changing a user's role, disabling the account, resetting the password and resetting MFA sign the user out everywhere.
 - Deny by default: every endpoint requires an authenticated, unrestricted session unless the API contract marks it public (health, login). Roles are checked server-side (SEC-30).
 - Every endpoint has authorization tests, including non-admin and IDOR cases (SEC-32).
 

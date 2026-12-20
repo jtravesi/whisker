@@ -28,14 +28,15 @@ const maxRequestBody = 1 << 20 // 1 MiB
 // Server implements StrictServerInterface.
 type Server struct {
 	auth         AuthService
+	audit        AuditReader
 	loginLimiter *ipLimiter
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
 // NewServer returns the API handlers.
-func NewServer(authSvc AuthService) *Server {
-	return &Server{auth: authSvc, loginLimiter: newIPLimiter(loginInterval, loginBurst)}
+func NewServer(authSvc AuthService, auditReader AuditReader) *Server {
+	return &Server{auth: authSvc, audit: auditReader, loginLimiter: newIPLimiter(loginInterval, loginBurst)}
 }
 
 // GetHealth is a liveness check: it does not touch the database.

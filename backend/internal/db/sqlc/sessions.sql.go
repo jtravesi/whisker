@@ -54,6 +54,20 @@ func (q *Queries) DeleteExpiredSessions(ctx context.Context, arg DeleteExpiredSe
 	return result.RowsAffected(), nil
 }
 
+const deleteOtherUserSessions = `-- name: DeleteOtherUserSessions :exec
+DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2
+`
+
+type DeleteOtherUserSessionsParams struct {
+	UserID     uuid.UUID
+	KeepIDHash []byte
+}
+
+func (q *Queries) DeleteOtherUserSessions(ctx context.Context, arg DeleteOtherUserSessionsParams) error {
+	_, err := q.db.Exec(ctx, deleteOtherUserSessions, arg.UserID, arg.KeepIDHash)
+	return err
+}
+
 const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE id_hash = $1
 `
@@ -73,7 +87,7 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID uuid.UUID) erro
 }
 
 const getSessionWithUser = `-- name: GetSessionWithUser :one
-SELECT sessions.id_hash, sessions.user_id, sessions.csrf_token, sessions.created_at, sessions.last_seen_at, sessions.expires_at, users.id, users.username, users.display_name, users.global_role, users.password_hash, users.password_must_change, users.mfa_enabled, users.failed_logins, users.locked_until, users.disabled_at, users.last_login_at, users.created_at, users.updated_at
+SELECT sessions.id_hash, sessions.user_id, sessions.csrf_token, sessions.created_at, sessions.last_seen_at, sessions.expires_at, users.id, users.username, users.display_name, users.global_role, users.password_hash, users.password_must_change, users.mfa_enabled, users.failed_logins, users.locked_until, users.disabled_at, users.last_login_at, users.created_at, users.updated_at, users.mfa_secret, users.mfa_last_step, users.mfa_pending_secret, users.mfa_pending_at
 FROM sessions
 JOIN users ON users.id = sessions.user_id
 WHERE sessions.id_hash = $1
@@ -108,6 +122,10 @@ func (q *Queries) GetSessionWithUser(ctx context.Context, idHash []byte) (GetSes
 		&i.User.LastLoginAt,
 		&i.User.CreatedAt,
 		&i.User.UpdatedAt,
+		&i.User.MfaSecret,
+		&i.User.MfaLastStep,
+		&i.User.MfaPendingSecret,
+		&i.User.MfaPendingAt,
 	)
 	return i, err
 }
