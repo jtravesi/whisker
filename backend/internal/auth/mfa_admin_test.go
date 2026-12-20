@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -440,5 +441,87 @@ func TestAuditSearch(t *testing.T) {
 	page2, _ := r.Search(ctx, audit.Filter{Limit: 2, BeforeID: page1[1].ID})
 	if len(page1) != 2 || len(page2) == 0 || page2[0].ID >= page1[1].ID {
 		t.Fatalf("pagination: %d then %d", len(page1), len(page2))
+	}
+}
+
+func TestConcurrentAdminsCannotRemoveEachOther(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	a, _, _ := f.enrolledUser(t, "anna", RoleAdmin)
+	b, _, _ := f.enrolledUser(t, "bert", RoleAdmin)
+
+	for round := range 5 {
+		var wg sync.WaitGroup
+		wg.Go(func() { _, _ = f.svc.SetDisabled(ctx, a.ID, b.ID, true, testMeta) })
+		wg.Go(func() { _, _ = f.svc.SetDisabled(ctx, b.ID, a.ID, true, testMeta) })
+		wg.Wait()
+		active := 0
+		for _, id := range []uuid.UUID{a.ID, b.ID} {
+			if f.user(t, id).DisabledAt == nil {
+				active++
+			}
+		}
+		if active != 1 {
+			t.Fatalf("round %d: %d active MFA admins left, want 1", round, active)
+		}
+		// Re-enable both for the next round (CLI-like direct update).
+		if _, err := f.pool.Exec(ctx, "UPDATE users SET disabled_at = NULL"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestFailuresInsideSession(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	u, temp := f.createUser(t, "lucas", RoleUser)
+	token, p := f.login(t, "lucas", temp, nil)
+
+	// A success after mistakes resets the counter.
+	for range 3 {
+		_ = f.svc.ChangePassword(ctx, p, "wrong password!!", "a fine new password", testMeta)
+	}
+	if err := f.svc.ChangePassword(ctx, p, temp, "a fine new password", testMeta); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.user(t, u.ID).FailedLogins; n != 0 {
+		t.Fatalf("failed_logins = %d after a successful change, want 0", n)
+	}
+
+	// Guessing until the account locks ends the session.
+	for range 5 {
+		_ = f.svc.ChangePassword(ctx, p, "wrong password!!", "another new password", testMeta)
+	}
+	if _, err := f.svc.Authenticate(ctx, token); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("session survived a lock from inside it: %v", err)
+	}
+}
+
+func TestResetMFAWithoutMFAIsNoop(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	admin, _, _ := f.enrolledUser(t, "maria", RoleAdmin)
+	u, temp := f.createUser(t, "lucas", RoleUser)
+	token, _ := f.login(t, "lucas", temp, nil)
+	before := len(f.auditFor(t, u.ID))
+	if _, err := f.svc.ResetMFA(ctx, &admin.ID, u.ID, testMeta); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Authenticate(ctx, token); err != nil {
+		t.Fatalf("reset of absent MFA signed the user out: %v", err)
+	}
+	if after := len(f.auditFor(t, u.ID)); after != before {
+		t.Fatalf("audit entries %d -> %d for a no-op reset", before, after)
+	}
+}
+
+func TestCreateUserTrimsDisplayName(t *testing.T) {
+	f := newFixture(t)
+	u, _, err := f.svc.CreateUser(context.Background(), nil, NewUser{Username: "lucas", DisplayName: "  Lucas  ", Role: RoleUser}, "test", testMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.DisplayName != "Lucas" {
+		t.Fatalf("display name = %q", u.DisplayName)
 	}
 }

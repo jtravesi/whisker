@@ -74,7 +74,7 @@ Modules talk through internal service interfaces, never through each other's tab
 - **Client IP** for the audit log: the rightmost `X-Forwarded-For` entry (appended by the web container's nginx), skipping the operator's proxies listed in `TRUSTED_PROXIES`.
 - **Audit log** (`audit` module): written in the same transaction as the change; a database trigger rejects UPDATE and DELETE.
 - **First admin**: `BOOTSTRAP_ADMIN_*` while no user exists, or `api users create` in the api container. `api users reset-mfa` recovers a locked-out last admin.
-- **MFA**: TOTP (RFC 6238, implemented in `auth`), each time step accepted once. Seeds are encrypted by the `secrets` module: AES-256-GCM with `SECRETS_ENCRYPTION_KEY`, the additional data binding each ciphertext to its user row. Admin invariant checks (no self-lockout, at least one active admin with MFA) run under a row lock.
+- **MFA**: TOTP (RFC 6238, implemented in `auth`), each time step accepted once. Seeds are encrypted by the `secrets` module: AES-256-GCM with `SECRETS_ENCRYPTION_KEY`, the additional data binding each ciphertext to its user row. Admin invariant checks (no self-lockout, at least one active admin with MFA) run under the target's row lock plus a transaction-wide advisory lock, so two admins cannot remove each other at once.
 
 ## 6. Core data model
 - **Project**: name, description, members with roles, targets, scope, credentials (encrypted), code sources.

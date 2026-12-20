@@ -55,6 +55,11 @@ func keepsAnMFAAdmin(ctx context.Context, q *sqlc.Queries, u sqlc.User) error {
 	if !isActiveMFAAdmin(u) {
 		return nil
 	}
+	// The row lock on u alone is not enough: two admins changing each other
+	// lock different rows. A transaction-wide lock serialises the count.
+	if err := q.LockAdminInvariant(ctx); err != nil {
+		return err
+	}
 	others, err := q.CountOtherActiveMFAAdmins(ctx, u.ID)
 	if err != nil {
 		return err
@@ -250,6 +255,10 @@ func (s *Service) ResetMFA(ctx context.Context, actor *uuid.UUID, id uuid.UUID, 
 		u, err := q.GetUserForUpdate(ctx, id)
 		if err != nil {
 			return notFound(err)
+		}
+		out = u
+		if !u.MfaEnabled && u.MfaPendingSecret == nil {
+			return nil // nothing to reset: no sign-out, no audit entry
 		}
 		details := map[string]any{}
 		if actor != nil {

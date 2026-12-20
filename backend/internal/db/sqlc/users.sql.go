@@ -314,6 +314,16 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 	return items, nil
 }
 
+const lockAdminInvariant = `-- name: LockAdminInvariant :exec
+SELECT pg_advisory_xact_lock(7300112002)
+`
+
+// Serialises admin changes that check the "one active admin with MFA" rule.
+func (q *Queries) LockAdminInvariant(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockAdminInvariant)
+	return err
+}
+
 const lockBootstrap = `-- name: LockBootstrap :exec
 SELECT pg_advisory_xact_lock(7300112001)
 `
@@ -369,6 +379,20 @@ type RecordSuccessfulLoginParams struct {
 
 func (q *Queries) RecordSuccessfulLogin(ctx context.Context, arg RecordSuccessfulLoginParams) error {
 	_, err := q.db.Exec(ctx, recordSuccessfulLogin, arg.Now, arg.ID)
+	return err
+}
+
+const resetFailedLogins = `-- name: ResetFailedLogins :exec
+UPDATE users SET failed_logins = 0, updated_at = $1::timestamptz WHERE id = $2
+`
+
+type ResetFailedLoginsParams struct {
+	Now time.Time
+	ID  uuid.UUID
+}
+
+func (q *Queries) ResetFailedLogins(ctx context.Context, arg ResetFailedLoginsParams) error {
+	_, err := q.db.Exec(ctx, resetFailedLogins, arg.Now, arg.ID)
 	return err
 }
 

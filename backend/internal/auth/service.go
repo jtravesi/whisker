@@ -145,7 +145,7 @@ func (s *Service) login(ctx context.Context, username, password string, code *st
 	}
 
 	token, csrf := newToken(), newToken()
-	lockedMeanwhile, replayed := false, false
+	lockedMeanwhile, replayed, mfaTurnedOn := false, false, false
 	err = s.inTx(ctx, func(q *sqlc.Queries) error {
 		// Re-check under a row lock: a concurrent attempt may have locked or
 		// disabled the account while this password was being verified.
@@ -155,6 +155,11 @@ func (s *Service) login(ctx context.Context, username, password string, code *st
 		}
 		if cur.DisabledAt != nil || (cur.LockedUntil != nil && now.Before(*cur.LockedUntil)) {
 			lockedMeanwhile = true
+			return nil
+		}
+		if cur.MfaEnabled && !u.MfaEnabled {
+			// MFA was confirmed while this password was being verified.
+			mfaTurnedOn = true
 			return nil
 		}
 		u = cur
@@ -190,6 +195,8 @@ func (s *Service) login(ctx context.Context, username, password string, code *st
 		return "", Principal{}, fmt.Errorf("create session: %w", err)
 	}
 	switch {
+	case mfaTurnedOn:
+		return "", Principal{}, ErrMFARequired
 	case lockedMeanwhile:
 		return "", Principal{}, s.failure(ctx, now, &u.ID, audit.ReasonLocked, meta)
 	case replayed:
@@ -255,6 +262,13 @@ func (s *Service) countFailure(ctx context.Context, now time.Time, userID uuid.U
 			return err
 		}
 		if row.LockedUntil != nil && row.LockedUntil.After(now) {
+			if action != audit.ActionLogin {
+				// Guessing from inside a session: end it, or a stolen
+				// session could keep trying after each lock expires.
+				if err := q.DeleteUserSessions(ctx, userID); err != nil {
+					return err
+				}
+			}
 			return audit.Record(ctx, q, now, audit.Event{
 				Action: audit.ActionAccountLocked, Target: &userID, Success: true,
 				RequestID: meta.RequestID, ClientIP: meta.ClientIP,
@@ -340,6 +354,7 @@ type NewUser struct {
 // changed at first sign-in, and returns that password (shown once).
 // actor is nil for the CLI; via is recorded in the audit details.
 func (s *Service) CreateUser(ctx context.Context, actor *uuid.UUID, nu NewUser, via string, meta RequestMeta) (sqlc.User, string, error) {
+	nu.DisplayName = strings.TrimSpace(nu.DisplayName)
 	if err := validateNewUser(nu); err != nil {
 		return sqlc.User{}, "", err
 	}

@@ -90,3 +90,10 @@ WHERE id = @id RETURNING *;
 -- name: CountOtherActiveMFAAdmins :one
 SELECT count(*) FROM users
 WHERE global_role = 'admin' AND mfa_enabled AND disabled_at IS NULL AND id <> @id;
+
+-- Serialises admin changes that check the "one active admin with MFA" rule.
+-- name: LockAdminInvariant :exec
+SELECT pg_advisory_xact_lock(7300112002);
+
+-- name: ResetFailedLogins :exec
+UPDATE users SET failed_logins = 0, updated_at = sqlc.arg(now)::timestamptz WHERE id = @id;

@@ -127,6 +127,9 @@ func (s *Service) DisableMFA(ctx context.Context, p Principal, password, code st
 			replayed = true
 			return nil
 		}
+		if err := q.ResetFailedLogins(ctx, sqlc.ResetFailedLoginsParams{Now: now, ID: u.ID}); err != nil {
+			return err
+		}
 		if err := q.ClearMFA(ctx, sqlc.ClearMFAParams{Now: now, ID: u.ID}); err != nil {
 			return err
 		}
@@ -171,6 +174,11 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, current, next
 		return err
 	}
 	return s.inTx(ctx, func(q *sqlc.Queries) error {
+		// The current password was right: earlier mistakes are forgiven,
+		// as after a successful sign-in.
+		if err := q.ResetFailedLogins(ctx, sqlc.ResetFailedLoginsParams{Now: now, ID: u.ID}); err != nil {
+			return err
+		}
 		if err := q.UpdatePassword(ctx, sqlc.UpdatePasswordParams{
 			PasswordHash: hash, MustChange: false, Now: now, ID: u.ID,
 		}); err != nil {
