@@ -59,7 +59,10 @@ export function LoginPage() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!username || !password || (step === "code" && code.length !== 6)) return;
+    // Nothing to send yet: move to the empty field rather than ignore the click.
+    if (!username) return usernameRef.current?.focus();
+    if (!password) return passwordRef.current?.focus();
+    if (step === "code" && code.length !== 6) return codeRef.current?.focus();
     setBusy(true);
     setShowExpired(false);
     try {

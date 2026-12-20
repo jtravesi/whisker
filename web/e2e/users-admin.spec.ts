@@ -65,6 +65,11 @@ test("creating a user shows the temporary password once", async () => {
 test("the new user must choose a password at first sign-in", async () => {
   await signIn(martaPage, "marta", martaPassword);
   await expect(martaPage).toHaveURL(/\/setup\/password$/);
+  // A password that breaks the rules gets a message, never a dead button.
+  await martaPage.getByLabel("Temporary password").fill(martaPassword);
+  await martaPage.getByLabel("New password", { exact: true }).fill("short");
+  await martaPage.getByRole("button", { name: "Change password and continue" }).click();
+  await expect(martaPage.getByRole("alert")).toHaveText("Use 12 to 128 characters.");
   const next = "marta chose a long password";
   await martaPage.getByLabel("Temporary password").fill(martaPassword);
   await martaPage.getByLabel("New password", { exact: true }).fill(next);

@@ -92,3 +92,15 @@ describe("LoginPage", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Username").value).toBe("jose");
   });
 });
+
+describe("LoginPage empty fields", () => {
+  it("moves to the empty field instead of ignoring the click", async () => {
+    fakeApi(anonymous);
+    renderApp("/login");
+    const user = userEvent.setup();
+    await screen.findByLabelText("Username");
+    await user.type(screen.getByLabelText("Username"), "jose");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Password"));
+  });
+});
