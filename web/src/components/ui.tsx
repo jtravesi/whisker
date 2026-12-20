@@ -121,11 +121,17 @@ export function Chip({
   icon,
   children,
 }: {
-  tone: "neutral" | "success" | "accent";
+  tone: "neutral" | "success" | "accent" | "violet" | "danger";
   icon?: IconName;
   children: ReactNode;
 }) {
-  const cls = { neutral: s.chipNeutral, success: s.chipSuccess, accent: s.chipAccent }[tone];
+  const cls = {
+    neutral: s.chipNeutral,
+    success: s.chipSuccess,
+    accent: s.chipAccent,
+    violet: s.chipViolet,
+    danger: s.chipDanger,
+  }[tone];
   return (
     <span className={cx(s.chip, cls)}>
       {icon && <Icon name={icon} size={13} />}

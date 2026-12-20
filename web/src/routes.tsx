@@ -3,22 +3,41 @@ import { createBrowserRouter, Navigate, type RouteObject } from "react-router";
 
 import { AppShell } from "./layout/AppShell.tsx";
 import { AccountPage } from "./pages/AccountPage.tsx";
+import { AuditLogPage } from "./pages/AuditLogPage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { SetupMfaPage, SetupPasswordPage } from "./pages/SetupPages.tsx";
+import { UsersPage } from "./pages/UsersPage.tsx";
 import { homeFor, useCurrentUser, type CurrentUser } from "./session/session.ts";
+
+type Access = "password" | "mfa" | "full" | "admin";
+
+/** Whether a user in this state may see a screen with this access level. */
+function allowed(user: CurrentUser, access: Access): boolean {
+  const restricted = user.restrictions.length > 0;
+  switch (access) {
+    case "password":
+      return homeFor(user) === "/setup/password";
+    case "mfa":
+      return homeFor(user) === "/setup/mfa";
+    case "full":
+      return !restricted;
+    case "admin":
+      return !restricted && user.global_role === "admin";
+  }
+}
 
 /**
  * Renders a screen only in the session state it belongs to; any other
  * state is sent to its own home (see homeFor). A restricted session can
- * therefore never reach the shell, whatever URL is typed.
+ * therefore never reach the shell, and only admins reach the admin screens,
+ * whatever URL is typed. The API enforces the same rules.
  */
-function Guard({ path, render }: { path: string; render: (user: CurrentUser) => ReactNode }) {
+function Guard({ access, render }: { access: Access; render: (user: CurrentUser) => ReactNode }) {
   const me = useCurrentUser();
   if (me.isPending) return null;
   const user = me.data ?? null;
-  const home = homeFor(user);
   // After an expiry, homeFor(null) is /login?expired=1 (notice shown).
-  if (!user || home !== path) return <Navigate to={home} replace />;
+  if (!user || !allowed(user, access)) return <Navigate to={homeFor(user)} replace />;
   return render(user);
 }
 
@@ -26,23 +45,22 @@ export const routes: RouteObject[] = [
   { path: "/login", element: <LoginPage /> },
   {
     path: "/setup/password",
-    element: <Guard path="/setup/password" render={(u) => <SetupPasswordPage user={u} />} />,
+    element: <Guard access="password" render={(u) => <SetupPasswordPage user={u} />} />,
   },
+  { path: "/setup/mfa", element: <Guard access="mfa" render={(u) => <SetupMfaPage user={u} />} /> },
   {
-    path: "/setup/mfa",
-    element: <Guard path="/setup/mfa" render={(u) => <SetupMfaPage user={u} />} />,
-  },
-  {
-    element: <Guard path="/account" render={(u) => <AppShell user={u} />} />,
-    children: [{ path: "/account", element: <AccountRoute /> }],
+    element: <Guard access="full" render={(u) => <AppShell user={u} />} />,
+    children: [
+      {
+        path: "/account",
+        element: <Guard access="full" render={(u) => <AccountPage user={u} />} />,
+      },
+      { path: "/users", element: <Guard access="admin" render={(u) => <UsersPage me={u} />} /> },
+      { path: "/users/audit", element: <Guard access="admin" render={() => <AuditLogPage />} /> },
+    ],
   },
   { path: "*", element: <Home /> },
 ];
-
-function AccountRoute() {
-  const me = useCurrentUser();
-  return me.data ? <AccountPage user={me.data} /> : null;
-}
 
 function Home() {
   const me = useCurrentUser();

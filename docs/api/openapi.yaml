@@ -682,8 +682,12 @@ components:
 
     AuditEventList:
       type: object
-      required: [events]
+      required: [events, total]
       properties:
+        total:
+          type: integer
+          format: int64
+          description: Events matching the filters, across all pages
         events:
           type: array
           items:

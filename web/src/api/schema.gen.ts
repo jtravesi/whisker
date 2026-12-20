@@ -416,6 +416,11 @@ export interface components {
             };
         };
         AuditEventList: {
+            /**
+             * Format: int64
+             * @description Events matching the filters, across all pages
+             */
+            total: number;
             events: components["schemas"]["AuditEvent"][];
             /** Format: int64 */
             next_before_id?: number;

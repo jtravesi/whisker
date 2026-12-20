@@ -57,7 +57,7 @@ describe("LoginPage", () => {
     await user.type(code, "123456");
     await user.click(screen.getByRole("button", { name: "Verify and sign in" }));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe("/account"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/users"));
     const logins = api.calls.filter((c) => c.path === "/api/v1/auth/login");
     expect(logins.at(-1)?.body).toEqual({
       username: "jose",

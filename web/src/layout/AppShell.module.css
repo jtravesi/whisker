@@ -26,16 +26,27 @@
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  color: var(--color-chip-fg);
+  color: var(--color-nav-fg);
   font-size: 14px;
   text-decoration: none;
 }
 .nav a:hover {
   background: var(--color-surface-active);
   color: var(--color-text);
+  text-decoration: none;
+}
+.nav a[aria-current="page"] {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  font-weight: 600;
+}
+.bottomGroup {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .bottom {
-  margin-top: auto;
   border-top: 1px solid var(--color-divider);
   padding-top: 8px;
   position: relative;

@@ -437,6 +437,16 @@ func TestAuditSearch(t *testing.T) {
 		t.Fatalf("date filter: %d of %d", len(recent), len(all))
 	}
 
+	if n, err := r.Count(ctx, audit.Filter{}); err != nil || n != int64(len(all)) {
+		t.Fatalf("Count(all) = %d, %v; want %d", n, err, len(all))
+	}
+	if n, _ := r.Count(ctx, audit.Filter{Action: string(audit.ActionPasswordReset), BeforeID: 1}); n != 1 {
+		t.Fatalf("Count(by action) = %d, want 1 (before_id ignored)", n)
+	}
+	if n, _ := r.Count(ctx, audit.Filter{From: &from}); n != int64(len(recent)) {
+		t.Fatalf("Count(from) = %d, want %d", n, len(recent))
+	}
+
 	page1, _ := r.Search(ctx, audit.Filter{Limit: 2})
 	page2, _ := r.Search(ctx, audit.Filter{Limit: 2, BeforeID: page1[1].ID})
 	if len(page1) != 2 || len(page2) == 0 || page2[0].ID >= page1[1].ID {

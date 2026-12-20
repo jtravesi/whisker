@@ -20,7 +20,7 @@ Backend language: **Go**. Single static binary per service (`api`, `worker`), sm
 ## 3. Services
 | Service | Role |
 |---|---|
-| `web` | SPA in **React + TypeScript + Vite** (react-router; session state from `GET /auth/me` with TanStack Query; route guards send restricted sessions to MFA enrollment or password change; an openapi-fetch middleware adds `X-CSRF-Token` and turns a 401 on a live session into the session-expired sign-in), built from the Claude Design handoff and served as static files by an unprivileged nginx container that also reverse-proxies `/api/` to `api` and is the only service with a published port. TanStack Query for data, TanStack Table for large findings lists, API client generated from `docs/api/openapi.yaml`, pnpm, Vitest and Playwright for tests |
+| `web` | SPA in **React + TypeScript + Vite** (react-router; session state from `GET /auth/me` with TanStack Query; route guards send restricted sessions to MFA enrollment or password change and keep the Users and Audit log screens for admins; an openapi-fetch middleware adds `X-CSRF-Token` and turns a 401 on a live session into the session-expired sign-in), built from the Claude Design handoff and served as static files by an unprivileged nginx container that also reverse-proxies `/api/` to `api` and is the only service with a published port. TanStack Query for data, TanStack Table for large findings lists, API client generated from `docs/api/openapi.yaml`, pnpm, Vitest and Playwright for tests |
 | `api` | REST API (OpenAPI), authentication, RBAC, projects, scans, triage, reports. Never touches Docker |
 | `worker` | Runs scan pipelines, launches tool containers, parses and normalises output, deduplicates, correlates |
 | `postgres` | Persistent data and job queue |

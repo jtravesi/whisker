@@ -216,11 +216,15 @@ func (s *Server) ListAuditEvents(ctx context.Context, req ListAuditEventsRequest
 	if err != nil {
 		return nil, err
 	}
+	total, err := s.audit.Count(ctx, f)
+	if err != nil {
+		return nil, err
+	}
 	events := make([]AuditEvent, 0, len(rows))
 	for _, r := range rows {
 		events = append(events, toAuditEvent(r))
 	}
-	out := ListAuditEvents200JSONResponse{Events: events}
+	out := ListAuditEvents200JSONResponse{Events: events, Total: total}
 	if len(rows) == f.Limit {
 		last := rows[len(rows)-1].ID
 		out.NextBeforeId = &last

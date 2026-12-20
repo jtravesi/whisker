@@ -37,6 +37,7 @@ type AuthService interface {
 // AuditReader reads the audit log (implemented by *audit.Reader).
 type AuditReader interface {
 	Search(ctx context.Context, f audit.Filter) ([]sqlc.SearchAuditEventsRow, error)
+	Count(ctx context.Context, f audit.Filter) (int64, error)
 }
 
 // Login signs in and sets the session cookie.

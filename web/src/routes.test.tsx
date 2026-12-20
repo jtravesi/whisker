@@ -32,9 +32,15 @@ describe("route guards", () => {
       "/setup/password",
     ],
     ["/setup/password", { ...adminUser, restrictions: ["mfa_enrollment"] }, "/setup/mfa"],
-    ["/setup/mfa", adminUser, "/account"],
-    ["/login", adminUser, "/account"],
-    ["/nowhere", adminUser, "/account"],
+    ["/setup/mfa", adminUser, "/users"],
+    ["/login", adminUser, "/users"],
+    ["/nowhere", adminUser, "/users"],
+    ["/account", adminUser, "/account"],
+    ["/users/audit", adminUser, "/users/audit"],
+    ["/users", { ...adminUser, global_role: "user" }, "/account"],
+    ["/users/audit", { ...adminUser, global_role: "user" }, "/account"],
+    ["/nowhere", { ...adminUser, global_role: "user" }, "/account"],
+    ["/users", { ...adminUser, restrictions: ["mfa_enrollment"] }, "/setup/mfa"],
   ];
   for (const [from, user, to] of cases) {
     it(`${from} with ${user ? JSON.stringify(user.restrictions) : "no session"} goes to ${to}`, async () => {
