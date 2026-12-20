@@ -1,0 +1,55 @@
+.page {
+  min-height: 100vh;
+  padding: 48px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.card {
+  width: 100%;
+  max-width: 400px;
+  gap: 20px;
+}
+.head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.switch {
+  font-size: 13px;
+  text-align: center;
+  background: none;
+  border: none;
+  color: var(--color-link);
+  cursor: pointer;
+  font-family: inherit;
+  padding: 0;
+}
+.switch:hover {
+  text-decoration: underline;
+}
+.note {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12.5px;
+  color: var(--color-muted);
+  line-height: 1.5;
+}
+.note svg {
+  flex: none;
+  margin-top: 2px;
+}

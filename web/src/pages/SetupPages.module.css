@@ -1,0 +1,14 @@
+.card {
+  gap: 20px;
+  width: 520px;
+  max-width: 100%;
+}
+.narrow {
+  width: 460px;
+  gap: 18px;
+}
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}

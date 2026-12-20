@@ -1,0 +1,80 @@
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.stepHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-hover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  flex: none;
+}
+.body {
+  padding-left: 34px;
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+.column {
+  padding-left: 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.help {
+  font-size: 13px;
+  color: var(--color-muted);
+  line-height: 1.5;
+}
+.qr {
+  flex: none;
+  border-radius: var(--radius-md);
+}
+.qr path:first-of-type {
+  fill: var(--color-qr-bg);
+}
+.qr path:last-of-type {
+  fill: var(--color-qr-fg);
+}
+.key {
+  padding-left: 34px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.keyValue {
+  flex: 1;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  /* A 160-bit key is 32 characters: it may take two lines. */
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-size: 14.5px;
+  letter-spacing: 0.06em;
+  color: var(--color-text);
+  user-select: all;
+}

@@ -26,7 +26,9 @@ describe("gen-tokens", () => {
     for (const theme of THEMES) {
       const body = block(selectors[theme]);
       for (const [key, value] of Object.entries(tokens.themes[theme] ?? {})) {
-        expect(body).toContain(`--color-${key}: ${value.toUpperCase()};`);
+        expect(body).toContain(
+          `--color-${key}: ${value.startsWith("#") ? value.toUpperCase() : value};`,
+        );
       }
       expect(body).toContain(`color-scheme: ${theme};`);
     }
@@ -64,6 +66,8 @@ describe("gen-tokens", () => {
   it("rejects values that are not plain tokens", () => {
     const bad = structuredClone(tokens);
     bad.themes.dark = { bg: "red; } body { display: none" };
+    expect(() => buildCss(bad)).toThrow(/invalid color/);
+    bad.themes.dark = { bg: "rgba(0,0,0,.5); } body { display: none" };
     expect(() => buildCss(bad)).toThrow(/invalid color/);
 
     const badName = structuredClone(tokens);

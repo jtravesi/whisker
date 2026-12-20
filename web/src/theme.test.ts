@@ -22,3 +22,17 @@ describe("theme", () => {
     expect(root.dataset.theme).toBe("dark");
   });
 });
+
+describe("theme choice", () => {
+  it("is remembered per browser", async () => {
+    const { chooseTheme, storedTheme } = await import("./theme.ts");
+    const root = document.createElement("html");
+    window.localStorage.clear();
+    expect(storedTheme()).toBe("dark");
+    chooseTheme("light", root);
+    expect(root.dataset.theme).toBe("light");
+    expect(storedTheme()).toBe("light");
+    window.localStorage.setItem("whisker.theme", "neon");
+    expect(storedTheme()).toBe("dark");
+  });
+});

@@ -1,0 +1,16 @@
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.word {
+  font-weight: var(--wordmark-weight);
+  font-size: 17px;
+  letter-spacing: -0.02em;
+  color: var(--color-text);
+}
+/* The brand ships a mark per theme (docs/brand); show the matching one. */
+:global(:root[data-theme="light"]) .dark,
+:global(:root:not([data-theme="light"])) .light {
+  display: none;
+}

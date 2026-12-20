@@ -10,9 +10,9 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App.tsx";
-import { applyTheme, DEFAULT_THEME } from "./theme.ts";
+import { applyTheme, storedTheme } from "./theme.ts";
 
-applyTheme(DEFAULT_THEME);
+applyTheme(storedTheme());
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root element");
