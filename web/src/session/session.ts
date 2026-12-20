@@ -43,14 +43,23 @@ export function signedOut(qc: QueryClient): void {
   qc.removeQueries({ predicate: (q) => q.queryKey[0] !== ME_KEY[0] });
 }
 
+/**
+ * Signs out. The tab forgets the session only once the server has ended it
+ * (204, or 401 when it was already gone): if the request fails, the cookie
+ * is still valid, so the app keeps showing the session and the user can
+ * retry, instead of appearing signed out while still signed in.
+ */
 export function useLogout() {
   const qc = useQueryClient();
-  return async () => {
+  return async (): Promise<boolean> => {
     try {
-      await api.POST("/api/v1/auth/logout");
-    } finally {
-      signedOut(qc);
+      const { response } = await api.POST("/api/v1/auth/logout");
+      if (response.status !== 204 && response.status !== 401) return false;
+    } catch {
+      return false;
     }
+    signedOut(qc);
+    return true;
   };
 }
 

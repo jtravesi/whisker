@@ -44,3 +44,25 @@ describe("route guards", () => {
     });
   }
 });
+
+describe("logout", () => {
+  it("keeps the session when the server does not end it", async () => {
+    const { screen } = await import("@testing-library/react");
+    const userEvent = (await import("@testing-library/user-event")).default;
+    let status = 500;
+    fakeApi({
+      "GET /api/v1/auth/me": () => ({ status: 200, body: adminUser }),
+      "POST /api/v1/auth/logout": () => ({ status }),
+    });
+    const { router } = renderApp("/account");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Admin/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Log out" }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(router.state.location.pathname).toBe("/account");
+
+    status = 204;
+    await user.click(screen.getByRole("menuitem", { name: "Log out" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+  });
+});
