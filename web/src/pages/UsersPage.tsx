@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { useNavigate } from "react-router";
 
 import { api } from "../api/client.ts";
 import { Icon } from "../components/icons.tsx";
@@ -31,6 +32,7 @@ type Filter = "all" | string;
 /** Users admin (design: Users). */
 export function UsersPage({ me }: { me: CurrentUser }) {
   const users = useUsers();
+  const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [role, setRole] = useState<Filter>("all");
   const [status, setStatus] = useState<Filter>("all");
@@ -67,14 +69,19 @@ export function UsersPage({ me }: { me: CurrentUser }) {
     actions.push({
       label: "Reset password",
       icon: "key",
-      onSelect: () => {
-        setError("");
-        void resetPassword(u).then((r) =>
-          "password" in r
-            ? setDialog({ kind: "passwordReset", user: u, password: r.password })
-            : setError(r.error),
-        );
-      },
+      // A reset signs the user out everywhere; on your own account that
+      // would end this session and lose the temporary password. Change it
+      // from the Account page instead.
+      onSelect: self
+        ? () => void navigate("/account#password")
+        : () => {
+            setError("");
+            void resetPassword(u).then((r) =>
+              "password" in r
+                ? setDialog({ kind: "passwordReset", user: u, password: r.password })
+                : setError(r.error),
+            );
+          },
     });
     if (u.mfa_enabled)
       actions.push({

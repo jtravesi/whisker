@@ -32,6 +32,12 @@ describe("audit labels", () => {
     expect(actionLabel({ action: "something_new", details: {} })).toBe("something_new");
   });
 
+  it("shows audit times in UTC whatever offset the API uses", async () => {
+    const { formatUtc } = await import("../features/users/format.ts");
+    expect(formatUtc("2026-12-19T22:38:04+01:00")).toBe("2026-12-19 21:38:04");
+    expect(formatUtc("2026-12-19T21:38:04.123Z")).toBe("2026-12-19 21:38:04");
+  });
+
   it("formats last login relative to today", () => {
     const now = new Date(2026, 11, 19, 22, 0);
     expect(formatLastLogin(new Date(2026, 11, 19, 21, 38).toISOString(), now)).toBe("Today 21:38");
@@ -99,6 +105,7 @@ describe("AuditLogPage", () => {
     const user = userEvent.setup();
     await screen.findByText("Showing 0 of 0 events");
     expect(urls[0]?.searchParams.get("from")).not.toBeNull(); // last 7 days by default
+    expect(urls[0]?.searchParams.get("to")).not.toBeNull(); // snapshot upper bound
     await user.selectOptions(screen.getByLabelText("Action"), "password_reset");
     await user.selectOptions(screen.getByLabelText("Date"), "all");
     await waitFor(() => {

@@ -26,12 +26,13 @@ export function AuditLogPage() {
   const [range, setRange] = useState<Range>("7d");
   // before_id of each page shown so far; the last entry is the current page.
   const [cursors, setCursors] = useState<(number | undefined)[]>([undefined]);
-  // The range start is fixed when the filters change, so pages stay stable.
-  const [rangeStart, setRangeStart] = useState(() => rangeFrom("7d"));
+  // The time window is fixed when the filters change: every page and the
+  // total come from the same snapshot, even while new events are written.
+  const [span, setSpan] = useState(() => spanFor("7d"));
 
   const before = cursors[cursors.length - 1];
   const events = useQuery({
-    queryKey: ["audit", action, userId, rangeStart, before],
+    queryKey: ["audit", action, userId, span.from, span.to, before],
     queryFn: async () => {
       const { data, response } = await api.GET("/api/v1/audit-events", {
         params: {
@@ -39,7 +40,8 @@ export function AuditLogPage() {
             limit: PAGE_SIZE,
             ...(action ? { action } : {}),
             ...(userId ? { user_id: userId } : {}),
-            ...(rangeStart ? { from: rangeStart } : {}),
+            ...(span.from ? { from: span.from } : {}),
+            to: span.to,
             ...(before ? { before_id: before } : {}),
           },
         },
@@ -50,7 +52,8 @@ export function AuditLogPage() {
     placeholderData: keepPreviousData,
   });
 
-  function resetPaging() {
+  function restart(r: Range = range) {
+    setSpan(spanFor(r));
     setCursors([undefined]);
   }
 
@@ -71,7 +74,7 @@ export function AuditLogPage() {
           value={action}
           onChange={(e) => {
             setAction(e.target.value);
-            resetPaging();
+            restart();
           }}
         >
           <option value="">Action: All</option>
@@ -87,7 +90,7 @@ export function AuditLogPage() {
           value={userId}
           onChange={(e) => {
             setUserId(e.target.value);
-            resetPaging();
+            restart();
           }}
         >
           <option value="">User: All</option>
@@ -104,8 +107,7 @@ export function AuditLogPage() {
           onChange={(e) => {
             const r = e.target.value as Range;
             setRange(r);
-            setRangeStart(rangeFrom(r));
-            resetPaging();
+            restart(r);
           }}
         >
           {Object.entries(RANGES).map(([value, r]) => (
@@ -196,7 +198,11 @@ export function AuditLogPage() {
   );
 }
 
-function rangeFrom(r: Range): string | undefined {
+function spanFor(r: Range): { from: string | undefined; to: string } {
+  const now = Date.now();
   const ms = RANGES[r].ms;
-  return ms ? new Date(Date.now() - ms).toISOString() : undefined;
+  return {
+    from: ms ? new Date(now - ms).toISOString() : undefined,
+    to: new Date(now).toISOString(),
+  };
 }

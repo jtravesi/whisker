@@ -28,7 +28,7 @@ export function lockTime(iso: string | undefined): string {
 
 /** "2026-12-19 21:38:04" in UTC (design: AuditLog, "Time (UTC)"). */
 export function formatUtc(iso: string): string {
-  return iso.replace("T", " ").slice(0, 19);
+  return new Date(iso).toISOString().replace("T", " ").slice(0, 19);
 }
 
 export const ACTION_LABELS: Record<string, string> = {

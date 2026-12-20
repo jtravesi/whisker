@@ -106,7 +106,9 @@ describe("UsersPage", () => {
     expect(within(menu).getByText("You can't remove your own admin role.")).toBeTruthy();
     expect(within(menu).getByText("You can't disable your own account.")).toBeTruthy();
     expect(within(menu).queryByRole("button", { name: "Disable" })).toBeNull();
-    expect(within(menu).getByRole("menuitem", { name: "Reset password" })).toBeTruthy();
+    // Your own password is changed on the Account page, not reset.
+    await user.click(within(menu).getByRole("menuitem", { name: "Reset password" }));
+    expect(await screen.findByRole("heading", { name: "Account", level: 1 })).toBeTruthy();
   });
 
   it("offers Unlock for a locked user and Enable for a disabled one", async () => {
