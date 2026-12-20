@@ -68,6 +68,18 @@ Implementation notes for iteration 1b:
 - The filter buttons of the Users and Audit log screens ("Role: All ▾") are native `<select>` elements with the same look. Other designs use native selects too (Projects, FindingDetail), so no custom dropdown is drawn.
 - Empty results ("No users match these filters.") and errors inside dialogs use the existing table and error notice styles.
 
+## Pending: iteration 1c (version 0.1, F-002)
+Screens and states needed before the projects UI (F-002) is implemented. They reuse the iteration 1 and 1b tokens, shell and dialogs. Each screen comes in dark and light. Behaviour is specified in `docs/specs.md` (F-002 acceptance criteria).
+
+| Screen / state | Contents |
+|---|---|
+| Projects list | Light variant of `source/Projects.dc.html`; "No scans yet" rows; an Archived filter and badge; an empty state for a user with no projects |
+| New project form | Name validation error (format, name taken); for Admins only, a "First Manager" user picker that defaults to themselves |
+| Project page | How a user enters a project and moves between its sections (findings, scans, members, settings), consistent with the "Projects / acme-webshop / …" breadcrumb in `source/Main.dc.html` |
+| Project settings | Edit name, description, report language and CVSS version; Archive, Restore and Delete actions; read-only notice on an archived project; read-only view for Analysts and Viewers |
+| Project members | Members list with role and disabled marker; add member (user search by username or display name, role); change role; remove; last-Manager actions disabled with the reason; read-only view for Analysts and Viewers |
+| Dialogs | Archive, restore, delete (type the project name to confirm), remove member |
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.

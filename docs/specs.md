@@ -89,8 +89,44 @@ An open source **aggregator of security tools** for web applications. It runs SA
 **Out of scope for 0.1:** SSO/OIDC, recovery codes, breached-password list, listing or remotely revoking sessions, email.
 
 ### F-002 Projects
-- Create, edit, archive projects. Each project has members, targets (URLs), scope and code sources.
+- Create, edit, archive and delete projects. Each project has members with a per-project role (F-001), settings, targets (URLs), scope and code sources.
 - Scope: allowed hosts/paths for dynamic scans.
+
+#### Acceptance criteria
+**Projects**
+- Any active user can create a project and becomes its first Manager. An Admin creating a project chooses its first Manager: themselves (the default) or another active user.
+- Name: 3–64 characters `[a-z0-9-]`, unique and case-insensitive across all projects, archived ones included. A Manager can rename the project. The name of a deleted project can be reused.
+- Description: optional plain text, up to 500 characters.
+- Settings, chosen at creation and editable by a Manager: report language (`en` or `es`, default `en`) and the CVSS version shown (`4.0` or `3.1`, default `4.0`).
+- Targets, scope, credentials and the authorisation record arrive with DAST (0.3, 0.4). Code sources arrive with F-003.
+
+**Visibility (SEC-30, SEC-31)**
+- Users see only the projects they are members of. Admins see every project, members or not.
+- A project the caller cannot see answers 404, the same as a project that does not exist.
+- The projects list shows each project's name, description, member count and the caller's role (Admin for an admin who is not a member). Last scan and open findings show "No scans yet" until scans exist (F-004).
+
+**Members**
+- A Manager adds any active user as Manager, Analyst or Viewer, changes a member's role and removes members. Each user has one role per project. Membership never changes a user's global role.
+- To add members, a Manager searches active users by username or display name (at least 2 characters, at most 10 results, only username and display name returned).
+- A project always keeps at least one Manager: the last Manager cannot be removed or given another role.
+- Roles are checked on every request, so a role change or removal takes effect on the member's next request without signing them out.
+- A disabled user keeps their memberships, which are shown as disabled, but cannot be added to a project. If every Manager of a project is disabled, an Admin assigns a new one.
+
+**Archive and delete**
+- A Manager archives a project. An archived project is read-only: no edits, member changes, uploads or scans. Its findings and reports can still be viewed and downloaded. A Manager restores it to active.
+- Archived projects are hidden from the projects list by default, and a filter shows them.
+- Only an archived project can be deleted, by a Manager or an Admin, after typing the project name to confirm. Deletion permanently removes the project, its members and all its data (uploaded code, scans, findings, reports, stored files). The audit log entries about the project are kept and record its ID and name.
+
+**Audit log (SEC-60, SEC-61)**
+- Audited events: project created, edited (names of the changed fields), archived, restored and deleted; member added, role changed and removed. Each entry records the project ID and, for member events, the target user ID.
+- Admins read these entries in the Audit log screen, like the F-001 events.
+
+**API**
+- Projects: list visible projects (with an archived filter), create, get, edit, archive, restore, delete.
+- Members: list, add, change role, remove, plus the user search used to add members.
+- Every project-scoped endpoint and query checks the caller's role in that project server-side, deny by default (SEC-30, SEC-31). Authorisation tests cover each role, non-members, admins, archived projects and IDOR cases (SEC-32).
+
+**Out of scope for 0.1:** targets, scope and credentials (0.3, 0.4), a per-project audit view for Managers, members leaving a project on their own, ownership transfer, configurable roles.
 
 ### F-003 Code input
 - Upload source code through the web UI as an archive (zip, tar.gz). Re-scans require a new upload.
