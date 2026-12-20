@@ -60,6 +60,7 @@ An open source **aggregator of security tools** for web applications. It runs SA
 - Login with username and password, plus a TOTP code when MFA is enabled. The code field is requested after a correct password.
 - One generic error for unknown user, wrong password, wrong code, disabled or locked account. The response time does not reveal whether the user exists.
 - 5 consecutive failed attempts lock the account for 1 minute; each further failure doubles the lock, up to 60 minutes. A successful login resets the counter. An Admin can unlock the account.
+- Sign-in attempts are also rate-limited per client address (10 per minute, IPv6 grouped by /64): over the limit the API answers 429. Failed sign-ins take a fixed minimum time.
 
 **MFA (SEC-21)**
 - TOTP (RFC 6238): SHA-1, 6 digits, 30-second step, ±1 step tolerance. Each code is accepted only once (replay protection).
@@ -72,12 +73,12 @@ An open source **aggregator of security tools** for web applications. It runs SA
 - Opaque 256-bit random token, stored only as a hash. Cookie with the `__Host-` prefix and `HttpOnly; Secure; SameSite=Lax; Path=/`. A new session is created on every login.
 - Idle timeout 30 minutes and absolute timeout 12 hours, configurable through environment variables. Logout deletes the session server-side.
 - The web UI must be served over HTTPS (the operator's TLS proxy) or from `localhost`, since the cookie is `Secure`.
-- State-changing requests require a session-bound CSRF token header and a same-origin `Origin`. The login request checks `Origin` (login CSRF).
+- State-changing requests require a session-bound CSRF token header and must not come from another origin (`Origin` and `Sec-Fetch-Site`). The login request is rejected when the browser marks it cross-origin (login CSRF); clients without these headers are not browsers and carry no victim's cookies.
 
 **Audit log (SEC-60, SEC-61)**
-- Audited events: login success and failure (the failure reason is visible only to admins), logout, password changed and reset, MFA enrolled, disabled and reset, user created, disabled and enabled, global role changed, account unlocked, bootstrap admin created, and every CLI action.
+- Audited events: login success and failure (the failure reason is visible only to admins), logout, password changed and reset, MFA enrolled, disabled and reset, user created, disabled and enabled, global role changed, account locked and unlocked, bootstrap admin created, and every CLI action.
 - Each entry records time, actor user ID, action, target user ID, outcome, request ID and client IP. Never passwords, codes, tokens, or the username typed for an account that does not exist.
-- The audit log is append-only for the application. Admins read it through the API; its screen comes later.
+- The audit log is append-only for the application and kept indefinitely (no automatic purge, no export in 0.1). Admins read it through the API and the Audit log screen.
 
 **API**
 - Self-service: current user, change password, enroll and disable MFA, logout.

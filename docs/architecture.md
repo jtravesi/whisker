@@ -67,6 +67,14 @@ Adding a tool = adapter + real output fixtures + parser tests + taxonomy mapping
 
 Modules talk through internal service interfaces, never through each other's tables.
 
+### Authentication and authorization (F-001)
+- **Accounts and sessions** (`auth` module): passwords hashed with Argon2id (OWASP parameters, concurrency-bounded); server-side sessions identified by a 256-bit random token stored only as its SHA-256; `__Host-whisker_session` cookie (`HttpOnly; Secure; SameSite=Lax`). Idle and absolute timeouts are configurable; the worker purges expired sessions hourly. Progressive lockout is an atomic counter on the user row.
+- **Authorization from the contract**: every operation in `docs/api/openapi.yaml` needs a session unless it declares `security: []`. Scopes on `sessionCookie` name the roles (`restricted` admits sessions limited to MFA enrollment or password change, `admin` needs the Admin role). The api builds its rule table from the embedded spec at start-up and refuses to start on unknown schemes or scopes; a route without a rule is denied. Requests are also validated against the schema (SEC-51).
+- **CSRF**: unsafe methods must come from the same origin (`Origin` equal to `Host`, `Sec-Fetch-Site` same-origin when present) and, when authenticated, carry the session's `X-CSRF-Token`. The operator's reverse proxy must preserve the `Host` header.
+- **Client IP** for the audit log: the rightmost `X-Forwarded-For` entry (appended by the web container's nginx), skipping the operator's proxies listed in `TRUSTED_PROXIES`.
+- **Audit log** (`audit` module): written in the same transaction as the change; a database trigger rejects UPDATE and DELETE.
+- **First admin**: `BOOTSTRAP_ADMIN_*` while no user exists, or `api users create` in the api container.
+
 ## 6. Core data model
 - **Project**: name, description, members with roles, targets, scope, credentials (encrypted), code sources.
 - **Scan**: project, mode, tools, status, started/finished, triggered by.
@@ -97,7 +105,7 @@ Formats: HTML and PDF from a single HTML template (PDF rendered in a sandboxed h
 - `docker-compose.yml` runs the full stack; `docker-compose.check.yml` holds the toolchain for `make gen` and `make check` (separate project, ephemeral test database); `docker-compose.dev.yml` adds hot reload; `docker-compose.targets.yml` starts vulnerable apps for local testing.
 - All configuration via environment variables; `.env.example` contains placeholders only. Nothing from any real deployment lives in the repo.
 - Networks: `frontend`, `backend`, `scan` (DAST jobs ↔ scope-gateway). SAST jobs run with `network: none`.
-- TLS termination is left to the operator's reverse proxy; the stack exposes one configurable port.
+- TLS termination is left to the operator's reverse proxy; the stack exposes one configurable port. The UI must be reached over HTTPS or from `localhost`, because the session cookie is `Secure`.
 - Multi-stage builds, minimal base images, non-root users, images pinned by digest.
 
 ## 10. Repository layout

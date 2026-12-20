@@ -5,13 +5,16 @@ Go services: `api` (REST API, `cmd/api`) and `worker` (scan pipelines, `cmd/work
 ## Layout
 | Path | Contents |
 |---|---|
-| `cmd/api` | API server. Subcommands: `serve` (default), `migrate`, `healthcheck` |
-| `cmd/worker` | Worker service |
+| `cmd/api` | API server. Subcommands: `serve` (default), `migrate`, `healthcheck`, `users` (account CLI) |
+| `cmd/worker` | Worker service (expired-session purge for now) |
+| `internal/auth` | Accounts, Argon2id passwords, sign-in and lockout, sessions, first-admin bootstrap (F-001) |
+| `internal/audit` | Append-only audit log writer (SEC-60) |
 | `internal/config` | Configuration from environment variables (secrets never logged) |
-| `internal/httpapi` | Handlers and middleware. `api.gen.go` is generated from `docs/api/openapi.yaml` |
+| `internal/httpapi` | Handlers and middleware: authorization from the OpenAPI security scopes, CSRF and origin checks, schema validation. `api.gen.go` is generated from `docs/api/openapi.yaml` |
 | `internal/db` | Connection pool and goose migrations (`migrations/`, embedded) |
 | `internal/db/queries` | Hand-written SQL; `internal/db/sqlc` is generated from it |
 | `internal/logging` | Structured JSON logger |
+| `internal/dbtest` | Throwaway databases for integration tests |
 
 ## Code generation
 Spec-first: change `docs/api/openapi.yaml`, SQL queries or migrations, then run `make gen` from the repository root and commit the generated files. `make check` fails if they are out of date.

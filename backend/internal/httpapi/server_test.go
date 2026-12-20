@@ -16,7 +16,11 @@ func newTestRouter(t *testing.T, srv StrictServerInterface) (http.Handler, *byte
 	t.Helper()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	return NewRouter(logger, srv), &logs
+	h, err := NewRouter(logger, srv, &fakeAuth{}, RouterConfig{})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+	return h, &logs
 }
 
 func do(h http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
@@ -82,7 +86,7 @@ func TestUnknownRouteAndMethod(t *testing.T) {
 	}
 }
 
-type failingServer struct{}
+type failingServer struct{ *Server }
 
 func (failingServer) GetHealth(context.Context, GetHealthRequestObject) (GetHealthResponseObject, error) {
 	return nil, errInternalDetail
@@ -95,7 +99,7 @@ type detailError struct{ s string }
 func (e *detailError) Error() string { return e.s }
 
 func TestHandlerErrorIsGeneric(t *testing.T) {
-	h, logs := newTestRouter(t, failingServer{})
+	h, logs := newTestRouter(t, failingServer{&Server{}})
 	rec := do(h, http.MethodGet, "/api/v1/health", nil)
 
 	if rec.Code != http.StatusInternalServerError {
@@ -112,14 +116,14 @@ func TestHandlerErrorIsGeneric(t *testing.T) {
 	}
 }
 
-type panickingServer struct{}
+type panickingServer struct{ *Server }
 
 func (panickingServer) GetHealth(context.Context, GetHealthRequestObject) (GetHealthResponseObject, error) {
 	panic("boom")
 }
 
 func TestPanicIsRecovered(t *testing.T) {
-	h, logs := newTestRouter(t, panickingServer{})
+	h, logs := newTestRouter(t, panickingServer{&Server{}})
 	rec := do(h, http.MethodGet, "/api/v1/health", nil)
 
 	if rec.Code != http.StatusInternalServerError {
@@ -190,7 +194,7 @@ func TestRequestErrorHandlerMapsBodyLimitTo413(t *testing.T) {
 	}
 }
 
-type partialPanicServer struct{}
+type partialPanicServer struct{ *Server }
 
 func (partialPanicServer) GetHealth(context.Context, GetHealthRequestObject) (GetHealthResponseObject, error) {
 	return partialThenPanic{}, nil
@@ -205,7 +209,7 @@ func (partialThenPanic) VisitGetHealthResponse(w http.ResponseWriter) error {
 }
 
 func TestPanicAfterResponseStartedDoesNotAppendError(t *testing.T) {
-	h, logs := newTestRouter(t, partialPanicServer{})
+	h, logs := newTestRouter(t, partialPanicServer{&Server{}})
 	rec := do(h, http.MethodGet, "/api/v1/health", nil)
 
 	if rec.Code != http.StatusOK {

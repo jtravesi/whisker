@@ -4,8 +4,15 @@ info:
   version: 0.0.0
   description: >
     API contract (spec-first). Change this file first, then regenerate the Go server
-    interfaces with oapi-codegen and the frontend client. Endpoints are added per version
-    as described in docs/roadmap.md.
+    interfaces with oapi-codegen and the frontend client (`make gen`). Endpoints are
+    added per version as described in docs/roadmap.md.
+
+
+    Authorization (deny by default, SEC-30): every operation requires a valid session
+    unless it declares `security: []`. Scopes on `sessionCookie` name the roles allowed:
+    no scope means any unrestricted session; `restricted` also admits sessions limited to
+    MFA enrollment or password change; `admin` requires the Admin global role.
+    State-changing requests also need the `X-CSRF-Token` header (SEC-24).
   license:
     name: MIT
 paths:
@@ -26,11 +33,198 @@ paths:
                   status:
                     type: string
                     enum: [ok]
+
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: Sign in with username, password and, when MFA is enabled, a TOTP code
+      description: >
+        Creates a new session and sets the session cookie. Every failure returns the same
+        `invalid_credentials` error (SEC-22). `mfa_required` is returned only after a
+        correct password for an account with MFA enabled.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Signed in
+          headers:
+            Set-Cookie:
+              description: Session cookie (`__Host-whisker_session`)
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Invalid credentials, or a TOTP code is required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginError"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: Sign out and delete the current session
+      security:
+        - sessionCookie: [restricted]
+      responses:
+        "204":
+          description: Signed out; the session cookie is cleared
+          headers:
+            Set-Cookie:
+              description: Expires the session cookie
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/auth/me:
+    get:
+      operationId: getCurrentUser
+      summary: Current user and session
+      security:
+        - sessionCookie: [restricted]
+      responses:
+        "200":
+          description: The signed-in user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentUser"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
 components:
   securitySchemes:
     sessionCookie:
       type: apiKey
       in: cookie
-      name: session
+      name: __Host-whisker_session
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Generic, machine-readable error code; never internal details (SEC-53)
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+        code:
+          type: string
+          description: 6-digit TOTP code, sent in the second step when MFA is enabled
+          pattern: "^[0-9]{6}$"
+
+    LoginResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: "#/components/schemas/CurrentUser"
+
+    LoginError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [invalid_credentials, mfa_required]
+
+    GlobalRole:
+      type: string
+      enum: [admin, user]
+
+    SessionRestriction:
+      type: string
+      description: >
+        Present while the session is limited to completing this step (plus logout).
+      enum: [mfa_enrollment, password_change]
+
+    CurrentUser:
+      type: object
+      required:
+        [id, username, display_name, global_role, mfa_enabled, restrictions, csrf_token]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        display_name:
+          type: string
+        global_role:
+          $ref: "#/components/schemas/GlobalRole"
+        mfa_enabled:
+          type: boolean
+        restrictions:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionRestriction"
+        csrf_token:
+          type: string
+          description: Send as `X-CSRF-Token` on every state-changing request
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: No valid session
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Not allowed (role, restricted session, CSRF or origin check)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooManyRequests:
+      description: Too many attempts from this client; retry later
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ServiceUnavailable:
+      description: Temporarily unable to process the request; retry later
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
 security:
   - sessionCookie: []

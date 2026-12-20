@@ -28,7 +28,7 @@ Authentication and users. Reuses the iteration 1 tokens and shell. Each screen c
 | User menu and account | `source/Account.dc.html`, `source/AccountLight.dc.html` | User menu (profile, password, MFA, theme, log out); read-only profile; voluntary password change; MFA off / on (user) / on (admin) |
 | Users admin | `source/Users.dc.html`, `source/UsersLight.dc.html` | Users list with role, MFA, status, last login; row actions; self-lockout actions disabled with the reason |
 | Users admin dialogs | `source/UsersDialogs.dc.html`, `source/UsersDialogsLight.dc.html` | Create user, temporary password shown once, change role, disable, enable, reset password, reset MFA, unlock |
-| Audit log | `source/AuditLog.dc.html`, `source/AuditLogLight.dc.html` | Read-only table with filters and pagination (tab next to Users) |
+| Audit log | `source/AuditLog.dc.html`, `source/AuditLogLight.dc.html` | Read-only table with filters and pagination (tab next to Users). The "Export CSV" button and the "kept for 365 days" footer are intentionally not implemented: no export in 0.1, and the log is kept indefinitely (`docs/specs.md`, F-001) |
 
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.

@@ -8,11 +8,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"strings"
 
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
+	oapimw "github.com/oapi-codegen/nethttp-middleware"
 )
 
 // maxRequestBody is the default request body limit. Endpoints that accept
@@ -20,17 +26,43 @@ import (
 const maxRequestBody = 1 << 20 // 1 MiB
 
 // Server implements StrictServerInterface.
-type Server struct{}
+type Server struct {
+	auth         AuthService
+	loginLimiter *ipLimiter
+}
 
 var _ StrictServerInterface = (*Server)(nil)
+
+// NewServer returns the API handlers.
+func NewServer(authSvc AuthService) *Server {
+	return &Server{auth: authSvc, loginLimiter: newIPLimiter(loginInterval, loginBurst)}
+}
 
 // GetHealth is a liveness check: it does not touch the database.
 func (s *Server) GetHealth(_ context.Context, _ GetHealthRequestObject) (GetHealthResponseObject, error) {
 	return GetHealth200JSONResponse{Status: Ok}, nil
 }
 
+// RouterConfig holds router settings that come from configuration.
+type RouterConfig struct {
+	// TrustedProxies are skipped when resolving the client IP (clientIP).
+	TrustedProxies []netip.Prefix
+}
+
 // NewRouter returns the API handler with the middleware stack applied.
-func NewRouter(logger *slog.Logger, srv StrictServerInterface) http.Handler {
+// Authorization rules and request validation both come from the embedded
+// OpenAPI spec, so the contract is the single source of truth.
+func NewRouter(logger *slog.Logger, srv StrictServerInterface, authn Authenticator, cfg RouterConfig) (http.Handler, error) {
+	spec, err := GetSwagger()
+	if err != nil {
+		return nil, fmt.Errorf("load embedded OpenAPI spec: %w", err)
+	}
+	policies, err := policiesFromSpec(spec)
+	if err != nil {
+		return nil, fmt.Errorf("authorization policies: %w", err)
+	}
+	az := &authorizer{policies: policies, authn: authn, trusted: cfg.TrustedProxies, logger: logger}
+
 	r := chi.NewRouter()
 	r.Use(
 		requestID,
@@ -50,10 +82,59 @@ func NewRouter(logger *slog.Logger, srv StrictServerInterface) http.Handler {
 		RequestErrorHandlerFunc:  requestErrorHandler(logger),
 		ResponseErrorHandlerFunc: responseErrorHandler(logger),
 	})
+	// The last middleware is the outermost: authorization runs before
+	// schema validation, so unauthenticated callers learn nothing about it.
 	return HandlerWithOptions(strict, ChiServerOptions{
 		BaseRouter:       r,
 		ErrorHandlerFunc: requestErrorHandler(logger),
+		Middlewares:      []MiddlewareFunc{requestValidator(spec, logger), az.middleware},
+	}), nil
+}
+
+// requestValidator checks every request against the OpenAPI schema
+// (SEC-51). Authentication is enforced by the authorizer, not here.
+func requestValidator(spec *openapi3.T, logger *slog.Logger) MiddlewareFunc {
+	spec.Servers = nil
+	return oapimw.OapiRequestValidatorWithOptions(spec, &oapimw.Options{
+		Options: openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc},
+		ErrorHandlerWithOpts: func(ctx context.Context, err error, w http.ResponseWriter, _ *http.Request, opts oapimw.ErrorHandlerOpts) {
+			logger.InfoContext(ctx, "request rejected by schema validation",
+				"request_id", chimw.GetReqID(ctx), "reason", validationReason(err))
+			if opts.StatusCode == http.StatusNotFound {
+				writeError(w, http.StatusNotFound, "not found")
+				return
+			}
+			// Bodies without Content-Length hit limitBody while validated.
+			if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
+				writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+				return
+			}
+			writeError(w, http.StatusBadRequest, "invalid request")
+		},
 	})
+}
+
+// validationReason describes a validation failure without the offending
+// value: kin-openapi schema errors embed it, and a login body carries the
+// password (SEC-41).
+func validationReason(err error) string {
+	var reqErr *openapi3filter.RequestError
+	if !errors.As(err, &reqErr) {
+		return "request does not match the API contract"
+	}
+	where := "body"
+	if reqErr.Parameter != nil {
+		where = reqErr.Parameter.In + " parameter " + reqErr.Parameter.Name
+	}
+	var schemaErr *openapi3.SchemaError
+	if errors.As(err, &schemaErr) {
+		field := strings.Join(schemaErr.JSONPointer(), "/")
+		return fmt.Sprintf("%s: field %q fails %q", where, field, schemaErr.SchemaField)
+	}
+	if reqErr.Reason != "" {
+		return where + ": " + reqErr.Reason
+	}
+	return where + ": invalid"
 }
 
 // Generic error bodies only; details go to the server log (SEC-53).

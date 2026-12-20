@@ -3,3 +3,48 @@
 //   sqlc v1.31.1
 
 package sqlc
+
+import (
+	"net/netip"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type AuditLog struct {
+	ID           int64
+	At           time.Time
+	ActorUserID  *uuid.UUID
+	Action       string
+	TargetUserID *uuid.UUID
+	Outcome      string
+	Reason       *string
+	RequestID    *string
+	ClientIp     *netip.Addr
+	Details      []byte
+}
+
+type Session struct {
+	IDHash     []byte
+	UserID     uuid.UUID
+	CsrfToken  string
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+	ExpiresAt  time.Time
+}
+
+type User struct {
+	ID                 uuid.UUID
+	Username           string
+	DisplayName        string
+	GlobalRole         string
+	PasswordHash       string
+	PasswordMustChange bool
+	MfaEnabled         bool
+	FailedLogins       int32
+	LockedUntil        *time.Time
+	DisabledAt         *time.Time
+	LastLoginAt        *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}

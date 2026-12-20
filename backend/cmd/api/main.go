@@ -5,6 +5,7 @@
 //	api              serve the API (default)
 //	api migrate      apply database migrations and exit
 //	api healthcheck  probe the local /api/v1/health endpoint (container healthcheck)
+//	api users ...    manage accounts from the command line (see `api users help`)
 package main
 
 import (
@@ -19,6 +20,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/config"
 	"github.com/jtravesi/whisker/backend/internal/db"
 	"github.com/jtravesi/whisker/backend/internal/httpapi"
@@ -32,9 +36,9 @@ func main() {
 	}
 
 	switch cmd {
-	case "serve", "migrate", "healthcheck":
+	case "serve", "migrate", "healthcheck", "users":
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, migrate or healthcheck)\n", cmd)
+		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, migrate, healthcheck or users)\n", cmd)
 		os.Exit(2)
 	}
 
@@ -57,9 +61,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if cmd == "migrate" {
+	switch cmd {
+	case "migrate":
 		err = migrate(ctx, cfg, logger)
-	} else {
+	case "users":
+		err = usersCommand(ctx, cfg, logger, os.Args[2:], os.Stdout)
+	default:
 		err = serve(ctx, cfg, logger)
 	}
 	if err != nil {
@@ -75,9 +82,22 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	authSvc, err := newAuthService(pool, cfg, logger)
+	if err != nil {
+		return err
+	}
+	if err := bootstrapAdmin(ctx, authSvc, cfg.Bootstrap, logger); err != nil {
+		return err
+	}
+	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc), authSvc,
+		httpapi.RouterConfig{TrustedProxies: cfg.TrustedProxies})
+	if err != nil {
+		return err
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewRouter(logger, &httpapi.Server{}),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -107,6 +127,47 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	if err := <-errCh; !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}
+	return nil
+}
+
+// maxConcurrentHashes bounds Argon2id memory: 4 x 19 MiB within the
+// container's 256 MiB limit.
+const maxConcurrentHashes = 4
+
+func newAuthService(pool *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (*auth.Service, error) {
+	hasher, err := auth.NewHasher(maxConcurrentHashes)
+	if err != nil {
+		return nil, fmt.Errorf("password hasher: %w", err)
+	}
+	return auth.NewService(pool, hasher, auth.Config{
+		IdleTimeout:     cfg.Session.IdleTimeout,
+		AbsoluteTimeout: cfg.Session.AbsoluteTimeout,
+	}, logger), nil
+}
+
+// bootstrapAdmin creates the first admin from BOOTSTRAP_ADMIN_* (SEC-25).
+func bootstrapAdmin(ctx context.Context, svc *auth.Service, b config.Bootstrap, logger *slog.Logger) error {
+	if !b.Set() {
+		hasUsers, err := svc.HasUsers(ctx)
+		if err != nil {
+			return fmt.Errorf("count users: %w", err)
+		}
+		if !hasUsers {
+			logger.Warn("no users yet: set BOOTSTRAP_ADMIN_USERNAME and BOOTSTRAP_ADMIN_PASSWORD, " +
+				"or run `api users create --username <name> --role admin` in the api container")
+		}
+		return nil
+	}
+	created, err := svc.Bootstrap(ctx, b.Username, b.Password)
+	if err != nil {
+		return err
+	}
+	if created {
+		logger.Warn("first admin created from BOOTSTRAP_ADMIN_*; remove both variables now. "+
+			"The admin must set up MFA at first sign-in", "username", b.Username)
+		return nil
+	}
+	logger.Warn("users already exist: BOOTSTRAP_ADMIN_* is ignored; remove both variables")
 	return nil
 }
 

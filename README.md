@@ -24,6 +24,17 @@ make up                # build and start the stack on APP_PORT (web UI and /api)
 make down              # stop it
 ```
 
+### First admin
+Either set `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env` before the first `make up` (remove them afterwards), or create the account from the CLI:
+
+```sh
+docker compose exec api /usr/local/bin/api users create --username admin --role admin
+```
+
+The CLI prints a temporary password that must be changed at first sign-in. Admins must set up two-factor authentication.
+
+Serve the UI over HTTPS (your own reverse proxy, preserving the `Host` header) or open it from `localhost`: the session cookie is `Secure`.
+
 ## Development
 ```sh
 make gen     # regenerate code from docs/api/openapi.yaml and SQL

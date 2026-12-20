@@ -1,84 +1,24 @@
-package db
+package db_test
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"io"
 	"log/slog"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/jtravesi/whisker/backend/internal/db"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
+	"github.com/jtravesi/whisker/backend/internal/dbtest"
 )
 
-// newTestDatabase creates an empty, uniquely named database on the server in
-// TEST_DATABASE_URL (the ephemeral postgres started by `make check`) and drops
-// it when the test ends.
-func newTestDatabase(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	base := os.Getenv("TEST_DATABASE_URL")
-	if base == "" {
-		t.Fatal("TEST_DATABASE_URL is not set: run the tests with `make check`")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	admin, err := pgx.Connect(ctx, base)
-	if err != nil {
-		t.Fatalf("connect to test server: %v", err)
-	}
-	defer func() { _ = admin.Close(context.Background()) }()
-
-	suffix := make([]byte, 6)
-	if _, err := rand.Read(suffix); err != nil {
-		t.Fatal(err)
-	}
-	name := "test_" + hex.EncodeToString(suffix)
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
-		t.Fatalf("create test database: %v", err)
-	}
-	// Registered before connecting so the database is dropped even if
-	// Connect fails. Cleanups run last-in first-out: the pool closes first.
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		conn, err := pgx.Connect(ctx, base)
-		if err != nil {
-			t.Errorf("connect to drop test database: %v", err)
-			return
-		}
-		defer func() { _ = conn.Close(context.Background()) }()
-		if _, err := conn.Exec(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
-			t.Errorf("drop test database: %v", err)
-		}
-	})
-
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	pool, err := Connect(ctx, u.String())
-	if err != nil {
-		t.Fatalf("Connect: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
-
 func TestMigrationsUpDownUp(t *testing.T) {
-	pool := newTestDatabase(t)
+	pool := dbtest.New(t)
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	m, err := NewMigrator(pool)
+	m, err := db.NewMigrator(pool)
 	if err != nil {
 		t.Fatalf("NewMigrator: %v", err)
 	}
@@ -116,7 +56,7 @@ func TestMigrationsUpDownUp(t *testing.T) {
 }
 
 func TestPingQuery(t *testing.T) {
-	pool := newTestDatabase(t)
+	pool := dbtest.New(t)
 	got, err := sqlc.New(pool).Ping(context.Background())
 	if err != nil {
 		t.Fatalf("Ping: %v", err)
@@ -131,7 +71,7 @@ func TestConnectErrorDoesNotLeakPassword(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	// Unparseable port: the pgx parser error would echo the URL.
-	_, err := Connect(ctx, "postgres://user:"+password+"@host:notaport/db")
+	_, err := db.Connect(ctx, "postgres://user:"+password+"@host:notaport/db")
 	if err == nil {
 		t.Fatal("expected error")
 	}
