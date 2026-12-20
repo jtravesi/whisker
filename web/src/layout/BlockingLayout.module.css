@@ -1,0 +1,35 @@
+.page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.header {
+  height: 64px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--color-divider);
+  background: var(--color-sidebar);
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.signedIn {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.signedIn strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+.content {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 40px 24px;
+}

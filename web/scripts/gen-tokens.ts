@@ -24,7 +24,9 @@ export const THEMES = ["dark", "light"] as const;
 export type Theme = (typeof THEMES)[number];
 
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+// rgba() with integer channels and an alpha between 0 and 1 (shadows, overlays).
+const RGBA = /^rgba\((?:\d{1,3},){3}(?:0|1|0?\.\d+)\)$/;
 const FONT = /^[A-Za-z0-9 ]+$/;
 const LENGTH = /^-?\d*\.?\d+(?:em|rem|px)$/;
 
@@ -34,8 +36,9 @@ function name(n: string): string {
 }
 
 function color(v: string, where: string): string {
-  if (!COLOR.test(v)) throw new Error(`invalid color for ${where}: ${JSON.stringify(v)}`);
-  return v.toUpperCase();
+  if (HEX.test(v)) return v.toUpperCase();
+  if (RGBA.test(v)) return v;
+  throw new Error(`invalid color for ${where}: ${JSON.stringify(v)}`);
 }
 
 function px(v: number, where: string): string {

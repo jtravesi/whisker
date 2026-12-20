@@ -30,6 +30,38 @@ Authentication and users. Reuses the iteration 1 tokens and shell. Each screen c
 | Users admin dialogs | `source/UsersDialogs.dc.html`, `source/UsersDialogsLight.dc.html` | Create user, temporary password shown once, change role, disable, enable, reset password, reset MFA, unlock |
 | Audit log | `source/AuditLog.dc.html`, `source/AuditLogLight.dc.html` | Read-only table with filters and pagination (tab next to Users). The "Export CSV" button and the "kept for 365 days" footer are intentionally not implemented: no export in 0.1, and the log is kept indefinitely (`docs/specs.md`, F-001) |
 
+## Tokens derived from the iteration 1b sources
+The `.dc.html` sources use colours that the first `tokens.json` did not name. They were added to `tokens.json` with role names, taking the exact value each source uses in its dark and light variant. Nothing new was invented. CSS uses only tokens.
+
+| Token | Dark | Light | Used for |
+|---|---|---|---|
+| `surface-3` | `#151B24` | `#FFFFFF` | Secondary buttons (Copy, Log out) |
+| `menu` | `#161C26` | `#FFFFFF` | Popover menus (user menu, row menus) |
+| `surface-active` | `#1A212B` | `#EEEFFA` | Pressed or open badge, menu item hover |
+| `divider` | `#1E252F` | `#E6E7F2` | Dividers, sidebar and section borders |
+| `avatar` | `#24324A` | `#E0E3FB` | Avatar circle |
+| `avatar-fg` | `#E6EBF2` | `#262A6B` | Avatar initials |
+| `chip-bg` | `#1A2230` | `#EEF1F5` | Neutral chips and notices (MFA off, session expired) |
+| `chip-fg` | `#B7C0CC` | `#4B5563` | Neutral chip text, sidebar nav text |
+| `success-bg` | `#1D2A1F` | `#DDF4E4` | Success chips and notices (MFA on, active) |
+| `success-fg` | `#8FDDA6` | `#17643A` | Met password rules, success text |
+| `warning-bg` | `#352E12` | `#FFF4CC` | Warning notices (MFA required, password reset) |
+| `warning-fg` | `#F5D67E` | `#7A5A00` | Warning notice text |
+| `danger-bg` | `#3A1621` | `#FDE4E9` | Error notices, danger buttons |
+| `danger-fg` | `#FF9AAE` | `#A3122F` | Error text, invalid field border |
+| `danger-border` | `#6B2435` | `#F2B8C4` | Danger button border |
+| `violet-bg` | `#2A2333` | `#EEE7FB` | Violet chips (Users list) |
+| `violet-fg` | `#CDB8F0` | `#5B3A9E` | Violet chip text |
+| `qr-bg` | `#FFFFFF` | `#FFFFFF` | QR code background |
+| `qr-fg` | `#0D1117` | `#13152A` | QR code modules |
+| `shadow-menu` | `rgba(0,0,0,.28)` | `rgba(0,0,0,.28)` | Menu shadow |
+| `shadow-dialog` | `rgba(0,0,0,.35)` | `rgba(0,0,0,.35)` | Dialog shadow |
+| `overlay` | `rgba(4,6,10,.62)` | `rgba(19,21,42,.42)` | Dialog backdrop |
+
+`status.light` now holds the light values the sources show for `open`, `confirmed` and `accepted-risk`. `false-positive` and `fixed` still have no light design.
+
+The light sources also use slightly different values for four roles that already had tokens: `text-2` (`#2E3150`), `border-strong` (`#C4C6DC`), `accent-hover` (`#3730A3`) and `surface-2` (`#F9F9FD`). The existing `tokens.json` values are kept, so every screen shares one palette. Changing them would be a decision for a future design iteration.
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.

@@ -25,6 +25,8 @@ make up                # build and start the stack on APP_PORT (web UI and /api)
 make down              # stop it
 ```
 
+Open `http://localhost:<APP_PORT>` and sign in.
+
 ### First admin
 Either set `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env` before the first `make up` (remove them afterwards), or create the account from the CLI:
 
@@ -40,6 +42,7 @@ Serve the UI over HTTPS (your own reverse proxy, preserving the `Host` header) o
 ```sh
 make gen     # regenerate code from docs/api/openapi.yaml and SQL
 make check   # lint, type check and tests, inside containers
+make e2e     # browser end-to-end tests on a throwaway stack
 ```
 
 ## Legal and responsible use

@@ -20,7 +20,7 @@ After changing `docs/api/openapi.yaml` or `docs/ui/tokens.json`, run `make gen` 
 
 ## Checks
 
-`make check` runs, inside a container: generated-files freshness, ESLint, Prettier, `tsc`, Vitest and a production build. Playwright end-to-end tests arrive with the first screens.
+`make check` runs, inside a container: generated-files freshness, ESLint, Prettier, `tsc`, Vitest and a production build. `make e2e` runs the Playwright tests in `e2e/` against a throwaway stack (`docker-compose.e2e.yml`).
 
 ## Dependencies
 

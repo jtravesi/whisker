@@ -1,0 +1,23 @@
+/* Design: UsersDialogs. Native <dialog> gives the focus trap and Esc. */
+.dialog {
+  padding: 22px;
+  border-radius: 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  box-shadow: 0 24px 60px var(--color-shadow-dialog);
+  color: var(--color-text);
+  max-width: calc(100vw - 32px);
+}
+.dialog::backdrop {
+  background: var(--color-overlay);
+}
+.inner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}

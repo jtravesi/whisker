@@ -12,6 +12,7 @@ coverage.*
 # Node / frontend
 node_modules/
 /web/dist/
+/web/test-results/
 .pnpm-store/
 
 # Runtime data

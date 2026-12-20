@@ -9,8 +9,9 @@ export HOST_GID := $(shell id -g)
 
 COMPOSE := docker compose
 CHECK   := docker compose -f docker-compose.check.yml
+E2E     := docker compose -f docker-compose.e2e.yml
 
-.PHONY: help up down logs ps gen check check-backend check-web test-targets secret-key
+.PHONY: help up down logs ps gen check check-backend check-web test-targets secret-key e2e
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -60,6 +61,21 @@ check-web:
 		$(CHECK) run --rm --no-deps -e NO_COLOR=1 web-dev pnpm -s $$step || status=1; \
 	done; \
 	if [ $$status -ne 0 ]; then echo "check-web: FAILED" >&2; else echo "check-web: OK"; fi; \
+	exit $$status
+
+# Throwaway credentials are generated for each run; the stack is removed after.
+e2e: ## Browser end-to-end tests (Playwright) on a throwaway stack
+	@docker build -q --target runtime -t whisker-backend:local backend >/dev/null
+	@$(CHECK) run --rm --no-deps web-dev pnpm install --frozen-lockfile >/dev/null
+	@mkdir -p web/test-results
+	@gen() { docker run --rm --network none whisker-backend:local secrets generate-key; }; \
+	export E2E_SECRETS_KEY=$$(gen) E2E_ADMIN_PASSWORD=$$(gen) E2E_DB_PASSWORD=$$(gen); \
+	status=0; \
+	$(E2E) up -d --build --wait web || status=1; \
+	if [ $$status -eq 0 ]; then $(E2E) run --rm playwright || status=1; fi; \
+	if [ $$status -ne 0 ]; then $(E2E) logs --no-color api web > web/test-results/stack.log 2>&1; fi; \
+	$(E2E) down --volumes --remove-orphans >/dev/null 2>&1; \
+	if [ $$status -ne 0 ]; then echo "e2e: FAILED (see web/test-results)" >&2; else echo "e2e: OK"; fi; \
 	exit $$status
 
 secret-key: ## Print a new SECRETS_ENCRYPTION_KEY for .env

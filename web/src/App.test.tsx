@@ -1,13 +1,16 @@
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App.tsx";
+import { fakeApi } from "./test/fakeApi.ts";
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("App", () => {
-  it("renders the empty shell without invented content", () => {
-    const { container } = render(<App />);
-    const main = container.querySelector("main#app");
-    expect(main).not.toBeNull();
-    expect(main?.childElementCount).toBe(0);
+  it("shows the sign-in page without a session", async () => {
+    fakeApi({ "GET /api/v1/auth/me": () => ({ status: 401, body: { error: "unauthorized" } }) });
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Sign in to whisker" })).toBeTruthy();
   });
 });
