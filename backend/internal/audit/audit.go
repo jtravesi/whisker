@@ -27,6 +27,16 @@ const (
 	ActionAccountLocked         Action = "account_locked"
 	ActionUserCreated           Action = "user_created"
 	ActionBootstrapAdminCreated Action = "bootstrap_admin_created"
+	ActionPasswordChanged       Action = "password_changed"
+	ActionPasswordReset         Action = "password_reset"
+	ActionMFAEnrolled           Action = "mfa_enrolled"
+	ActionMFADisabled           Action = "mfa_disabled"
+	ActionMFAReset              Action = "mfa_reset"
+	ActionUserUpdated           Action = "user_updated"
+	ActionRoleChanged           Action = "role_changed"
+	ActionUserDisabled          Action = "user_disabled"
+	ActionUserEnabled           Action = "user_enabled"
+	ActionAccountUnlocked       Action = "account_unlocked"
 )
 
 // Failure reasons for ActionLogin. Visible only to admins (F-001).
@@ -86,4 +96,39 @@ func optional(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// Filter selects audit events; zero values mean "no filter".
+type Filter struct {
+	Action   string
+	UserID   *uuid.UUID
+	From, To *time.Time
+	BeforeID int64
+	Limit    int
+}
+
+// Reader reads the audit log for admins.
+type Reader struct {
+	q *sqlc.Queries
+}
+
+// NewReader returns a reader on q.
+func NewReader(q *sqlc.Queries) *Reader { return &Reader{q: q} }
+
+// Search returns matching events, newest first, at most f.Limit (1-100).
+func (r *Reader) Search(ctx context.Context, f Filter) ([]sqlc.SearchAuditEventsRow, error) {
+	limit := f.Limit
+	if limit < 1 || limit > 100 {
+		limit = 50
+	}
+	p := sqlc.SearchAuditEventsParams{
+		UserID: f.UserID, FromAt: f.From, ToAt: f.To, MaxRows: int32(limit), //nolint:gosec // G115: bounded above
+	}
+	if f.Action != "" {
+		p.Action = &f.Action
+	}
+	if f.BeforeID > 0 {
+		p.BeforeID = &f.BeforeID
+	}
+	return r.q.SearchAuditEvents(ctx, p)
 }

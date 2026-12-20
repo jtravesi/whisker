@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jtravesi/whisker/backend/internal/secrets"
 )
 
 // Config holds the settings shared by the api and worker services.
@@ -28,6 +30,44 @@ type Config struct {
 	// X-Forwarded-For entries are skipped when resolving the client IP.
 	TrustedProxies []netip.Prefix
 	Bootstrap      Bootstrap
+	// SecretsKey encrypts secrets at rest (SEC-40). Required by the api;
+	// see RequireSecretsKey.
+	SecretsKey SecretKey
+}
+
+// SecretKey is key material that never appears in output.
+type SecretKey []byte
+
+func (SecretKey) String() string             { return redacted }
+func (SecretKey) GoString() string           { return redacted }
+func (SecretKey) LogValue() slog.Value       { return slog.StringValue(redacted) }
+func (SecretKey) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(redacted)) }
+
+// MarshalJSON keeps the key out of JSON (including slog's JSON fallback).
+func (SecretKey) MarshalJSON() ([]byte, error) { return []byte(`"` + redacted + `"`), nil }
+
+// LogValue logs the configuration without any secret: slog's JSON handler
+// would otherwise serialise nested structs field by field.
+func (c Config) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("http_addr", c.HTTPAddr),
+		slog.String("log_level", c.LogLevel.String()),
+		slog.Any("db", c.DB),
+		slog.Duration("session_idle_timeout", c.Session.IdleTimeout),
+		slog.Duration("session_absolute_timeout", c.Session.AbsoluteTimeout),
+		slog.Int("trusted_proxies", len(c.TrustedProxies)),
+		slog.Any("bootstrap", c.Bootstrap),
+		slog.Bool("secrets_key_set", len(c.SecretsKey) > 0),
+	)
+}
+
+// RequireSecretsKey reports a missing SECRETS_ENCRYPTION_KEY for services
+// that store encrypted secrets.
+func (c Config) RequireSecretsKey() error {
+	if len(c.SecretsKey) == 0 {
+		return errors.New("SECRETS_ENCRYPTION_KEY is required: generate one with `make secret-key`")
+	}
+	return nil
 }
 
 // Session holds the session timeouts (SEC-23).
@@ -152,6 +192,14 @@ func Load(getenv func(string) string) (Config, error) {
 			break
 		}
 		cfg.TrustedProxies = append(cfg.TrustedProxies, prefix.Masked())
+	}
+
+	if raw := get("SECRETS_ENCRYPTION_KEY", ""); raw != "" {
+		key, err := secrets.ParseKey(raw)
+		if err != nil {
+			errs = append(errs, errors.New("SECRETS_ENCRYPTION_KEY must be 32 random bytes, base64-encoded"))
+		}
+		cfg.SecretsKey = key
 	}
 
 	// Both or neither; the password keeps surrounding whitespace.

@@ -111,6 +111,325 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /api/v1/auth/mfa/setup:
+    post:
+      operationId: setupMfa
+      summary: Start TOTP enrollment
+      description: >
+        Generates a new pending TOTP secret and returns it with an otpauth URI for the QR
+        code. This is the only time the secret leaves the server. Calling it again replaces
+        the pending secret. MFA turns on only after `confirmMfa`.
+      security:
+        - sessionCookie: [restricted]
+      responses:
+        "200":
+          description: Pending secret
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MfaSetup"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/auth/mfa/confirm:
+    post:
+      operationId: confirmMfa
+      summary: Confirm TOTP enrollment with a current code
+      security:
+        - sessionCookie: [restricted]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MfaConfirmRequest"
+      responses:
+        "204":
+          description: MFA is on
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/auth/mfa/disable:
+    post:
+      operationId: disableMfa
+      summary: Turn off your own MFA (not allowed for admins)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MfaDisableRequest"
+      responses:
+        "204":
+          description: MFA is off
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/auth/password:
+    post:
+      operationId: changePassword
+      summary: Change your own password
+      description: >
+        Requires the current password. On success the must-change flag is cleared and the
+        user's other sessions are revoked. Error codes: `invalid_credentials`, `too_short`,
+        `too_long`, `same_as_username`, `same_as_current`.
+      security:
+        - sessionCookie: [restricted]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordChangeRequest"
+      responses:
+        "204":
+          description: Password changed
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/users:
+    get:
+      operationId: listUsers
+      summary: List every account (Admin)
+      security:
+        - sessionCookie: [admin]
+      responses:
+        "200":
+          description: Accounts, sorted by username
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createUser
+      summary: Create an account with a temporary password (Admin)
+      security:
+        - sessionCookie: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: Account created; the temporary password is shown only here
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedUser"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    patch:
+      operationId: updateUser
+      summary: Change display name or global role (Admin)
+      description: A role change signs the user out everywhere.
+      security:
+        - sessionCookie: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/UserResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/users/{id}/disable:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    post:
+      operationId: disableUser
+      summary: Disable an account and sign it out everywhere (Admin)
+      security:
+        - sessionCookie: [admin]
+      responses:
+        "200":
+          $ref: "#/components/responses/UserResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/users/{id}/enable:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    post:
+      operationId: enableUser
+      summary: Enable a disabled account (Admin)
+      security:
+        - sessionCookie: [admin]
+      responses:
+        "200":
+          $ref: "#/components/responses/UserResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/users/{id}/unlock:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    post:
+      operationId: unlockUser
+      summary: Clear a sign-in lockout (Admin)
+      security:
+        - sessionCookie: [admin]
+      responses:
+        "200":
+          $ref: "#/components/responses/UserResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/users/{id}/reset-password:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    post:
+      operationId: resetUserPassword
+      summary: Set a temporary password and sign the user out everywhere (Admin)
+      security:
+        - sessionCookie: [admin]
+      responses:
+        "200":
+          description: The new temporary password, shown only here
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemporaryPassword"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/users/{id}/reset-mfa:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    post:
+      operationId: resetUserMfa
+      summary: Remove the user's authenticator and sign them out everywhere (Admin)
+      security:
+        - sessionCookie: [admin]
+      responses:
+        "200":
+          $ref: "#/components/responses/UserResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/audit-events:
+    get:
+      operationId: listAuditEvents
+      summary: Read the audit log, newest first (Admin)
+      security:
+        - sessionCookie: [admin]
+      parameters:
+        - name: action
+          in: query
+          schema:
+            type: string
+            pattern: "^[a-z_]{1,64}$"
+        - name: user_id
+          in: query
+          description: Events where this user is the actor or the target
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: before_id
+          in: query
+          description: Return events older than this id (from `next_before_id`)
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        "200":
+          description: A page of audit events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditEventList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -194,7 +513,215 @@ components:
           type: string
           description: Send as `X-CSRF-Token` on every state-changing request
 
+    MfaSetup:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret:
+          type: string
+          description: Base32 secret for manual entry
+        otpauth_uri:
+          type: string
+          description: otpauth URI to render as a QR code
+
+    MfaConfirmRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: "#/components/schemas/TotpCode"
+
+    MfaDisableRequest:
+      type: object
+      required: [password, code]
+      additionalProperties: false
+      properties:
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+        code:
+          $ref: "#/components/schemas/TotpCode"
+
+    TotpCode:
+      type: string
+      pattern: "^[0-9]{6}$"
+
+    PasswordChangeRequest:
+      type: object
+      required: [current_password, new_password]
+      additionalProperties: false
+      properties:
+        current_password:
+          type: string
+          minLength: 1
+          maxLength: 128
+        new_password:
+          type: string
+          minLength: 1
+          maxLength: 512
+
+    UserStatus:
+      type: string
+      enum: [active, disabled, locked]
+
+    User:
+      type: object
+      required: [id, username, display_name, global_role, mfa_enabled, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        display_name:
+          type: string
+        global_role:
+          $ref: "#/components/schemas/GlobalRole"
+        mfa_enabled:
+          type: boolean
+        status:
+          $ref: "#/components/schemas/UserStatus"
+        locked_until:
+          type: string
+          format: date-time
+        last_login_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    UserList:
+      type: object
+      required: [users]
+      properties:
+        users:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+
+    CreateUserRequest:
+      type: object
+      required: [username, global_role]
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+          pattern: "^[a-z0-9._-]{3,64}$"
+        display_name:
+          type: string
+          maxLength: 128
+        global_role:
+          $ref: "#/components/schemas/GlobalRole"
+
+    UpdateUserRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        display_name:
+          type: string
+          maxLength: 128
+        global_role:
+          $ref: "#/components/schemas/GlobalRole"
+
+    CreatedUser:
+      type: object
+      required: [user, temporary_password]
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+        temporary_password:
+          type: string
+
+    TemporaryPassword:
+      type: object
+      required: [temporary_password]
+      properties:
+        temporary_password:
+          type: string
+
+    UserRef:
+      type: object
+      required: [id, username]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+
+    AuditEvent:
+      type: object
+      required: [id, at, action, outcome, details]
+      properties:
+        id:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        actor:
+          $ref: "#/components/schemas/UserRef"
+        action:
+          type: string
+        target:
+          $ref: "#/components/schemas/UserRef"
+        outcome:
+          type: string
+          enum: [success, failure]
+        reason:
+          type: string
+        client_ip:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+
+    AuditEventList:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEvent"
+        next_before_id:
+          type: integer
+          format: int64
+
+  parameters:
+    UserId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
   responses:
+    UserResponse:
+      description: The account after the change
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/User"
+    NotFound:
+      description: No such resource
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: >
+        The change conflicts with the current state. Codes: `username_taken`,
+        `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     BadRequest:
       description: Invalid request
       content:

@@ -68,6 +68,9 @@ services:
       # One-time first admin (SEC-25): only the api needs these.
       BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      # Encrypts MFA seeds at rest (SEC-40). Generate with `make secret-key`.
+      # The api refuses to start without it; compose stays usable (make down).
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
     networks: [backend]
     depends_on:
       migrate: {condition: service_completed_successfully}

@@ -12,6 +12,55 @@ import (
 	"github.com/google/uuid"
 )
 
+const clearMFA = `-- name: ClearMFA :exec
+UPDATE users
+SET mfa_enabled = false, mfa_secret = NULL, mfa_last_step = NULL,
+    mfa_pending_secret = NULL, mfa_pending_at = NULL, updated_at = $1::timestamptz
+WHERE id = $2
+`
+
+type ClearMFAParams struct {
+	Now time.Time
+	ID  uuid.UUID
+}
+
+func (q *Queries) ClearMFA(ctx context.Context, arg ClearMFAParams) error {
+	_, err := q.db.Exec(ctx, clearMFA, arg.Now, arg.ID)
+	return err
+}
+
+const consumeMFAStep = `-- name: ConsumeMFAStep :execrows
+UPDATE users SET mfa_last_step = $1
+WHERE id = $2 AND (mfa_last_step IS NULL OR mfa_last_step < $1)
+`
+
+type ConsumeMFAStepParams struct {
+	Step *int64
+	ID   uuid.UUID
+}
+
+// Accepts a TOTP time step at most once (replay protection, SEC-21).
+func (q *Queries) ConsumeMFAStep(ctx context.Context, arg ConsumeMFAStepParams) (int64, error) {
+	result, err := q.db.Exec(ctx, consumeMFAStep, arg.Step, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countOtherActiveMFAAdmins = `-- name: CountOtherActiveMFAAdmins :one
+SELECT count(*) FROM users
+WHERE global_role = 'admin' AND mfa_enabled AND disabled_at IS NULL AND id <> $1
+`
+
+// Active admins with MFA other than the given user (invariant: at least one).
+func (q *Queries) CountOtherActiveMFAAdmins(ctx context.Context, id uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countOtherActiveMFAAdmins, id)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUsers = `-- name: CountUsers :one
 SELECT count(*) FROM users
 `
@@ -26,7 +75,7 @@ func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (username, display_name, global_role, password_hash, password_must_change)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at
+RETURNING id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at, mfa_secret, mfa_last_step, mfa_pending_secret, mfa_pending_at
 `
 
 type CreateUserParams struct {
@@ -60,6 +109,10 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MfaSecret,
+		&i.MfaLastStep,
+		&i.MfaPendingSecret,
+		&i.MfaPendingAt,
 	)
 	return i, err
 }
@@ -78,8 +131,60 @@ func (q *Queries) DisableUser(ctx context.Context, arg DisableUserParams) error 
 	return err
 }
 
+const enableMFA = `-- name: EnableMFA :exec
+UPDATE users
+SET mfa_enabled = true, mfa_secret = mfa_pending_secret, mfa_last_step = $1,
+    mfa_pending_secret = NULL, mfa_pending_at = NULL, updated_at = $2::timestamptz
+WHERE id = $3 AND mfa_pending_secret IS NOT NULL
+`
+
+type EnableMFAParams struct {
+	Step *int64
+	Now  time.Time
+	ID   uuid.UUID
+}
+
+func (q *Queries) EnableMFA(ctx context.Context, arg EnableMFAParams) error {
+	_, err := q.db.Exec(ctx, enableMFA, arg.Step, arg.Now, arg.ID)
+	return err
+}
+
+const enableUser = `-- name: EnableUser :one
+UPDATE users SET disabled_at = NULL, updated_at = $1::timestamptz WHERE id = $2 RETURNING id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at, mfa_secret, mfa_last_step, mfa_pending_secret, mfa_pending_at
+`
+
+type EnableUserParams struct {
+	Now time.Time
+	ID  uuid.UUID
+}
+
+func (q *Queries) EnableUser(ctx context.Context, arg EnableUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, enableUser, arg.Now, arg.ID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.DisplayName,
+		&i.GlobalRole,
+		&i.PasswordHash,
+		&i.PasswordMustChange,
+		&i.MfaEnabled,
+		&i.FailedLogins,
+		&i.LockedUntil,
+		&i.DisabledAt,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.MfaSecret,
+		&i.MfaLastStep,
+		&i.MfaPendingSecret,
+		&i.MfaPendingAt,
+	)
+	return i, err
+}
+
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at FROM users WHERE id = $1
+SELECT id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at, mfa_secret, mfa_last_step, mfa_pending_secret, mfa_pending_at FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
@@ -99,12 +204,16 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MfaSecret,
+		&i.MfaLastStep,
+		&i.MfaPendingSecret,
+		&i.MfaPendingAt,
 	)
 	return i, err
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
-SELECT id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at FROM users WHERE username = $1
+SELECT id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at, mfa_secret, mfa_last_step, mfa_pending_secret, mfa_pending_at FROM users WHERE username = $1
 `
 
 func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User, error) {
@@ -124,12 +233,16 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MfaSecret,
+		&i.MfaLastStep,
+		&i.MfaPendingSecret,
+		&i.MfaPendingAt,
 	)
 	return i, err
 }
 
 const getUserForUpdate = `-- name: GetUserForUpdate :one
-SELECT id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at FROM users WHERE id = $1 FOR UPDATE
+SELECT id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at, mfa_secret, mfa_last_step, mfa_pending_secret, mfa_pending_at FROM users WHERE id = $1 FOR UPDATE
 `
 
 // Locks the user row for the rest of the transaction, so concurrent sign-in
@@ -151,8 +264,64 @@ func (q *Queries) GetUserForUpdate(ctx context.Context, id uuid.UUID) (User, err
 		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MfaSecret,
+		&i.MfaLastStep,
+		&i.MfaPendingSecret,
+		&i.MfaPendingAt,
 	)
 	return i, err
+}
+
+const listUsers = `-- name: ListUsers :many
+SELECT id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at, mfa_secret, mfa_last_step, mfa_pending_secret, mfa_pending_at FROM users ORDER BY username
+`
+
+func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
+	rows, err := q.db.Query(ctx, listUsers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []User
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.GlobalRole,
+			&i.PasswordHash,
+			&i.PasswordMustChange,
+			&i.MfaEnabled,
+			&i.FailedLogins,
+			&i.LockedUntil,
+			&i.DisabledAt,
+			&i.LastLoginAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.MfaSecret,
+			&i.MfaLastStep,
+			&i.MfaPendingSecret,
+			&i.MfaPendingAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAdminInvariant = `-- name: LockAdminInvariant :exec
+SELECT pg_advisory_xact_lock(7300112002)
+`
+
+// Serialises admin changes that check the "one active admin with MFA" rule.
+func (q *Queries) LockAdminInvariant(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockAdminInvariant)
+	return err
 }
 
 const lockBootstrap = `-- name: LockBootstrap :exec
@@ -211,4 +380,137 @@ type RecordSuccessfulLoginParams struct {
 func (q *Queries) RecordSuccessfulLogin(ctx context.Context, arg RecordSuccessfulLoginParams) error {
 	_, err := q.db.Exec(ctx, recordSuccessfulLogin, arg.Now, arg.ID)
 	return err
+}
+
+const resetFailedLogins = `-- name: ResetFailedLogins :exec
+UPDATE users SET failed_logins = 0, updated_at = $1::timestamptz WHERE id = $2
+`
+
+type ResetFailedLoginsParams struct {
+	Now time.Time
+	ID  uuid.UUID
+}
+
+func (q *Queries) ResetFailedLogins(ctx context.Context, arg ResetFailedLoginsParams) error {
+	_, err := q.db.Exec(ctx, resetFailedLogins, arg.Now, arg.ID)
+	return err
+}
+
+const setPendingMFA = `-- name: SetPendingMFA :exec
+UPDATE users
+SET mfa_pending_secret = $1, mfa_pending_at = $2::timestamptz, updated_at = $2::timestamptz
+WHERE id = $3
+`
+
+type SetPendingMFAParams struct {
+	Secret []byte
+	Now    time.Time
+	ID     uuid.UUID
+}
+
+func (q *Queries) SetPendingMFA(ctx context.Context, arg SetPendingMFAParams) error {
+	_, err := q.db.Exec(ctx, setPendingMFA, arg.Secret, arg.Now, arg.ID)
+	return err
+}
+
+const unlockUser = `-- name: UnlockUser :one
+UPDATE users SET failed_logins = 0, locked_until = NULL, updated_at = $1::timestamptz
+WHERE id = $2 RETURNING id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at, mfa_secret, mfa_last_step, mfa_pending_secret, mfa_pending_at
+`
+
+type UnlockUserParams struct {
+	Now time.Time
+	ID  uuid.UUID
+}
+
+func (q *Queries) UnlockUser(ctx context.Context, arg UnlockUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, unlockUser, arg.Now, arg.ID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.DisplayName,
+		&i.GlobalRole,
+		&i.PasswordHash,
+		&i.PasswordMustChange,
+		&i.MfaEnabled,
+		&i.FailedLogins,
+		&i.LockedUntil,
+		&i.DisabledAt,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.MfaSecret,
+		&i.MfaLastStep,
+		&i.MfaPendingSecret,
+		&i.MfaPendingAt,
+	)
+	return i, err
+}
+
+const updatePassword = `-- name: UpdatePassword :exec
+UPDATE users
+SET password_hash = $1, password_must_change = $2, updated_at = $3::timestamptz
+WHERE id = $4
+`
+
+type UpdatePasswordParams struct {
+	PasswordHash string
+	MustChange   bool
+	Now          time.Time
+	ID           uuid.UUID
+}
+
+func (q *Queries) UpdatePassword(ctx context.Context, arg UpdatePasswordParams) error {
+	_, err := q.db.Exec(ctx, updatePassword,
+		arg.PasswordHash,
+		arg.MustChange,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
+const updateUserProfile = `-- name: UpdateUserProfile :one
+UPDATE users
+SET display_name = $1, global_role = $2, updated_at = $3::timestamptz
+WHERE id = $4
+RETURNING id, username, display_name, global_role, password_hash, password_must_change, mfa_enabled, failed_logins, locked_until, disabled_at, last_login_at, created_at, updated_at, mfa_secret, mfa_last_step, mfa_pending_secret, mfa_pending_at
+`
+
+type UpdateUserProfileParams struct {
+	DisplayName string
+	GlobalRole  string
+	Now         time.Time
+	ID          uuid.UUID
+}
+
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUserProfile,
+		arg.DisplayName,
+		arg.GlobalRole,
+		arg.Now,
+		arg.ID,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.DisplayName,
+		&i.GlobalRole,
+		&i.PasswordHash,
+		&i.PasswordMustChange,
+		&i.MfaEnabled,
+		&i.FailedLogins,
+		&i.LockedUntil,
+		&i.DisabledAt,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.MfaSecret,
+		&i.MfaLastStep,
+		&i.MfaPendingSecret,
+		&i.MfaPendingAt,
+	)
+	return i, err
 }

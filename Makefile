@@ -10,7 +10,7 @@ export HOST_GID := $(shell id -g)
 COMPOSE := docker compose
 CHECK   := docker compose -f docker-compose.check.yml
 
-.PHONY: help up down logs ps gen check check-backend check-web test-targets
+.PHONY: help up down logs ps gen check check-backend check-web test-targets secret-key
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -61,6 +61,10 @@ check-web:
 	done; \
 	if [ $$status -ne 0 ]; then echo "check-web: FAILED" >&2; else echo "check-web: OK"; fi; \
 	exit $$status
+
+secret-key: ## Print a new SECRETS_ENCRYPTION_KEY for .env
+	@docker build -q --target runtime -t whisker-backend:local backend >/dev/null
+	@docker run --rm --network none --read-only --cap-drop ALL whisker-backend:local secrets generate-key
 
 test-targets: ## Start the local vulnerable apps for integration tests
 	@echo "No test targets yet: vulnerable apps arrive with DAST (v0.3) in docker-compose.targets.yml." >&2; exit 1

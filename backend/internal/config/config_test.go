@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -246,5 +247,48 @@ func TestInvalidDurationReportsOnlyItself(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "must not be shorter") {
 		t.Errorf("parse error also reported a misleading comparison: %v", err)
+	}
+}
+
+func TestSecretsKey(t *testing.T) {
+	cfg, err := Load(env(validEnv()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RequireSecretsKey() == nil {
+		t.Error("missing key not reported")
+	}
+
+	const key = "q83vEjRWeJq83vEjRWeJq83vEjRWeJq83vEjRWeJq80="
+	e := validEnv()
+	e["SECRETS_ENCRYPTION_KEY"] = key
+	cfg, err = Load(env(e))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := cfg.RequireSecretsKey(); err != nil || len(cfg.SecretsKey) != 32 {
+		t.Fatalf("key not loaded: %v (%d bytes)", err, len(cfg.SecretsKey))
+	}
+
+	var logs bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logs, nil)).Info("config", "key", cfg.SecretsKey, "cfg", cfg)
+	raw := string(cfg.SecretsKey)
+	asJSON, _ := json.Marshal(cfg.SecretsKey)
+	for name, out := range map[string]string{
+		"json": string(asJSON),
+		"%v":   fmt.Sprintf("%v", cfg), "%+v": fmt.Sprintf("%+v", cfg), "%#v": fmt.Sprintf("%#v", cfg),
+		"%x": fmt.Sprintf("%x", cfg.SecretsKey), "%s": fmt.Sprintf("%s", cfg.SecretsKey), "slog": logs.String(),
+	} {
+		if strings.Contains(out, key) || strings.Contains(out, raw) || strings.Contains(out, fmt.Sprintf("%x", []byte(raw))) {
+			t.Errorf("%s exposes the key: %s", name, out)
+		}
+		if strings.Contains(out, testPassword) {
+			t.Errorf("%s exposes the database password: %s", name, out)
+		}
+	}
+
+	e["SECRETS_ENCRYPTION_KEY"] = "dG9vLXNob3J0"
+	if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "SECRETS_ENCRYPTION_KEY") {
+		t.Errorf("short key: err = %v", err)
 	}
 }

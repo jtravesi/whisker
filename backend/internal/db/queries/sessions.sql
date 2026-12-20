@@ -21,3 +21,6 @@ DELETE FROM sessions WHERE user_id = @user_id;
 -- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions
 WHERE expires_at <= sqlc.arg(now)::timestamptz OR last_seen_at <= sqlc.arg(idle_cutoff)::timestamptz;
+
+-- name: DeleteOtherUserSessions :exec
+DELETE FROM sessions WHERE user_id = @user_id AND id_hash <> @keep_id_hash;

@@ -22,12 +22,13 @@ import (
 
 // fakeAuth implements AuthService for HTTP tests.
 type fakeAuth struct {
-	sessions  map[string]auth.Principal
-	loginErr  error
-	loginP    auth.Principal
-	loginArgs []string
-	lastMeta  auth.RequestMeta
-	loggedOut bool
+	AuthService // unimplemented methods panic if a test reaches them
+	sessions    map[string]auth.Principal
+	loginErr    error
+	loginP      auth.Principal
+	loginArgs   []string
+	lastMeta    auth.RequestMeta
+	loggedOut   bool
 }
 
 func (f *fakeAuth) Authenticate(_ context.Context, token string) (auth.Principal, error) {
@@ -70,7 +71,7 @@ func newAuthRouter(t *testing.T, fa *fakeAuth) http.Handler {
 	if fa.sessions == nil {
 		fa.sessions = map[string]auth.Principal{"tok-alice": alice, "tok-root": restrictedAdmin}
 	}
-	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa), fa, RouterConfig{})
+	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil), fa, RouterConfig{})
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
 	}
@@ -337,7 +338,7 @@ func TestCurrentUser(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil {
 		t.Fatal(err)
 	}
-	if me.Username != "root" || me.GlobalRole != Admin || me.CsrfToken != "csrf-root" {
+	if me.Username != "root" || me.GlobalRole != GlobalRoleAdmin || me.CsrfToken != "csrf-root" {
 		t.Errorf("me = %+v", me)
 	}
 }
@@ -414,7 +415,7 @@ func TestChunkedOversizedBodyIs413(t *testing.T) {
 func TestValidationLogsNeverContainThePassword(t *testing.T) {
 	var logs strings.Builder
 	fa := &fakeAuth{loginP: alice}
-	h, err := NewRouter(slog.New(slog.NewJSONHandler(&logs, nil)), NewServer(fa), fa, RouterConfig{})
+	h, err := NewRouter(slog.New(slog.NewJSONHandler(&logs, nil)), NewServer(fa, nil), fa, RouterConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
