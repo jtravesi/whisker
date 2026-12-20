@@ -103,7 +103,7 @@ An open source **aggregator of security tools** for web applications. It runs SA
 **Visibility (SEC-30, SEC-31)**
 - Users see only the projects they are members of. Admins see every project, members or not.
 - A project the caller cannot see answers 404, the same as a project that does not exist.
-- The projects list shows each project's name, description, member count and the caller's role (Admin for an admin who is not a member). Last scan and open findings show "No scans yet" until scans exist (F-004).
+- The projects list shows each project's name, description, member count and the caller's role (Admin for an admin who is not a member). Last scan and open findings show "No scans yet" until scans exist (F-004). A search box filters the list by name or description.
 
 **Members**
 - A Manager adds any active user as Manager, Analyst or Viewer, changes a member's role and removes members. Each user has one role per project. Membership never changes a user's global role.
@@ -113,7 +113,7 @@ An open source **aggregator of security tools** for web applications. It runs SA
 - A disabled user keeps their memberships, which are shown as disabled, but cannot be added to a project. If every Manager of a project is disabled, an Admin assigns a new one.
 
 **Archive and delete**
-- A Manager archives a project. An archived project is read-only: no edits, member changes, uploads or scans. Its findings and reports can still be viewed and downloaded. A Manager restores it to active.
+- A Manager archives a project. An archived project is read-only: no edits, member changes, uploads or scans. Its findings can still be viewed, and reports can still be generated and downloaded. A Manager restores it to active.
 - Archived projects are hidden from the projects list by default, and a filter shows them.
 - Only an archived project can be deleted, by a Manager or an Admin, after typing the project name to confirm. Deletion permanently removes the project, its members and all its data (uploaded code, scans, findings, reports, stored files). The audit log entries about the project are kept and record its ID and name.
 

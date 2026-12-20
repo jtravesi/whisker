@@ -9,7 +9,7 @@ Design canvas (owner access): https://claude.ai/artifact/6coyAjYh8aLCLoxGya3SWu
 |---|---|---|
 | Findings list | `source/Main.dc.html` | Severity summary, filters, findings table, pagination |
 | Finding detail | `source/FindingDetail.dc.html` | Taxonomy cards (CVSS, CWE, OWASP, CAPEC), data flow + code, editable report texts, triage, CVSS, history |
-| Projects | `source/Projects.dc.html` | Projects table with role, new project form (report language, CVSS version) |
+| Projects | `source/Projects.dc.html` | Projects table with role, new project form (report language, CVSS version). Superseded by iteration 1c (`source/ProjectsStates.dc.html`) |
 | New scan and progress | `source/NewScan.dc.html` | Scan mode, archive upload, tools, live job progress, scan history |
 | Login | `source/Login.dc.html` | Username, password, TOTP code, lockout notice |
 | Design tokens | `source/Tokens.dc.html`, `tokens.json` | Periwinkle palette: dark (default) and light themes, severity colours, type |
@@ -68,17 +68,32 @@ Implementation notes for iteration 1b:
 - The filter buttons of the Users and Audit log screens ("Role: All ▾") are native `<select>` elements with the same look. Other designs use native selects too (Projects, FindingDetail), so no custom dropdown is drawn.
 - Empty results ("No users match these filters.") and errors inside dialogs use the existing table and error notice styles.
 
-## Pending: iteration 1c (version 0.1, F-002)
-Screens and states needed before the projects UI (F-002) is implemented. They reuse the iteration 1 and 1b tokens, shell and dialogs. Each screen comes in dark and light. Behaviour is specified in `docs/specs.md` (F-002 acceptance criteria).
+## Iteration 1c (version 0.1, F-002)
+Projects and members. Reuses the iteration 1 and 1b tokens, shell, tables and dialogs. Each screen comes in dark and light (`*Light.dc.html`). Behaviour: `docs/specs.md`, F-002 acceptance criteria.
 
-| Screen / state | Contents |
-|---|---|
-| Projects list | Light variant of `source/Projects.dc.html`; "No scans yet" rows; an Archived filter and badge; an empty state for a user with no projects |
-| New project form | Name validation error (format, name taken); for Admins only, a "First Manager" user picker that defaults to themselves |
-| Project page | How a user enters a project and moves between its sections (findings, scans, members, settings), consistent with the "Projects / acme-webshop / …" breadcrumb in `source/Main.dc.html` |
-| Project settings | Edit name, description, report language and CVSS version; Archive, Restore and Delete actions; read-only notice on an archived project; read-only view for Analysts and Viewers |
-| Project members | Members list with role and disabled marker; add member (user search by username or display name, role); change role; remove; last-Manager actions disabled with the reason; read-only view for Analysts and Viewers |
-| Dialogs | Archive, restore, delete (type the project name to confirm), remove member |
+| Screen | Source (authoritative) | Notes |
+|---|---|---|
+| Projects list and New project | `source/ProjectsStates.dc.html`, `source/ProjectsStatesLight.dc.html` | Supersedes the list and form of `source/Projects.dc.html`. Search box, Status filter (Active, Archived, All), Archived chip, "No scans yet" rows, "Admin · Not a member" role, empty states; New project form for users and for admins (First Manager search), name errors, description counter from 450 characters |
+| Project page and navigation | `source/ProjectPage.dc.html`, `source/ProjectPageLight.dc.html` | Project header (name, Archived chip, your role) and tabs Findings · Scans · Members · Settings under the breadcrumb, one URL per tab (`/projects/<name>/<tab>`), Findings is the landing tab; archived notice on every tab, with Restore for Managers and admins |
+| Project settings | `source/ProjectSettings.dc.html`, `source/ProjectSettingsLight.dc.html` | Edit form with saved and validation states, danger zone (Archive, or Restore and Delete when archived), read-only view for Analysts and Viewers with created date and creator |
+| Project members | `source/ProjectMembers.dc.html`, `source/ProjectMembersLight.dc.html` | Members table with role, added date and Disabled chip; Add member search (hint under 2 characters, no matches, up to 10 results); row menu; last-Manager actions disabled with the reason; read-only view for Analysts and Viewers |
+| Project dialogs | `source/ProjectDialogs.dc.html`, `source/ProjectDialogsLight.dc.html` | Archive, restore, change role (small dialog with a native select), delete (disabled until the typed name matches), remove member |
+
+States the design describes instead of drawing them:
+- Viewer or Analyst on an active project, and an admin who is not a member: the Manager layout, with the actions their role allows (F-001 roles table); the role chip reads "Admin" for a non-member admin.
+- More than 10 search matches (Add member, First Manager): the first 10 and the line "Showing 10 of N. Type more to narrow the search." in place of "4 of 4 matches".
+- Loading and server errors (list, search, save): the 1b error notice at the top of the form or table; previous data stays visible while loading.
+- Narrow screens are out of scope for 0.1.
+
+Deviations from the sources, decided against `docs/specs.md`:
+- **Generate report** follows the F-001 roles table, not the frames that hide it: Viewers can generate reports, and so can every role on an archived project (F-002). The button is the one from `source/Main.dc.html`.
+- The sidebar user badge in the Analyst and Viewer frames shows the sample admin; the app shows the signed-in user.
+
+Tokens: no new colour roles.
+- Role chips: Manager `accent-soft` with `accent-hover` text, Analyst `success-bg` / `success-fg`, Viewer, Archived and Disabled `chip-bg` / `chip-fg`, Admin `violet-bg` / `violet-fg`. The design's handoff calls the Manager text colour "accent-soft-text"; it is the existing `accent-hover`, as the web already uses for selected items.
+- The search results popover uses `rgba(0,0,0,.22)` as its shadow; it is implemented with the existing `shadow-menu`.
+- The light sources use the same four off-palette values listed for iteration 1b (`#2E3150`, `#C4C6DC`, `#3730A3`, `#F9F9FD`); the existing tokens are kept.
+- Severity counts in the projects table show a letter and the count (C 3, H 11…) with an accessible label, so severity is not conveyed by colour alone. This replaces the colour-only boxes of iteration 1.
 
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
