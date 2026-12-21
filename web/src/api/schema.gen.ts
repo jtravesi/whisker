@@ -569,6 +569,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/scans/{scanId}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a scan's findings, most severe first
+         * @description Ordered by the CVSS score in the version the project displays (F-002 setting), then by location. Findings are kept when a scan fails or is cancelled. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
+         */
+        get: operations["listScanFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/findings/{findingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                findingId: components["parameters"]["FindingId"];
+            };
+            cookie?: never;
+        };
+        /** Get one finding */
+        get: operations["getFinding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -901,6 +944,21 @@ export interface components {
              * @description Findings the job produced, once done
              */
             findings?: number;
+            /** @description What the tool looked at, once done */
+            files?: {
+                /** Format: int64 */
+                scanned: number;
+                /**
+                 * Format: int64
+                 * @description Files skipped, e.g. over the size limit or in excluded folders
+                 */
+                skipped: number;
+                /**
+                 * Format: int64
+                 * @description Files the tool could not analyse, e.g. syntax errors
+                 */
+                errors: number;
+            };
             /**
              * Format: date-time
              * @description When the current run started, while running
@@ -945,6 +1003,64 @@ export interface components {
         };
         ScanList: {
             scans: components["schemas"]["Scan"][];
+            /** Format: int64 */
+            total: number;
+        };
+        /**
+         * @description Qualitative rating of the CVSS score in the version the project displays
+         * @enum {string}
+         */
+        Severity: "critical" | "high" | "medium" | "low" | "none";
+        /** @enum {string} */
+        Confidence: "high" | "medium" | "low";
+        CVSSScore: {
+            vector: string;
+            /** Format: double */
+            score: number;
+        };
+        Finding: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            scan_id: string;
+            tool: components["schemas"]["ScanTool"];
+            tool_version: string;
+            rule_id: string;
+            title: string;
+            description: string;
+            /** @description CWE IDs, e.g. 89 for CWE-89 */
+            cwe: number[];
+            /** @description OWASP Top 10:2025 category, through CWE view 1450 */
+            owasp?: {
+                /** @example A05:2025 */
+                id: string;
+                name: string;
+            };
+            cvss: {
+                v3_1: components["schemas"]["CVSSScore"];
+                v4_0: components["schemas"]["CVSSScore"];
+            };
+            severity: components["schemas"]["Severity"];
+            confidence: components["schemas"]["Confidence"];
+            location: {
+                /** @description Path relative to the code root */
+                file: string;
+                /** Format: int64 */
+                start_line: number;
+                /** Format: int64 */
+                start_column: number;
+                /** Format: int64 */
+                end_line: number;
+                /** Format: int64 */
+                end_column: number;
+                /** @description Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed. */
+                snippet: string;
+            };
+            /** Format: date-time */
+            created_at: string;
+        };
+        FindingList: {
+            findings: components["schemas"]["Finding"][];
             /** Format: int64 */
             total: number;
         };
@@ -1065,6 +1181,7 @@ export interface components {
         MemberUserId: string;
         UploadId: string;
         ScanId: string;
+        FindingId: string;
     };
     requestBodies: never;
     headers: never;
@@ -1955,6 +2072,62 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listScanFindings: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of findings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                findingId: components["parameters"]["FindingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The finding */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Finding"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
 }

@@ -25,6 +25,9 @@ const (
 	leaseMargin = 5 * time.Minute
 	// outcomeTimeout bounds recording an outcome, even during shutdown.
 	outcomeTimeout = 10 * time.Second
+	// findingTimeout is the extra time per finding stored with an outcome
+	// (MaxFindings: 100 s more).
+	findingTimeout = 5 * time.Millisecond
 	// maxLoggedStderr bounds the tool's stderr relayed to the worker log.
 	maxLoggedStderr = 4 << 10
 	// CodePath is where tools find the extracted code, read-only.
@@ -50,9 +53,43 @@ type ToolJob struct {
 	StartedAt time.Time
 }
 
+// MaxFindings bounds the findings of one tool job; a tool's parser
+// reports more as ErrOutputTooLarge.
+const MaxFindings = 20000
+
+// Finding is one normalised finding of a tool job (F-004, F-013). Every
+// field is plain text from the tool's adapter, which takes the metadata
+// from its own rule tables, never from the tool's output (SEC-15).
+type Finding struct {
+	ToolVersion  string
+	RuleID       string
+	Title        string
+	Description  string
+	CWE          []int
+	OWASP        string
+	Confidence   string
+	CVSS31Vector string
+	CVSS31Score  float64
+	CVSS40Vector string
+	CVSS40Score  float64
+	// File is relative to the code root.
+	File      string
+	StartLine int
+	StartCol  int
+	EndLine   int
+	EndCol    int
+	Snippet   string
+}
+
+// Files counts what the tool looked at.
+type Files struct {
+	Scanned, Skipped, Errored int
+}
+
 // Outcome is what a finished tool job produced.
 type Outcome struct {
-	Findings int
+	Findings []Finding
+	Files    *Files
 }
 
 // Tool is a scan tool's adapter (architecture.md §4). Spec builds the
@@ -299,13 +336,20 @@ func (s *Scheduler) Process(ctx context.Context, job ToolJob) {
 		log.ErrorContext(ctx, "scan job failed", "exit_code", res.ExitCode, "error", err, "stderr", stderr)
 		s.fail(ctx, log, job, JobFailToolError)
 		return
-	case out.Findings < 0:
-		log.ErrorContext(ctx, "scan tool reported a negative finding count", "findings", out.Findings)
+	case len(out.Findings) > MaxFindings:
+		log.WarnContext(ctx, "scan job has too many findings", "findings", len(out.Findings))
+		s.fail(ctx, log, job, JobFailOutputTooLarge)
+		return
+	}
+	if err := CheckOutcome(out); err != nil {
+		// The adapter let through something the database would refuse:
+		// a bug, so the job fails instead of retrying forever.
+		log.ErrorContext(ctx, "scan tool adapter produced an invalid outcome", "error", err)
 		s.fail(ctx, log, job, JobFailToolError)
 		return
 	}
 	log.DebugContext(ctx, "scan job output", "stderr", stderr)
-	s.finish(ctx, log, job, "done", nil, new(int32(min(out.Findings, 1<<30)))) //nolint:gosec // bounded
+	s.finish(ctx, log, job, "done", nil, &out)
 }
 
 // run runs the job while watching its claim: when the scan is cancelled
@@ -354,22 +398,47 @@ func (s *Scheduler) fail(ctx context.Context, log *slog.Logger, job ToolJob, rea
 
 // finish records the job's outcome while the claim holds and settles the
 // scan if this was its last job. The scan is locked first, so two jobs of
-// one scan finishing at once cannot both leave it running.
-func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, status string, reason *string, findings *int32) {
-	octx, cancel := outcomeCtx(ctx)
+// one scan finishing at once cannot both leave it running. A done job's
+// findings are stored in the same transaction: a job whose claim was
+// cancelled or taken over stores none.
+func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, status string, reason *string, out *Outcome) {
+	timeout := outcomeTimeout
+	if out != nil {
+		timeout += time.Duration(len(out.Findings)) * findingTimeout
+	}
+	octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	var recorded, settled bool
+	var findings *int32
+	var files Files
+	if out != nil {
+		findings = new(int32(len(out.Findings))) //nolint:gosec // bounded by MaxFindings
+		if out.Files != nil {
+			files = *out.Files
+		}
+	}
 	err := pgx.BeginFunc(octx, s.pool, func(tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		if _, err := q.LockScanByID(octx, job.ScanID); err != nil {
 			return err
 		}
 		now := s.now()
-		n, err := q.FinishScanJob(octx, sqlc.FinishScanJobParams{
+		params := sqlc.FinishScanJobParams{
 			ID: job.ID, StartedAt: job.StartedAt, Status: status, FailReason: reason, Findings: findings, Now: now,
-		})
+		}
+		if out != nil && out.Files != nil {
+			params.FilesScanned = new(int32(files.Scanned)) //nolint:gosec // checked by CheckOutcome
+			params.FilesSkipped = new(int32(files.Skipped)) //nolint:gosec // checked by CheckOutcome
+			params.FilesErrored = new(int32(files.Errored)) //nolint:gosec // checked by CheckOutcome
+		}
+		n, err := q.FinishScanJob(octx, params)
 		if err != nil || n == 0 {
 			return err
+		}
+		if out != nil && len(out.Findings) > 0 {
+			if _, err := q.InsertFindings(octx, findingRows(job, out.Findings, now)); err != nil {
+				return err
+			}
 		}
 		recorded = true
 		m, err := q.SettleScan(octx, sqlc.SettleScanParams{ID: job.ScanID, Now: now})
@@ -384,6 +453,31 @@ func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, s
 	default:
 		log.InfoContext(ctx, "scan job finished", "status", status, "reason", reason, "findings", findings, "scan_settled", settled)
 	}
+}
+
+func findingRows(job ToolJob, fs []Finding, now time.Time) []sqlc.InsertFindingsParams {
+	rows := make([]sqlc.InsertFindingsParams, len(fs))
+	for i, f := range fs {
+		cwe := make([]int32, len(f.CWE))
+		for j, c := range f.CWE {
+			cwe[j] = int32(c) //nolint:gosec // checked by CheckOutcome
+		}
+		var owasp *string
+		if f.OWASP != "" {
+			owasp = new(f.OWASP)
+		}
+		rows[i] = sqlc.InsertFindingsParams{
+			ProjectID: job.ProjectID, ScanID: job.ScanID, ScanJobID: job.ID, Tool: job.Tool,
+			ToolVersion: f.ToolVersion, RuleID: f.RuleID, Title: f.Title, Description: f.Description,
+			Cwe: cwe, Owasp: owasp, Confidence: f.Confidence,
+			Cvss31Vector: f.CVSS31Vector, Cvss31Score: f.CVSS31Score,
+			Cvss40Vector: f.CVSS40Vector, Cvss40Score: f.CVSS40Score,
+			FilePath: f.File, StartLine: int32(f.StartLine), StartCol: int32(f.StartCol), //nolint:gosec // checked by CheckOutcome
+			EndLine: int32(f.EndLine), EndCol: int32(f.EndCol), //nolint:gosec // checked by CheckOutcome
+			Snippet: f.Snippet, CreatedAt: now,
+		}
+	}
+	return rows
 }
 
 // retry puts the job back after a failure outside the tool: Docker or the

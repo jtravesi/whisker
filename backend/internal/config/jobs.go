@@ -21,6 +21,18 @@ type Jobs struct {
 	Extract       Extract
 	// ScanConcurrency bounds the scan tool jobs running at once (F-004).
 	ScanConcurrency int
+	Opengrep        Opengrep
+}
+
+// Opengrep holds the Opengrep job's image and limits (F-004).
+type Opengrep struct {
+	Image          string
+	Timeout        time.Duration
+	MemoryBytes    int64
+	NanoCPUs       int64
+	MaxOutputBytes int
+	FileTimeout    time.Duration
+	MaxFileBytes   int64
 }
 
 // Extract holds the extraction job's image and limits (F-003).
@@ -51,7 +63,19 @@ func LoadJobs(getenv func(string) string) (Jobs, error) {
 			Concurrency: number("EXTRACT_CONCURRENCY", 2, 1, 16),
 		},
 		ScanConcurrency: number("SCAN_CONCURRENCY", 2, 1, 16),
+		Opengrep: Opengrep{
+			Image:       get("OPENGREP_IMAGE", "whisker-opengrep:local"),
+			MemoryBytes: int64(number("OPENGREP_MEMORY_MB", 2048, 256, 8192)) * mib,
+			NanoCPUs:    int64(number("OPENGREP_CPUS", 2, 1, 4)) * 1e9,
+			// The job's log file holds about six times this plus 32 MiB
+			// (opengrep.LogMaxBytes): at 64, within the proxy's default
+			// DOCKER_PROXY_MAX_LOG_MB (512).
+			MaxOutputBytes: number("OPENGREP_MAX_OUTPUT_MB", 32, 1, 64) * mib,
+			MaxFileBytes:   int64(number("OPENGREP_MAX_FILE_KB", 1024, 16, 102400)) * 1024,
+		},
 	}
+	j.Opengrep.Timeout = duration(get, &errs, "OPENGREP_TIMEOUT", "30m", time.Minute, 6*time.Hour)
+	j.Opengrep.FileTimeout = duration(get, &errs, "OPENGREP_FILE_TIMEOUT", "30s", time.Second, 10*time.Minute)
 	d, err := time.ParseDuration(get("EXTRACT_TIMEOUT", "10m"))
 	if err != nil || d < time.Second || d > 2*time.Hour {
 		errs = append(errs, errors.New("EXTRACT_TIMEOUT must be a duration between 1s and 2h"))
@@ -65,6 +89,9 @@ func LoadJobs(getenv func(string) string) (Jobs, error) {
 	}
 	if !validImageRef(j.Extract.Image) {
 		errs = append(errs, errors.New("EXTRACT_IMAGE must be an image reference"))
+	}
+	if !validImageRef(j.Opengrep.Image) {
+		errs = append(errs, errors.New("OPENGREP_IMAGE must be an image reference"))
 	}
 	if len(errs) > 0 {
 		return Jobs{}, errors.Join(errs...)
@@ -83,7 +110,24 @@ func (j Jobs) LogValue() slog.Value {
 		slog.Int64("extract_nano_cpus", j.Extract.NanoCPUs),
 		slog.Int("extract_concurrency", j.Extract.Concurrency),
 		slog.Int("scan_concurrency", j.ScanConcurrency),
+		slog.String("opengrep_image", j.Opengrep.Image),
+		slog.Duration("opengrep_timeout", j.Opengrep.Timeout),
+		slog.Int64("opengrep_memory_bytes", j.Opengrep.MemoryBytes),
+		slog.Int64("opengrep_nano_cpus", j.Opengrep.NanoCPUs),
+		slog.Int("opengrep_max_output_bytes", j.Opengrep.MaxOutputBytes),
+		slog.Duration("opengrep_file_timeout", j.Opengrep.FileTimeout),
+		slog.Int64("opengrep_max_file_bytes", j.Opengrep.MaxFileBytes),
 	)
+}
+
+// duration parses a duration variable within bounds.
+func duration(get func(key, def string) string, errs *[]error, key, def string, minimum, maximum time.Duration) time.Duration {
+	d, err := time.ParseDuration(get(key, def))
+	if err != nil || d < minimum || d > maximum {
+		*errs = append(*errs, fmt.Errorf("%s must be a duration between %s and %s", key, minimum, maximum))
+		return 0
+	}
+	return d
 }
 
 // Proxy holds the dockerproxy service settings (SEC-12).
@@ -97,6 +141,7 @@ type Proxy struct {
 	MaxMemory     int64
 	MaxNanoCPUs   int64
 	MaxPids       int64
+	MaxLogBytes   int64
 }
 
 // LoadProxy reads the DOCKER_PROXY_* variables.
@@ -112,6 +157,7 @@ func LoadProxy(getenv func(string) string) (Proxy, error) {
 		MaxMemory:     int64(number("DOCKER_PROXY_MAX_MEMORY_MB", 8192, 64, 1024*1024)) * mib,
 		MaxNanoCPUs:   int64(number("DOCKER_PROXY_MAX_CPUS", 4, 1, 256)) * 1e9,
 		MaxPids:       int64(number("DOCKER_PROXY_MAX_PIDS", 1024, 16, 65536)),
+		MaxLogBytes:   int64(number("DOCKER_PROXY_MAX_LOG_MB", 512, 1, 4096)) * mib,
 	}
 	if err := p.LogLevel.UnmarshalText([]byte(get("LOG_LEVEL", "info"))); err != nil {
 		errs = append(errs, errors.New("LOG_LEVEL must be one of debug, info, warn, error"))

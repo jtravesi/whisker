@@ -201,17 +201,22 @@ func (q *Queries) FindScanJob(ctx context.Context, arg FindScanJobParams) (FindS
 
 const finishScanJob = `-- name: FinishScanJob :execrows
 UPDATE scan_jobs SET status = $1, fail_reason = $2, findings = $3,
-    started_at = NULL, finished_at = $4::timestamptz
-WHERE id = $5 AND status = 'running' AND started_at = $6::timestamptz
+    files_scanned = $4, files_skipped = $5,
+    files_errored = $6,
+    started_at = NULL, finished_at = $7::timestamptz
+WHERE id = $8 AND status = 'running' AND started_at = $9::timestamptz
 `
 
 type FinishScanJobParams struct {
-	Status     string
-	FailReason *string
-	Findings   *int32
-	Now        time.Time
-	ID         uuid.UUID
-	StartedAt  time.Time
+	Status       string
+	FailReason   *string
+	Findings     *int32
+	FilesScanned *int32
+	FilesSkipped *int32
+	FilesErrored *int32
+	Now          time.Time
+	ID           uuid.UUID
+	StartedAt    time.Time
 }
 
 // Records a job's outcome while the claim still holds.
@@ -220,6 +225,9 @@ func (q *Queries) FinishScanJob(ctx context.Context, arg FinishScanJobParams) (i
 		arg.Status,
 		arg.FailReason,
 		arg.Findings,
+		arg.FilesScanned,
+		arg.FilesSkipped,
+		arg.FilesErrored,
 		arg.Now,
 		arg.ID,
 		arg.StartedAt,
@@ -303,7 +311,7 @@ func (q *Queries) GetUploadScanState(ctx context.Context, arg GetUploadScanState
 }
 
 const listScanJobs = `-- name: ListScanJobs :many
-SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings FROM scan_jobs j
+SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored FROM scan_jobs j
 JOIN scans s ON s.id = j.scan_id
 WHERE j.scan_id = ANY($1::uuid[])
 ORDER BY j.scan_id, array_position(s.tools, j.tool)
@@ -330,6 +338,9 @@ func (q *Queries) ListScanJobs(ctx context.Context, scanIds []uuid.UUID) ([]Scan
 			&i.StartedAt,
 			&i.FinishedAt,
 			&i.Findings,
+			&i.FilesScanned,
+			&i.FilesSkipped,
+			&i.FilesErrored,
 		); err != nil {
 			return nil, err
 		}

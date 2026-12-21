@@ -1,0 +1,26 @@
+rules:
+  - id: py-cmdi-shell
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A shell command is built from a value that is not a constant. If any
+      part comes from the user, an attacker can run their own commands. Pass
+      an argument list to subprocess without shell=True.
+    metadata:
+      title: OS command run through a shell with a variable
+      cwe: [CWE-78]
+      owasp: "A05:2025"
+      vuln_class: cmdi
+      sink_type: os-command
+      verifier: oob
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.$FN($CMD, ..., shell=True, ...)
+          - pattern: os.system($CMD)
+          - pattern: os.popen($CMD, ...)
+          - pattern: commands.getoutput($CMD)
+      - pattern-not: $F("...", ...)
+      - pattern-not: subprocess.$FN([...], ...)

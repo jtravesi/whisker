@@ -1,0 +1,23 @@
+rules:
+  - id: go-tls-insecure-skip-verify
+    languages: [go]
+    severity: ERROR
+    message: >-
+      TLS certificate verification is turned off with InsecureSkipVerify.
+      Anyone on the network path can impersonate the server and read or
+      change the traffic. Keep verification on and set RootCAs for a private
+      CA.
+    metadata:
+      title: TLS certificate verification disabled
+      cwe: [CWE-295]
+      owasp: "A07:2025"
+      vuln_class: tls-verification
+      sink_type: tls-config
+      verifier: none
+      confidence: high
+      cvss_v3_1: "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      cvss_v4_0: "CVSS:4.0/AV:A/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+    pattern-either:
+      - pattern: |
+          tls.Config{..., InsecureSkipVerify: true, ...}
+      - pattern: $CFG.InsecureSkipVerify = true

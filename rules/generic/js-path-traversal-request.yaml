@@ -1,0 +1,35 @@
+rules:
+  - id: js-path-traversal-request
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      A file path is built from request data. An attacker can use "../" or an
+      absolute path to read or write files outside the intended folder.
+      Resolve the path and check that it stays inside the base folder, or map
+      names to known files.
+    metadata:
+      title: File path from request data
+      cwe: [CWE-22]
+      owasp: "A01:2025"
+      vuln_class: path-traversal
+      sink_type: file-path
+      verifier: known-file
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $FS.$FN(<... req.$SRC ...>, ...)
+                  - pattern: $FS.$FN(<... request.$SRC ...>, ...)
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(readFile|readFileSync|createReadStream|writeFile|writeFileSync|createWriteStream|appendFile|appendFileSync|unlink|unlinkSync|readdir|readdirSync|rm|rmSync|open|openSync)$
+          - pattern: $RES.sendFile(<... req.$SRC ...>, ...)
+          - pattern: $RES.sendFile(<... request.$SRC ...>, ...)
+          - pattern: $RES.download(<... req.$SRC ...>, ...)
+          - pattern: $RES.download(<... request.$SRC ...>, ...)
+      - metavariable-regex:
+          metavariable: $SRC
+          regex: ^(query|params|body|cookies|headers)$

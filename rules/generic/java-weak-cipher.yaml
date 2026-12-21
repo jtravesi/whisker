@@ -1,0 +1,23 @@
+rules:
+  - id: java-weak-cipher
+    languages: [java]
+    severity: WARNING
+    message: >-
+      A weak cipher or ECB mode is used. DES, 3DES, RC2, RC4 and Blowfish are
+      broken or too weak, and ECB (the default for "AES") leaks patterns of
+      the plaintext. Use AES/GCM/NoPadding or ChaCha20-Poly1305.
+    metadata:
+      title: Weak cipher or ECB mode
+      cwe: [CWE-327]
+      owasp: "A04:2025"
+      vuln_class: weak-cipher
+      sink_type: cipher
+      verifier: none
+      confidence: high
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern: Cipher.getInstance("$ALG", ...)
+      - metavariable-regex:
+          metavariable: $ALG
+          regex: (?i)^((DES|DESede|TripleDES|RC2|RC4|ARCFOUR|Blowfish)(/.*)?|AES|[^/]+/ECB/.*)$

@@ -37,7 +37,7 @@ func main() {
 
 	proxy := dockerproxy.New(dockerproxy.Policy{
 		Images: cfg.Images, UploadsVolume: cfg.UploadsVolume,
-		MaxMemory: cfg.MaxMemory, MaxNanoCPUs: cfg.MaxNanoCPUs, MaxPids: cfg.MaxPids,
+		MaxMemory: cfg.MaxMemory, MaxNanoCPUs: cfg.MaxNanoCPUs, MaxPids: cfg.MaxPids, MaxLogBytes: cfg.MaxLogBytes,
 	}, "http://docker", dockerproxy.UnixClient(cfg.Socket), logger)
 
 	srv := &http.Server{

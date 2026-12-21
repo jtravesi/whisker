@@ -1,0 +1,28 @@
+rules:
+  - id: js-cookie-missing-httponly
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A cookie is set without the HttpOnly flag, so scripts in the page can
+      read it and an XSS flaw can steal it. Set httpOnly: true for session
+      and other sensitive cookies.
+    metadata:
+      title: Cookie without the HttpOnly flag
+      cwe: [CWE-1004]
+      owasp: "A02:2025"
+      vuln_class: cookie-flags
+      sink_type: cookie
+      verifier: none
+      confidence: low
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:P/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: $RES.cookie($NAME, $VALUE)
+          - pattern: |
+              $RES.cookie($NAME, $VALUE, {...})
+      - pattern-not: |
+          $RES.cookie($NAME, $VALUE, {..., httpOnly: true, ...})
+      - metavariable-regex:
+          metavariable: $RES
+          regex: ^(res|response|reply|ctx\.cookies)$

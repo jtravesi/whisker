@@ -1,0 +1,34 @@
+rules:
+  - id: php-path-traversal-request
+    languages: [php]
+    severity: ERROR
+    message: >-
+      A file path, or a file to include, is built from request data. An
+      attacker can use "../" or a full path to read files, or run code
+      through include. Map names to known files, or check the resolved path
+      with realpath against the base folder.
+    metadata:
+      title: File path or include from request data
+      cwe: [CWE-22]
+      owasp: "A01:2025"
+      vuln_class: path-traversal
+      sink_type: file-path
+      verifier: known-file
+      confidence: high
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: include <... $SG[$K] ...>;
+          - pattern: include_once <... $SG[$K] ...>;
+          - pattern: require <... $SG[$K] ...>;
+          - pattern: require_once <... $SG[$K] ...>;
+          - patterns:
+              - pattern: $FN(<... $SG[$K] ...>, ...)
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(file_get_contents|file_put_contents|fopen|readfile|file|unlink|copy|rename|opendir|scandir|show_source|highlight_file)$
+      - pattern-not: $FN(<... basename($SG[$K]) ...>, ...)
+      - metavariable-regex:
+          metavariable: $SG
+          regex: ^\$_(GET|POST|REQUEST|COOKIE)$

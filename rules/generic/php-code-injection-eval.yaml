@@ -1,0 +1,32 @@
+rules:
+  - id: php-code-injection-eval
+    languages: [php]
+    severity: ERROR
+    message: >-
+      Code is evaluated from a value that is not a constant. If the value
+      comes from the user, an attacker can run their own code. Map inputs to
+      fixed functions instead of evaluating them.
+    metadata:
+      title: Code evaluated from a variable
+      cwe: [CWE-95]
+      owasp: "A05:2025"
+      vuln_class: code-injection
+      sink_type: code-eval
+      verifier: oob
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: eval($CODE)
+          - pattern: assert($CODE)
+          - pattern: create_function($ARGS, $CODE)
+      - pattern-not: eval("...")
+      - pattern-not: assert("...")
+      - pattern-not: create_function($ARGS, "...")
+      - pattern-not: assert($A === $B)
+      - pattern-not: assert($A == $B)
+      - pattern-not: assert($A !== $B)
+      - pattern-not: assert($A != $B)
+      - pattern-not: assert($A instanceof $B)
+      - pattern-not: assert($F(...))

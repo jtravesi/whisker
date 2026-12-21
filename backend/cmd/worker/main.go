@@ -1,7 +1,8 @@
-// Command worker runs background jobs: extracting uploaded archives in
-// sandboxed containers (through the dockerproxy service, SEC-12), purging
-// expired sessions, deleting unused code uploads and sweeping the upload
-// storage and the extracted-code volumes.
+// Command worker runs background jobs: extracting uploaded archives and
+// running scan tool jobs (F-004) in sandboxed containers (through the
+// dockerproxy service, SEC-12), purging expired sessions, deleting unused
+// code uploads and sweeping the upload storage and the extracted-code
+// volumes.
 //
 // `worker extract` is a one-shot command instead: it extracts one uploaded
 // archive and is meant to run inside a sandboxed container (F-003).
@@ -13,6 +14,8 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -26,6 +29,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/extraction"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/logging"
+	"github.com/jtravesi/whisker/backend/internal/opengrep"
 	"github.com/jtravesi/whisker/backend/internal/scans"
 	"github.com/jtravesi/whisker/backend/internal/uploads"
 )
@@ -64,6 +68,9 @@ func main() {
 }
 
 func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *slog.Logger) error {
+	if err := checkMemory(jobsCfg, os.ReadFile); err != nil {
+		return err
+	}
 	pool, err := db.Connect(ctx, cfg.DB.ConnString())
 	if err != nil {
 		return err
@@ -91,13 +98,20 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 			MaxPathBytes: cfg.Uploads.MaxPathBytes, MaxDepth: cfg.Uploads.MaxPathDepth,
 		},
 	}, logger)
-	// No scan tool is registered yet: Opengrep arrives with its adapter
-	// (F-004). The scheduler waits idle until then.
-	scheduler, err := scans.NewScheduler(pool, runner, nil, scans.SchedulerConfig{Concurrency: jobsCfg.ScanConcurrency}, logger)
+	og := jobsCfg.Opengrep
+	opengrepTool, err := opengrep.New(opengrep.Config{
+		Image: og.Image, Timeout: og.Timeout, MemoryBytes: og.MemoryBytes, NanoCPUs: og.NanoCPUs,
+		MaxOutputBytes: og.MaxOutputBytes, FileTimeout: og.FileTimeout, MaxFileBytes: og.MaxFileBytes,
+	}, logger)
 	if err != nil {
 		return err
 	}
-	checkDocker(ctx, client, jobsCfg.Extract.Image, logger)
+	// The tools the api offers (cmd/api lists the same ones).
+	scheduler, err := scans.NewScheduler(pool, runner, []scans.Tool{opengrepTool}, scans.SchedulerConfig{Concurrency: jobsCfg.ScanConcurrency}, logger)
+	if err != nil {
+		return err
+	}
+	checkDocker(ctx, client, []string{jobsCfg.Extract.Image, og.Image}, logger)
 
 	logger.Info("worker ready", "db", cfg.DB, "jobs", jobsCfg)
 	var wg sync.WaitGroup
@@ -131,6 +145,35 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 }
 
 // runEvery runs job now and then on every tick until ctx is cancelled.
+// cgroupMemoryMax is where cgroup v2 publishes the container's memory limit.
+const cgroupMemoryMax = "/sys/fs/cgroup/memory.max"
+
+// memoryNeed estimates the worker's memory when every tool job finishes at
+// once: each holds up to its output cap while it is parsed (the bytes read,
+// buffer growth and the decoded values).
+func memoryNeed(j config.Jobs) int64 {
+	return 64<<20 + int64(j.ScanConcurrency)*4*int64(j.Opengrep.MaxOutputBytes)
+}
+
+// checkMemory refuses settings the worker's own memory limit cannot hold,
+// which would get it killed, with its jobs rerun, whenever they finish
+// together. Without a cgroup v2 limit there is nothing to check.
+func checkMemory(j config.Jobs, read func(string) ([]byte, error)) error {
+	b, err := read(cgroupMemoryMax)
+	if err != nil {
+		return nil //nolint:nilerr // no cgroup v2 limit to check against
+	}
+	limit, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return nil //nolint:nilerr // "max": no limit
+	}
+	if need := memoryNeed(j); need > limit {
+		return fmt.Errorf("the worker's memory limit (%d MiB) is below what %d tool jobs may need while their output is parsed (%d MiB): "+
+			"raise it in docker-compose.yml or lower SCAN_CONCURRENCY or OPENGREP_MAX_OUTPUT_MB", limit>>20, j.ScanConcurrency, need>>20)
+	}
+	return nil
+}
+
 func runEvery(ctx context.Context, every time.Duration, job func(context.Context)) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -203,21 +246,24 @@ func sweepVolumes(ctx context.Context, svc *extraction.Service, scheduler *scans
 	}
 }
 
-// checkDocker reports at start-up whether the proxy answers and the
-// extraction image is present. Jobs never pull images. Failures are logged
-// only: the worker keeps its other jobs running and extraction retries.
-func checkDocker(ctx context.Context, client *docker.Client, image string, logger *slog.Logger) {
+// checkDocker reports at start-up whether the proxy answers and the job
+// images (extraction, scan tools) are present. Jobs never pull images.
+// Failures are logged only: the worker keeps its other jobs running and
+// jobs retry.
+func checkDocker(ctx context.Context, client *docker.Client, images []string, logger *slog.Logger) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := client.Ping(ctx); err != nil {
-		logger.Error("docker proxy is unreachable; extraction waits for it", "error", err)
+		logger.Error("docker proxy is unreachable; jobs wait for it", "error", err)
 		return
 	}
-	ok, err := client.ImageExists(ctx, image)
-	switch {
-	case err != nil:
-		logger.Error("check the extraction image", "image", image, "error", err)
-	case !ok:
-		logger.Error("extraction image is missing", "image", image)
+	for _, image := range images {
+		ok, err := client.ImageExists(ctx, image)
+		switch {
+		case err != nil:
+			logger.Error("check a job image", "image", image, "error", err)
+		case !ok:
+			logger.Error("job image is missing: run make up to build it", "image", image)
+		}
 	}
 }

@@ -30,9 +30,12 @@ func cannedScan(projectID uuid.UUID) scans.Scan {
 	return scans.Scan{
 		ID: uuid.New(), ProjectID: projectID, Number: 13, Mode: scans.ModeSAST, Status: scans.StatusFailed,
 		FailReason: new(scans.FailToolFailed), UploadID: uuid.New(), UploadFileName: "app.zip",
-		Tools: []string{"opengrep"}, LaunchedBy: uuid.New(), LaunchedByUsername: "jose",
+		Tools: []string{"opengrep", "trivy"}, LaunchedBy: uuid.New(), LaunchedByUsername: "jose",
 		CreatedAt: now, StartedAt: &now, FinishedAt: &now, CodeDeletedAt: &now,
-		Jobs: []scans.Job{{Tool: "opengrep", Status: scans.StatusFailed, FailReason: new(scans.JobFailTimeout), FinishedAt: &now}},
+		Jobs: []scans.Job{
+			{Tool: "opengrep", Status: scans.StatusFailed, FailReason: new(scans.JobFailTimeout), FinishedAt: &now},
+			{Tool: "trivy", Status: scans.StatusDone, Findings: new(int32(3)), FinishedAt: &now, Files: &scans.Files{Scanned: 10, Skipped: 2, Errored: 1}},
+		},
 	}
 }
 
@@ -74,7 +77,7 @@ func TestLaunchScan(t *testing.T) {
 	var s Scan
 	if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil || s.Number != 13 || s.Upload.FileName != "app.zip" ||
 		s.LaunchedBy.Username != "jose" || s.FailReason == nil || *s.FailReason != ToolFailed ||
-		len(s.Jobs) != 1 || s.Jobs[0].FailReason == nil || *s.Jobs[0].FailReason != Timeout || s.CancelledBy != nil ||
+		len(s.Jobs) != 2 || s.Jobs[0].FailReason == nil || *s.Jobs[0].FailReason != Timeout || s.CancelledBy != nil ||
 		s.Upload.FilesDeletedAt == nil {
 		t.Errorf("response = %+v, %v", s, err)
 	}
@@ -135,6 +138,10 @@ func TestScanShapes(t *testing.T) {
 	var list ScanList
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || list.Total != 1 || len(list.Scans) != 1 {
 		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	if jobs := list.Scans[0].Jobs; len(jobs) != 2 || jobs[0].Files != nil || jobs[1].Files == nil ||
+		jobs[1].Files.Scanned != 10 || jobs[1].Files.Skipped != 2 || jobs[1].Files.Errors != 1 || jobs[1].Findings == nil || *jobs[1].Findings != 3 {
+		t.Fatalf("jobs: %s", rec.Body)
 	}
 	rec = serve(w.h, http.MethodPost, w.scansPath()+"/"+uuid.NewString()+"/cancel", "", w.as("analyst")...)
 	var s Scan

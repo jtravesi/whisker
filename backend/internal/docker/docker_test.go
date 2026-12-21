@@ -116,7 +116,7 @@ func TestClient(t *testing.T) {
 	if err != nil || info.State.ExitCode != 3 {
 		t.Fatalf("inspect: %+v %v", info, err)
 	}
-	out, err := c.Logs(ctx, id, 10, 10)
+	out, err := c.Logs(ctx, id, 10, 10, 1<<20)
 	if err != nil || string(out.Stdout) != "out" || string(out.Stderr) != "err" {
 		t.Fatalf("logs: %+v %v", out, err)
 	}

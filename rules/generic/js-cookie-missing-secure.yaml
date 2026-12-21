@@ -1,0 +1,27 @@
+rules:
+  - id: js-cookie-missing-secure
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A cookie is set without the Secure flag, so the browser also sends it
+      over plain HTTP, where it can be read on the network. Set secure: true.
+    metadata:
+      title: Cookie without the Secure flag
+      cwe: [CWE-614]
+      owasp: "A02:2025"
+      vuln_class: cookie-flags
+      sink_type: cookie
+      verifier: none
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:P/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: $RES.cookie($NAME, $VALUE)
+          - pattern: |
+              $RES.cookie($NAME, $VALUE, {...})
+      - pattern-not: |
+          $RES.cookie($NAME, $VALUE, {..., secure: true, ...})
+      - metavariable-regex:
+          metavariable: $RES
+          regex: ^(res|response|reply|ctx\.cookies)$

@@ -1,0 +1,31 @@
+rules:
+  - id: go-sqli-string-building
+    languages: [go]
+    severity: ERROR
+    message: >-
+      A SQL query is built with fmt.Sprintf or string concatenation. If any
+      value comes from the user, an attacker can change the query. Pass
+      values as query arguments ($1 or ?) instead.
+    metadata:
+      title: SQL query built from strings
+      cwe: [CWE-89]
+      owasp: "A05:2025"
+      vuln_class: sqli
+      sink_type: sql-query
+      verifier: sqlmap
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: $DB.$METHOD(fmt.Sprintf(...), ...)
+          - pattern: $DB.$METHOD($CTX, fmt.Sprintf(...), ...)
+          - pattern: $DB.$METHOD("..." + $X, ...)
+          - pattern: $DB.$METHOD($CTX, "..." + $X, ...)
+          - pattern: |
+              $Q := fmt.Sprintf(...)
+              ...
+              $DB.$METHOD(..., $Q, ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(Query|QueryRow|Exec|Prepare|QueryContext|QueryRowContext|ExecContext|PrepareContext|Raw|Select|Get|NamedExec)$

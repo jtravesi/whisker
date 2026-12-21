@@ -1,0 +1,28 @@
+rules:
+  - id: php-cmdi-request
+    languages: [php]
+    severity: ERROR
+    message: >-
+      An OS command includes request data. An attacker can run their own
+      commands. Avoid the shell, or pass each argument through
+      escapeshellarg and validate it against an allow-list.
+    metadata:
+      title: OS command built from request data
+      cwe: [CWE-78]
+      owasp: "A05:2025"
+      vuln_class: cmdi
+      sink_type: os-command
+      verifier: oob
+      confidence: high
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: $FN(<... $SG[$K] ...>, ...)
+      - metavariable-regex:
+          metavariable: $FN
+          regex: ^(system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec)$
+      - metavariable-regex:
+          metavariable: $SG
+          regex: ^\$_(GET|POST|REQUEST|COOKIE)$
+      - pattern-not: $FN(<... escapeshellarg($SG[$K]) ...>, ...)

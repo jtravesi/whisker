@@ -12,12 +12,14 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/docker"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 )
 
 // fakeTool is a scan tool whose Parse reads the finding count from stdout
-// ("findings=N") and treats any exit code but 0 as an error.
+// ("findings=N", a negative N for one invalid finding) and treats any exit
+// code but 0 as an error.
 type fakeTool struct {
 	name    string
 	timeout time.Duration
@@ -51,7 +53,26 @@ func (t fakeTool) Parse(_ context.Context, _ ToolJob, res jobs.Result) (Outcome,
 	if _, err := fmt.Sscanf(out, "findings=%d", &n); err != nil {
 		return Outcome{}, fmt.Errorf("bad output: %w", err)
 	}
-	return Outcome{Findings: n}, nil
+	if n < 0 {
+		bad := sampleFinding(0)
+		bad.StartLine = 0
+		return Outcome{Findings: []Finding{bad}}, nil
+	}
+	fs := make([]Finding, n)
+	for i := range fs {
+		fs[i] = sampleFinding(i)
+	}
+	return Outcome{Findings: fs, Files: &Files{Scanned: 10, Skipped: 2, Errored: 1}}, nil
+}
+
+func sampleFinding(i int) Finding {
+	return Finding{
+		ToolVersion: "2.2.0", RuleID: "py-test-rule", Title: "Test", Description: "Desc",
+		CWE: []int{89}, OWASP: "A05:2025", Confidence: "medium",
+		CVSS31Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", CVSS31Score: 9.8,
+		CVSS40Vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", CVSS40Score: 9.3,
+		File: fmt.Sprintf("app/f%d.py", i), StartLine: i + 1, StartCol: 1, EndLine: i + 1, EndCol: 8, Snippet: "eval(x)",
+	}
 }
 
 type fakeSandbox struct {
@@ -204,7 +225,8 @@ func TestProcessOutcomes(t *testing.T) {
 		"parse: bad exit":   {jobs.Result{ExitCode: 2}, "failed", JobFailToolError, 0},
 		"parse: bad output": {stdout("garbage"), "failed", JobFailToolError, 0},
 		"done, no findings": {stdout("findings=0"), "done", "", 0},
-		"negative findings": {stdout("findings=-1"), "failed", JobFailToolError, 0},
+		"invalid finding":   {stdout("findings=-1"), "failed", JobFailToolError, 0},
+		"too many findings": {stdout(fmt.Sprintf("findings=%d", MaxFindings+1)), "failed", JobFailOutputTooLarge, 0},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -223,6 +245,15 @@ func TestProcessOutcomes(t *testing.T) {
 			if c.status == "done" && (r.Findings == nil || *r.Findings != c.findings) {
 				t.Fatalf("findings: %v", r.Findings)
 			}
+			if stored := f.countFindings(s.ID); int32(stored) != c.findings {
+				t.Fatalf("%d findings stored, want %d", stored, c.findings)
+			}
+			if c.status == "done" && (r.FilesScanned == nil || *r.FilesScanned != 10 || *r.FilesSkipped != 2 || *r.FilesErrored != 1) {
+				t.Fatalf("file counts: %v %v %v", r.FilesScanned, r.FilesSkipped, r.FilesErrored)
+			}
+			if c.status == "failed" && r.FilesScanned != nil {
+				t.Fatalf("file counts on a failed job: %v", r.FilesScanned)
+			}
 			got := f.get(s.ID)
 			wantStatus, wantReason := StatusDone, ""
 			if c.status == "failed" {
@@ -233,6 +264,66 @@ func TestProcessOutcomes(t *testing.T) {
 				t.Fatalf("scan: %+v", got)
 			}
 		})
+	}
+}
+
+func TestFindingsStoredWithTheJob(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.launch(f.upload(f.project, "ready"), "opengrep")
+	f.box.returns(stdout("findings=2"), nil)
+	j := f.claim()
+	f.sched.Process(f.ctx, j)
+	rows, err := f.q.ListScanFindings(f.ctx, sqlc.ListScanFindingsParams{ProjectID: f.project, ScanID: s.ID, Lim: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("%d findings", len(rows))
+	}
+	r := rows[0]
+	if r.ScanJobID != j.ID || r.ProjectID != f.project || r.Tool != "opengrep" || r.ToolVersion != "2.2.0" ||
+		r.RuleID != "py-test-rule" || len(r.Cwe) != 1 || r.Cwe[0] != 89 || r.Owasp == nil || *r.Owasp != "A05:2025" ||
+		r.Cvss31Score != 9.8 || r.Cvss40Score != 9.3 || r.FilePath != "app/f0.py" || r.StartLine != 1 ||
+		r.Snippet != "eval(x)" || !r.CreatedAt.Equal(f.clock) {
+		t.Fatalf("finding: %+v", r)
+	}
+}
+
+func TestCheckOutcome(t *testing.T) {
+	ok := sampleFinding(0)
+	if err := CheckOutcome(Outcome{Findings: []Finding{ok}}); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func(*Finding){
+		"no rule":          func(f *Finding) { f.RuleID = "" },
+		"no title":         func(f *Finding) { f.Title = "" },
+		"long title":       func(f *Finding) { f.Title = strings.Repeat("t", MaxTitle+1) },
+		"invalid utf-8":    func(f *Finding) { f.Snippet = "a\xffb" },
+		"nul":              func(f *Finding) { f.Snippet = "a\x00b" },
+		"long snippet":     func(f *Finding) { f.Snippet = strings.Repeat("é", MaxSnippet/2+1) },
+		"long path":        func(f *Finding) { f.File = strings.Repeat("a", MaxFilePath+1) },
+		"no cwe":           func(f *Finding) { f.CWE = nil },
+		"zero cwe":         func(f *Finding) { f.CWE = []int{0} },
+		"bad owasp":        func(f *Finding) { f.OWASP = "A11:2025" },
+		"bad confidence":   func(f *Finding) { f.Confidence = "sure" },
+		"bad vector":       func(f *Finding) { f.CVSS40Vector = "CVSS:3.1/AV:N" },
+		"score over 10":    func(f *Finding) { f.CVSS31Score = 10.5 },
+		"line 0":           func(f *Finding) { f.StartLine = 0 },
+		"end before start": func(f *Finding) { f.StartLine, f.EndLine = 5, 4 },
+		"column 0":         func(f *Finding) { f.EndCol = 0 },
+		"no tool version":  func(f *Finding) { f.ToolVersion = "" },
+		"long description": func(f *Finding) { f.Description = strings.Repeat("d", MaxDescription+1) },
+	}
+	for name, mutate := range cases {
+		bad := ok
+		bad.CWE = append([]int(nil), ok.CWE...)
+		mutate(&bad)
+		if err := CheckOutcome(Outcome{Findings: []Finding{bad}}); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if err := CheckOutcome(Outcome{Files: &Files{Scanned: -1}}); err == nil {
+		t.Error("negative file count accepted")
 	}
 }
 
@@ -333,9 +424,12 @@ func TestCancelStopsRunningJob(t *testing.T) {
 		t.Fatalf("scan: %+v", got)
 	}
 	// Recording late is refused: the claim is gone.
-	f.sched.finish(f.ctx, f.sched.logger, j, "done", nil, new(int32(1)))
+	f.sched.finish(f.ctx, f.sched.logger, j, "done", nil, &Outcome{Findings: []Finding{sampleFinding(0)}})
 	if r := f.jobRow(s.ID, "opengrep"); r.Status != "cancelled" || r.Findings != nil {
 		t.Errorf("late outcome overwrote the cancel: %+v", r)
+	}
+	if n := f.countFindings(s.ID); n != 0 {
+		t.Errorf("late outcome stored %d findings", n)
 	}
 }
 

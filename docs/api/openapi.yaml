@@ -978,6 +978,73 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/v1/projects/{projectId}/scans/{scanId}/findings:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ScanId"
+    get:
+      operationId: listScanFindings
+      summary: List a scan's findings, most severe first
+      description: >
+        Ordered by the CVSS score in the version the project displays (F-002 setting), then
+        by location. Findings are kept when a scan fails or is cancelled. Snippets are code
+        from the scanned project: plain text, escaped when displayed (SEC-16).
+      security:
+        - sessionCookie: ["project:viewer"]
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100000
+            default: 0
+      responses:
+        "200":
+          description: A page of findings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FindingList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/projects/{projectId}/findings/{findingId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/FindingId"
+    get:
+      operationId: getFinding
+      summary: Get one finding
+      security:
+        - sessionCookie: ["project:viewer"]
+      responses:
+        "200":
+          description: The finding
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Finding"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -1588,6 +1655,22 @@ components:
           type: integer
           format: int64
           description: Findings the job produced, once done
+        files:
+          type: object
+          description: What the tool looked at, once done
+          required: [scanned, skipped, errors]
+          properties:
+            scanned:
+              type: integer
+              format: int64
+            skipped:
+              type: integer
+              format: int64
+              description: Files skipped, e.g. over the size limit or in excluded folders
+            errors:
+              type: integer
+              format: int64
+              description: Files the tool could not analyse, e.g. syntax errors
         started_at:
           type: string
           format: date-time
@@ -1663,6 +1746,113 @@ components:
           type: integer
           format: int64
 
+    Severity:
+      type: string
+      enum: [critical, high, medium, low, none]
+      description: Qualitative rating of the CVSS score in the version the project displays
+
+    Confidence:
+      type: string
+      enum: [high, medium, low]
+
+    CVSSScore:
+      type: object
+      required: [vector, score]
+      properties:
+        vector:
+          type: string
+        score:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 10
+
+    Finding:
+      type: object
+      required: [id, scan_id, tool, tool_version, rule_id, title, description, cwe, cvss, severity, confidence, location, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        scan_id:
+          type: string
+          format: uuid
+        tool:
+          $ref: "#/components/schemas/ScanTool"
+        tool_version:
+          type: string
+        rule_id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        cwe:
+          type: array
+          description: CWE IDs, e.g. 89 for CWE-89
+          items:
+            type: integer
+            format: int64
+        owasp:
+          type: object
+          description: OWASP Top 10:2025 category, through CWE view 1450
+          required: [id, name]
+          properties:
+            id:
+              type: string
+              example: "A05:2025"
+            name:
+              type: string
+        cvss:
+          type: object
+          required: [v3_1, v4_0]
+          properties:
+            v3_1:
+              $ref: "#/components/schemas/CVSSScore"
+            v4_0:
+              $ref: "#/components/schemas/CVSSScore"
+        severity:
+          $ref: "#/components/schemas/Severity"
+        confidence:
+          $ref: "#/components/schemas/Confidence"
+        location:
+          type: object
+          required: [file, start_line, start_column, end_line, end_column, snippet]
+          properties:
+            file:
+              type: string
+              description: Path relative to the code root
+            start_line:
+              type: integer
+              format: int64
+            start_column:
+              type: integer
+              format: int64
+            end_line:
+              type: integer
+              format: int64
+            end_column:
+              type: integer
+              format: int64
+            snippet:
+              type: string
+              description: Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed.
+        created_at:
+          type: string
+          format: date-time
+
+    FindingList:
+      type: object
+      required: [findings, total]
+      properties:
+        findings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Finding"
+        total:
+          type: integer
+          format: int64
+
   parameters:
     UserId:
       name: id
@@ -1695,6 +1885,14 @@ components:
         format: uuid
     ScanId:
       name: scanId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+    FindingId:
+      name: findingId
       in: path
       required: true
       schema:

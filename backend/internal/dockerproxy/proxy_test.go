@@ -25,7 +25,7 @@ const (
 
 var policy = dockerproxy.Policy{
 	Images: []string{image}, UploadsVolume: uploads,
-	MaxMemory: 1 << 30, MaxNanoCPUs: 2e9, MaxPids: 256,
+	MaxMemory: 1 << 30, MaxNanoCPUs: 2e9, MaxPids: 256, MaxLogBytes: 64 << 20,
 }
 
 type world struct {
@@ -97,6 +97,30 @@ func TestCreateAllowed(t *testing.T) {
 	}
 }
 
+func TestCreateLogSizeAtCap(t *testing.T) {
+	for _, size := range []string{"64m", "65536k", "1048576", "1k"} {
+		w := newWorld(t)
+		body := mutate(t, func(_, h map[string]any) {
+			h["LogConfig"].(map[string]any)["Config"].(map[string]any)["max-size"] = size
+		})
+		if status, out := w.do(t, http.MethodPost, createPath(), body); status != http.StatusCreated {
+			t.Fatalf("%s: status %d: %s", size, status, out)
+		}
+	}
+}
+
+// The cap covers every file the daemon keeps, not one.
+func TestCreateLogFilesAtCap(t *testing.T) {
+	w := newWorld(t)
+	body := mutate(t, func(_, h map[string]any) {
+		c := h["LogConfig"].(map[string]any)["Config"].(map[string]any)
+		c["max-size"], c["max-file"] = "32m", "2"
+	})
+	if status, out := w.do(t, http.MethodPost, createPath(), body); status != http.StatusCreated {
+		t.Fatalf("status %d: %s", status, out)
+	}
+}
+
 // mutate returns a valid spec as a generic map, changed by fn: fields the
 // docker package does not have can be added this way.
 func mutate(t *testing.T, fn func(spec map[string]any, host map[string]any)) string {
@@ -143,6 +167,28 @@ func TestCreateDenied(t *testing.T) {
 		"other log driver":    func(_, h map[string]any) { h["LogConfig"] = map[string]any{"Type": "syslog"} },
 		"unbounded log":       func(_, h map[string]any) { h["LogConfig"] = map[string]any{"Type": "json-file"} },
 		"log option":          func(_, h map[string]any) { h["LogConfig"].(map[string]any)["Config"].(map[string]any)["labels"] = "x" },
+		"log over cap": func(_, h map[string]any) {
+			h["LogConfig"].(map[string]any)["Config"].(map[string]any)["max-size"] = "65m"
+		},
+		"log files over cap": func(_, h map[string]any) {
+			c := h["LogConfig"].(map[string]any)["Config"].(map[string]any)
+			c["max-size"], c["max-file"] = "32m", "3"
+		},
+		"log files far over cap": func(_, h map[string]any) {
+			h["LogConfig"].(map[string]any)["Config"].(map[string]any)["max-file"] = "99"
+		},
+		"log over cap in k": func(_, h map[string]any) {
+			h["LogConfig"].(map[string]any)["Config"].(map[string]any)["max-size"] = "65537k"
+		},
+		"log in g": func(_, h map[string]any) {
+			h["LogConfig"].(map[string]any)["Config"].(map[string]any)["max-size"] = "1g"
+		},
+		"log size unit": func(_, h map[string]any) {
+			h["LogConfig"].(map[string]any)["Config"].(map[string]any)["max-size"] = "1t"
+		},
+		"log size zero": func(_, h map[string]any) {
+			h["LogConfig"].(map[string]any)["Config"].(map[string]any)["max-size"] = "0"
+		},
 		"bind mount": func(_, h map[string]any) {
 			h["Mounts"] = []any{map[string]any{"Type": "bind", "Source": "/", "Target": "/host"}}
 		},

@@ -1,0 +1,32 @@
+rules:
+  - id: py-sqli-string-building
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A SQL query is built with string formatting or concatenation. If any
+      value comes from the user, an attacker can change the query. Pass
+      values as query parameters instead.
+    metadata:
+      title: SQL query built from strings
+      cwe: [CWE-89]
+      owasp: "A05:2025"
+      vuln_class: sqli
+      sink_type: sql-query
+      verifier: sqlmap
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: $CUR.$METHOD(f"...", ...)
+          - pattern: $CUR.$METHOD("..." % $ARGS, ...)
+          - pattern: $CUR.$METHOD("...".format(...), ...)
+          - pattern: $CUR.$METHOD($A + $B, ...)
+          - pattern: $DB.text(f"...")
+          - pattern: $DB.text("..." % $ARGS)
+          - pattern: $DB.text("...".format(...))
+          - pattern: $DB.text($A + $B)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(execute|executemany|executescript|raw|extra|text)$
+      - pattern-not: $CUR.$METHOD(f"{$X}", ...)

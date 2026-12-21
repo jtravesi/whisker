@@ -49,6 +49,32 @@ type CodeUpload struct {
 	ScanLaunchedAt   *time.Time
 }
 
+type Finding struct {
+	ID           uuid.UUID
+	ProjectID    uuid.UUID
+	ScanID       uuid.UUID
+	ScanJobID    uuid.UUID
+	Tool         string
+	ToolVersion  string
+	RuleID       string
+	Title        string
+	Description  string
+	Cwe          []int32
+	Owasp        *string
+	Confidence   string
+	Cvss31Vector string
+	Cvss31Score  float64
+	Cvss40Vector string
+	Cvss40Score  float64
+	FilePath     string
+	StartLine    int32
+	StartCol     int32
+	EndLine      int32
+	EndCol       int32
+	Snippet      string
+	CreatedAt    time.Time
+}
+
 type Project struct {
 	ID             uuid.UUID
 	Name           string
@@ -86,16 +112,19 @@ type Scan struct {
 }
 
 type ScanJob struct {
-	ID         uuid.UUID
-	ScanID     uuid.UUID
-	Tool       string
-	Status     string
-	FailReason *string
-	CreatedAt  time.Time
-	RunAfter   *time.Time
-	StartedAt  *time.Time
-	FinishedAt *time.Time
-	Findings   *int32
+	ID           uuid.UUID
+	ScanID       uuid.UUID
+	Tool         string
+	Status       string
+	FailReason   *string
+	CreatedAt    time.Time
+	RunAfter     *time.Time
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
+	Findings     *int32
+	FilesScanned *int32
+	FilesSkipped *int32
+	FilesErrored *int32
 }
 
 type Session struct {

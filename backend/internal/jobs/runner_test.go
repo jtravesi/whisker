@@ -26,7 +26,7 @@ const (
 
 var policy = dockerproxy.Policy{
 	Images: []string{image}, UploadsVolume: "whisker_uploads",
-	MaxMemory: 1 << 30, MaxNanoCPUs: 2e9, MaxPids: 256,
+	MaxMemory: 1 << 30, MaxNanoCPUs: 2e9, MaxPids: 256, MaxLogBytes: 64 << 20,
 }
 
 // newRunner wires runner -> client -> real proxy -> fake engine, so every
@@ -164,6 +164,34 @@ func TestRunOutputCaps(t *testing.T) {
 	}
 	if len(res.Stdout) != 10 || len(res.Stderr) != 20 || !res.StdoutTruncated || !res.StderrTruncated {
 		t.Fatalf("caps not applied: %d %d", len(res.Stdout), len(res.Stderr))
+	}
+}
+
+func TestLogMaxSize(t *testing.T) {
+	cases := map[int64]string{0: "1024k", 3 << 20: "3072k", 1500: "2k", 1024: "1k"}
+	for bytes, want := range cases {
+		c := jobs.ContainerSpec(stack, jobs.Spec{Kind: "x", Image: image, LogMaxBytes: bytes})
+		if got := c.HostConfig.LogConfig.Config["max-size"]; got != want || c.HostConfig.LogConfig.Config["max-file"] != "1" {
+			t.Errorf("%d: max-size %q, want %q", bytes, got, want)
+		}
+	}
+}
+
+// A log stream longer than the job's log file (plus a margin) is cut, and
+// the output is marked truncated rather than failing as a Docker error.
+func TestRunLogReadLimit(t *testing.T) {
+	r, engine := newRunner(t)
+	engine.OnCreate = func(docker.ContainerCreate) dockertest.Behaviour {
+		return dockertest.Behaviour{Stdout: []byte(strings.Repeat("o", 200<<10))}
+	}
+	s := spec()
+	s.MaxStdout, s.LogMaxBytes = 1<<20, 1<<10
+	res, err := r.Run(context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.StdoutTruncated || len(res.Stdout) >= 200<<10 {
+		t.Fatalf("read limit not applied: %d bytes, truncated %v", len(res.Stdout), res.StdoutTruncated)
 	}
 }
 

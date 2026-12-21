@@ -1,0 +1,28 @@
+rules:
+  - id: py-weak-hash
+    languages: [python]
+    severity: WARNING
+    message: >-
+      MD5 or SHA-1 is used. Both are broken for collisions and far too fast
+      for passwords. Use SHA-256 or better for integrity, and a password
+      hashing function (Argon2, bcrypt, scrypt) for passwords. If the hash
+      is not used for security, pass usedforsecurity=False.
+    metadata:
+      title: Weak hash algorithm
+      cwe: [CWE-328]
+      owasp: "A04:2025"
+      vuln_class: weak-hash
+      sink_type: hash-function
+      verifier: none
+      confidence: low
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: hashlib.md5(...)
+          - pattern: hashlib.sha1(...)
+          - pattern: hashlib.new("md5", ...)
+          - pattern: hashlib.new("sha1", ...)
+          - pattern: hashlib.new("MD5", ...)
+          - pattern: hashlib.new("SHA1", ...)
+      - pattern-not: hashlib.$FN(..., usedforsecurity=False, ...)

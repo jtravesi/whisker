@@ -1,0 +1,762 @@
+{
+  "rules": [
+    {
+      "id": "go-cmdi-shell",
+      "title": "OS command run through a shell with a variable",
+      "description": "A command is run through a shell with a value that is not a constant. If any part comes from the user, an attacker can run their own commands. Call the program directly with separate arguments.",
+      "cwe": [
+        78
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "cmdi",
+      "sink_type": "os-command",
+      "verifier": "oob",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "go"
+      ],
+      "file": "generic/go-cmdi-shell.yaml"
+    },
+    {
+      "id": "go-sqli-string-building",
+      "title": "SQL query built from strings",
+      "description": "A SQL query is built with fmt.Sprintf or string concatenation. If any value comes from the user, an attacker can change the query. Pass values as query arguments ($1 or ?) instead.",
+      "cwe": [
+        89
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "sqli",
+      "sink_type": "sql-query",
+      "verifier": "sqlmap",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "go"
+      ],
+      "file": "generic/go-sqli-string-building.yaml"
+    },
+    {
+      "id": "go-tls-insecure-skip-verify",
+      "title": "TLS certificate verification disabled",
+      "description": "TLS certificate verification is turned off with InsecureSkipVerify. Anyone on the network path can impersonate the server and read or change the traffic. Keep verification on and set RootCAs for a private CA.",
+      "cwe": [
+        295
+      ],
+      "owasp": "A07:2025",
+      "vuln_class": "tls-verification",
+      "sink_type": "tls-config",
+      "verifier": "none",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "score": 6.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:A/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+        "score": 7.6
+      },
+      "languages": [
+        "go"
+      ],
+      "file": "generic/go-tls-insecure-skip-verify.yaml"
+    },
+    {
+      "id": "java-cmdi-exec",
+      "title": "OS command built from a variable",
+      "description": "An OS command is built from a value that is not a constant, or run through a shell. If any part comes from the user, an attacker can run their own commands. Pass a fixed program and an argument array, with no shell.",
+      "cwe": [
+        78
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "cmdi",
+      "sink_type": "os-command",
+      "verifier": "oob",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "java"
+      ],
+      "file": "generic/java-cmdi-exec.yaml"
+    },
+    {
+      "id": "java-sqli-string-building",
+      "title": "SQL query built from strings",
+      "description": "A SQL query is built by concatenating or formatting values into the query string. If any value comes from the user, an attacker can change the query. Use a PreparedStatement with bound parameters instead.",
+      "cwe": [
+        89
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "sqli",
+      "sink_type": "sql-query",
+      "verifier": "sqlmap",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "java"
+      ],
+      "file": "generic/java-sqli-string-building.yaml"
+    },
+    {
+      "id": "java-tls-trust-all",
+      "title": "TLS certificate verification disabled",
+      "description": "A trust manager accepts every certificate, or a hostname verifier accepts every host. Anyone on the network path can impersonate the server. Use the default trust manager and add a custom CA to a trust store if needed.",
+      "cwe": [
+        295
+      ],
+      "owasp": "A07:2025",
+      "vuln_class": "tls-verification",
+      "sink_type": "tls-config",
+      "verifier": "none",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "score": 6.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:A/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+        "score": 7.6
+      },
+      "languages": [
+        "java"
+      ],
+      "file": "generic/java-tls-trust-all.yaml"
+    },
+    {
+      "id": "java-unsafe-deserialization",
+      "title": "Unsafe deserialisation",
+      "description": "Objects are read with Java serialisation (ObjectInputStream or XMLDecoder). Reading data an attacker controls this way can run their code through gadget classes. Use a data format such as JSON, or an ObjectInputFilter that allows only expected classes.",
+      "cwe": [
+        502
+      ],
+      "owasp": "A08:2025",
+      "vuln_class": "deserialization",
+      "sink_type": "deserializer",
+      "verifier": "none",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 8.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.2
+      },
+      "languages": [
+        "java"
+      ],
+      "file": "generic/java-unsafe-deserialization.yaml"
+    },
+    {
+      "id": "java-weak-cipher",
+      "title": "Weak cipher or ECB mode",
+      "description": "A weak cipher or ECB mode is used. DES, 3DES, RC2, RC4 and Blowfish are broken or too weak, and ECB (the default for \"AES\") leaks patterns of the plaintext. Use AES/GCM/NoPadding or ChaCha20-Poly1305.",
+      "cwe": [
+        327
+      ],
+      "owasp": "A04:2025",
+      "vuln_class": "weak-cipher",
+      "sink_type": "cipher",
+      "verifier": "none",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "score": 5.9
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+        "score": 8.2
+      },
+      "languages": [
+        "java"
+      ],
+      "file": "generic/java-weak-cipher.yaml"
+    },
+    {
+      "id": "js-cmdi-child-process",
+      "title": "OS command run through a shell with a variable",
+      "description": "A shell command is built from a value that is not a constant. If any part comes from the user, an attacker can run their own commands. Use execFile or spawn with an argument list and no shell.",
+      "cwe": [
+        78
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "cmdi",
+      "sink_type": "os-command",
+      "verifier": "oob",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "file": "generic/js-cmdi-child-process.yaml"
+    },
+    {
+      "id": "js-code-injection-eval",
+      "title": "Code evaluated from a variable",
+      "description": "Code is evaluated from a value that is not a constant. If the value comes from the user, an attacker can run their own code. Parse data with JSON.parse or map inputs to fixed functions instead.",
+      "cwe": [
+        95
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "code-injection",
+      "sink_type": "code-eval",
+      "verifier": "oob",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "file": "generic/js-code-injection-eval.yaml"
+    },
+    {
+      "id": "js-cookie-missing-httponly",
+      "title": "Cookie without the HttpOnly flag",
+      "description": "A cookie is set without the HttpOnly flag, so scripts in the page can read it and an XSS flaw can steal it. Set httpOnly: true for session and other sensitive cookies.",
+      "cwe": [
+        1004
+      ],
+      "owasp": "A02:2025",
+      "vuln_class": "cookie-flags",
+      "sink_type": "cookie",
+      "verifier": "none",
+      "confidence": "low",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        "score": 3.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:P/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
+        "score": 2.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "file": "generic/js-cookie-missing-httponly.yaml"
+    },
+    {
+      "id": "js-cookie-missing-secure",
+      "title": "Cookie without the Secure flag",
+      "description": "A cookie is set without the Secure flag, so the browser also sends it over plain HTTP, where it can be read on the network. Set secure: true.",
+      "cwe": [
+        614
+      ],
+      "owasp": "A02:2025",
+      "vuln_class": "cookie-flags",
+      "sink_type": "cookie",
+      "verifier": "none",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        "score": 3.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:P/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
+        "score": 2.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "file": "generic/js-cookie-missing-secure.yaml"
+    },
+    {
+      "id": "js-open-redirect-request",
+      "title": "Redirect to a location from request data",
+      "description": "The response redirects to a location taken from request data. An attacker can send users to a site of their choice through a trusted link. Redirect only to relative paths or to an allow-list of hosts.",
+      "cwe": [
+        601
+      ],
+      "owasp": "A01:2025",
+      "vuln_class": "open-redirect",
+      "sink_type": "redirect",
+      "verifier": "canary-redirect",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+        "score": 6.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N",
+        "score": 5.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "file": "generic/js-open-redirect-request.yaml"
+    },
+    {
+      "id": "js-path-traversal-request",
+      "title": "File path from request data",
+      "description": "A file path is built from request data. An attacker can use \"../\" or an absolute path to read or write files outside the intended folder. Resolve the path and check that it stays inside the base folder, or map names to known files.",
+      "cwe": [
+        22
+      ],
+      "owasp": "A01:2025",
+      "vuln_class": "path-traversal",
+      "sink_type": "file-path",
+      "verifier": "known-file",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "score": 7.5
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+        "score": 8.7
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "file": "generic/js-path-traversal-request.yaml"
+    },
+    {
+      "id": "js-sqli-string-building",
+      "title": "SQL query built from strings",
+      "description": "A SQL query is built by concatenating or interpolating values into the query string. If any value comes from the user, an attacker can change the query. Pass values as bound parameters instead.",
+      "cwe": [
+        89
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "sqli",
+      "sink_type": "sql-query",
+      "verifier": "sqlmap",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "file": "generic/js-sqli-string-building.yaml"
+    },
+    {
+      "id": "js-tls-verification-disabled",
+      "title": "TLS certificate verification disabled",
+      "description": "TLS certificate verification is turned off. Anyone on the network path can impersonate the server and read or change the traffic. Keep verification on and add a custom CA if the server uses one.",
+      "cwe": [
+        295
+      ],
+      "owasp": "A07:2025",
+      "vuln_class": "tls-verification",
+      "sink_type": "tls-config",
+      "verifier": "none",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "score": 6.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:A/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+        "score": 7.6
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "file": "generic/js-tls-verification-disabled.yaml"
+    },
+    {
+      "id": "php-cmdi-request",
+      "title": "OS command built from request data",
+      "description": "An OS command includes request data. An attacker can run their own commands. Avoid the shell, or pass each argument through escapeshellarg and validate it against an allow-list.",
+      "cwe": [
+        78
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "cmdi",
+      "sink_type": "os-command",
+      "verifier": "oob",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "php"
+      ],
+      "file": "generic/php-cmdi-request.yaml"
+    },
+    {
+      "id": "php-code-injection-eval",
+      "title": "Code evaluated from a variable",
+      "description": "Code is evaluated from a value that is not a constant. If the value comes from the user, an attacker can run their own code. Map inputs to fixed functions instead of evaluating them.",
+      "cwe": [
+        95
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "code-injection",
+      "sink_type": "code-eval",
+      "verifier": "oob",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "php"
+      ],
+      "file": "generic/php-code-injection-eval.yaml"
+    },
+    {
+      "id": "php-path-traversal-request",
+      "title": "File path or include from request data",
+      "description": "A file path, or a file to include, is built from request data. An attacker can use \"../\" or a full path to read files, or run code through include. Map names to known files, or check the resolved path with realpath against the base folder.",
+      "cwe": [
+        22
+      ],
+      "owasp": "A01:2025",
+      "vuln_class": "path-traversal",
+      "sink_type": "file-path",
+      "verifier": "known-file",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "score": 7.5
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+        "score": 8.7
+      },
+      "languages": [
+        "php"
+      ],
+      "file": "generic/php-path-traversal-request.yaml"
+    },
+    {
+      "id": "php-sqli-request",
+      "title": "SQL query built from request data",
+      "description": "A SQL query includes request data directly. An attacker can change the query. Use prepared statements with bound parameters (PDO or mysqli).",
+      "cwe": [
+        89
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "sqli",
+      "sink_type": "sql-query",
+      "verifier": "sqlmap",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "php"
+      ],
+      "file": "generic/php-sqli-request.yaml"
+    },
+    {
+      "id": "php-unsafe-unserialize",
+      "title": "Unsafe deserialisation of request data",
+      "description": "Data from the request is passed to unserialize. An attacker can build objects of any class and trigger code through magic methods. Use json_decode, or pass ['allowed_classes' => false].",
+      "cwe": [
+        502
+      ],
+      "owasp": "A08:2025",
+      "vuln_class": "deserialization",
+      "sink_type": "deserializer",
+      "verifier": "none",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 8.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.2
+      },
+      "languages": [
+        "php"
+      ],
+      "file": "generic/php-unsafe-unserialize.yaml"
+    },
+    {
+      "id": "py-cmdi-shell",
+      "title": "OS command run through a shell with a variable",
+      "description": "A shell command is built from a value that is not a constant. If any part comes from the user, an attacker can run their own commands. Pass an argument list to subprocess without shell=True.",
+      "cwe": [
+        78
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "cmdi",
+      "sink_type": "os-command",
+      "verifier": "oob",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "python"
+      ],
+      "file": "generic/py-cmdi-shell.yaml"
+    },
+    {
+      "id": "py-code-injection-eval",
+      "title": "Code evaluated from a variable",
+      "description": "Code is evaluated from a value that is not a constant. If the value comes from the user, an attacker can run their own code. Use ast.literal_eval or json.loads for data instead.",
+      "cwe": [
+        95
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "code-injection",
+      "sink_type": "code-eval",
+      "verifier": "oob",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "python"
+      ],
+      "file": "generic/py-code-injection-eval.yaml"
+    },
+    {
+      "id": "py-insecure-random-secret",
+      "title": "Predictable random value for a secret",
+      "description": "A value that looks like a secret (a token, key, password, nonce or salt) is made with the random module, whose output can be predicted. Use the secrets module instead.",
+      "cwe": [
+        338
+      ],
+      "owasp": "A04:2025",
+      "vuln_class": "insecure-randomness",
+      "sink_type": "random-generator",
+      "verifier": "none",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "score": 7.4
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+        "score": 9.1
+      },
+      "languages": [
+        "python"
+      ],
+      "file": "generic/py-insecure-random-secret.yaml"
+    },
+    {
+      "id": "py-open-redirect-request",
+      "title": "Redirect to a location from request data",
+      "description": "The response redirects to a location taken from request data. An attacker can send users to a site of their choice through a trusted link. Redirect only to relative paths or to an allow-list of hosts.",
+      "cwe": [
+        601
+      ],
+      "owasp": "A01:2025",
+      "vuln_class": "open-redirect",
+      "sink_type": "redirect",
+      "verifier": "canary-redirect",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+        "score": 6.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N",
+        "score": 5.3
+      },
+      "languages": [
+        "python"
+      ],
+      "file": "generic/py-open-redirect-request.yaml"
+    },
+    {
+      "id": "py-sqli-string-building",
+      "title": "SQL query built from strings",
+      "description": "A SQL query is built with string formatting or concatenation. If any value comes from the user, an attacker can change the query. Pass values as query parameters instead.",
+      "cwe": [
+        89
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "sqli",
+      "sink_type": "sql-query",
+      "verifier": "sqlmap",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "python"
+      ],
+      "file": "generic/py-sqli-string-building.yaml"
+    },
+    {
+      "id": "py-tls-verification-disabled",
+      "title": "TLS certificate verification disabled",
+      "description": "TLS certificate verification is turned off. Anyone on the network path can impersonate the server and read or change the traffic. Keep verification on and pass a CA bundle if the server uses a private CA.",
+      "cwe": [
+        295
+      ],
+      "owasp": "A07:2025",
+      "vuln_class": "tls-verification",
+      "sink_type": "tls-config",
+      "verifier": "none",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "score": 6.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:A/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+        "score": 7.6
+      },
+      "languages": [
+        "python"
+      ],
+      "file": "generic/py-tls-verification-disabled.yaml"
+    },
+    {
+      "id": "py-unsafe-deserialization",
+      "title": "Unsafe deserialisation",
+      "description": "Data is deserialised with pickle or an unsafe YAML loader. Loading data an attacker controls with these runs their code. Use JSON, or yaml.safe_load.",
+      "cwe": [
+        502
+      ],
+      "owasp": "A08:2025",
+      "vuln_class": "deserialization",
+      "sink_type": "deserializer",
+      "verifier": "none",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 8.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.2
+      },
+      "languages": [
+        "python"
+      ],
+      "file": "generic/py-unsafe-deserialization.yaml"
+    },
+    {
+      "id": "py-weak-hash",
+      "title": "Weak hash algorithm",
+      "description": "MD5 or SHA-1 is used. Both are broken for collisions and far too fast for passwords. Use SHA-256 or better for integrity, and a password hashing function (Argon2, bcrypt, scrypt) for passwords. If the hash is not used for security, pass usedforsecurity=False.",
+      "cwe": [
+        328
+      ],
+      "owasp": "A04:2025",
+      "vuln_class": "weak-hash",
+      "sink_type": "hash-function",
+      "verifier": "none",
+      "confidence": "low",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "score": 5.9
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+        "score": 8.2
+      },
+      "languages": [
+        "python"
+      ],
+      "file": "generic/py-weak-hash.yaml"
+    },
+    {
+      "id": "py-xxe-parser",
+      "title": "XML parser resolves external entities",
+      "description": "An XML parser is set up to resolve external entities. A document from an attacker can then read local files or make requests from the server. Turn entity resolution off, or use defusedxml.",
+      "cwe": [
+        611
+      ],
+      "owasp": "A02:2025",
+      "vuln_class": "xxe",
+      "sink_type": "xml-parser",
+      "verifier": "oob",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:L",
+        "score": 8.2
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:L/SC:N/SI:N/SA:N",
+        "score": 8.8
+      },
+      "languages": [
+        "python"
+      ],
+      "file": "generic/py-xxe-parser.yaml"
+    }
+  ]
+}

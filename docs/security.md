@@ -70,7 +70,7 @@ Baseline: **OWASP ASVS 5.0 level 2**. Requirement IDs (`SEC-xx`) are referenced 
 | SEC-70 | All images and tool containers pinned by digest; dependencies locked |
 | SEC-71 | New tool integrations require licence and maintenance review |
 | SEC-72 | From 1.0: CI builds, SBOM, signed images and dependency updates via Dependabot or Renovate |
-| SEC-74 | Tools with a history of supply chain compromise (currently Trivy, CVE-2026-33634) are pinned to vetted releases, signatures verified (cosign) before pinning, and upgraded only through reviewed PRs |
+| SEC-74 | Tools with a history of supply chain compromise (currently Trivy, CVE-2026-33634) are pinned to vetted releases, signatures verified (cosign) before pinning, and upgraded only through reviewed PRs. Tools without an official image (currently Opengrep) are built from release binaries pinned by SHA-256, with the Cosign signature verified at build time against the exact signing identity |
 | SEC-73 | `SECURITY.md` at repo root with private disclosure through GitHub Security Advisories |
 
 ## 9. Development practice
