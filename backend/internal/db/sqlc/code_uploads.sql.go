@@ -12,6 +12,49 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimExtraction = `-- name: ClaimExtraction :one
+UPDATE code_uploads SET status = 'extracting', extract_started_at = $1::timestamptz
+WHERE id = (
+    SELECT c.id FROM code_uploads c
+    WHERE c.files_deleted_at IS NULL
+      AND ((c.status = 'uploaded' AND (c.extract_after IS NULL OR c.extract_after <= $1::timestamptz))
+        OR (c.status = 'extracting' AND c.extract_started_at < $2::timestamptz))
+    ORDER BY c.created_at
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING id, project_id, file_name, extract_attempts, extract_started_at
+`
+
+type ClaimExtractionParams struct {
+	Now                time.Time
+	LeaseExpiredBefore time.Time
+}
+
+type ClaimExtractionRow struct {
+	ID               uuid.UUID
+	ProjectID        uuid.UUID
+	FileName         string
+	ExtractAttempts  int32
+	ExtractStartedAt *time.Time
+}
+
+// Claims the oldest upload waiting for extraction (F-003): an uploaded one
+// whose back-off has passed, or one whose extraction lease expired (its
+// worker stopped mid-job). Rows whose code was deleted are skipped.
+func (q *Queries) ClaimExtraction(ctx context.Context, arg ClaimExtractionParams) (ClaimExtractionRow, error) {
+	row := q.db.QueryRow(ctx, claimExtraction, arg.Now, arg.LeaseExpiredBefore)
+	var i ClaimExtractionRow
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.FileName,
+		&i.ExtractAttempts,
+		&i.ExtractStartedAt,
+	)
+	return i, err
+}
+
 const codeUploadFileStates = `-- name: CodeUploadFileStates :many
 SELECT id, (files_deleted_at IS NOT NULL)::bool AS files_deleted
 FROM code_uploads WHERE id = ANY($1::uuid[])
@@ -59,7 +102,7 @@ const createCodeUpload = `-- name: CreateCodeUpload :one
 
 INSERT INTO code_uploads (id, project_id, file_name, size_bytes, sha256, format, uploaded_by, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
-RETURNING id, project_id, file_name, size_bytes, sha256, format, status, reject_reason, uploaded_by, created_at, files_deleted_at
+RETURNING id, project_id, file_name, size_bytes, sha256, format, status, reject_reason, uploaded_by, created_at, files_deleted_at, extract_attempts, extract_after, extract_started_at, extracted_at, extracted_files, extracted_bytes, skipped_symlinks, skipped_hardlinks, skipped_special
 `
 
 type CreateCodeUploadParams struct {
@@ -99,6 +142,15 @@ func (q *Queries) CreateCodeUpload(ctx context.Context, arg CreateCodeUploadPara
 		&i.UploadedBy,
 		&i.CreatedAt,
 		&i.FilesDeletedAt,
+		&i.ExtractAttempts,
+		&i.ExtractAfter,
+		&i.ExtractStartedAt,
+		&i.ExtractedAt,
+		&i.ExtractedFiles,
+		&i.ExtractedBytes,
+		&i.SkippedSymlinks,
+		&i.SkippedHardlinks,
+		&i.SkippedSpecial,
 	)
 	return i, err
 }
@@ -169,7 +221,7 @@ func (q *Queries) DeleteUnusedCode(ctx context.Context, arg DeleteUnusedCodePara
 }
 
 const getCodeUpload = `-- name: GetCodeUpload :one
-SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, u.username AS uploaded_by_username
+SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, c.extract_attempts, c.extract_after, c.extract_started_at, c.extracted_at, c.extracted_files, c.extracted_bytes, c.skipped_symlinks, c.skipped_hardlinks, c.skipped_special, u.username AS uploaded_by_username
 FROM code_uploads c
 JOIN users u ON u.id = c.uploaded_by
 WHERE c.project_id = $1 AND c.id = $2
@@ -181,17 +233,7 @@ type GetCodeUploadParams struct {
 }
 
 type GetCodeUploadRow struct {
-	ID                 uuid.UUID
-	ProjectID          uuid.UUID
-	FileName           string
-	SizeBytes          int64
-	Sha256             string
-	Format             string
-	Status             string
-	RejectReason       *string
-	UploadedBy         uuid.UUID
-	CreatedAt          time.Time
-	FilesDeletedAt     *time.Time
+	CodeUpload         CodeUpload
 	UploadedByUsername string
 }
 
@@ -199,24 +241,33 @@ func (q *Queries) GetCodeUpload(ctx context.Context, arg GetCodeUploadParams) (G
 	row := q.db.QueryRow(ctx, getCodeUpload, arg.ProjectID, arg.ID)
 	var i GetCodeUploadRow
 	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.FileName,
-		&i.SizeBytes,
-		&i.Sha256,
-		&i.Format,
-		&i.Status,
-		&i.RejectReason,
-		&i.UploadedBy,
-		&i.CreatedAt,
-		&i.FilesDeletedAt,
+		&i.CodeUpload.ID,
+		&i.CodeUpload.ProjectID,
+		&i.CodeUpload.FileName,
+		&i.CodeUpload.SizeBytes,
+		&i.CodeUpload.Sha256,
+		&i.CodeUpload.Format,
+		&i.CodeUpload.Status,
+		&i.CodeUpload.RejectReason,
+		&i.CodeUpload.UploadedBy,
+		&i.CodeUpload.CreatedAt,
+		&i.CodeUpload.FilesDeletedAt,
+		&i.CodeUpload.ExtractAttempts,
+		&i.CodeUpload.ExtractAfter,
+		&i.CodeUpload.ExtractStartedAt,
+		&i.CodeUpload.ExtractedAt,
+		&i.CodeUpload.ExtractedFiles,
+		&i.CodeUpload.ExtractedBytes,
+		&i.CodeUpload.SkippedSymlinks,
+		&i.CodeUpload.SkippedHardlinks,
+		&i.CodeUpload.SkippedSpecial,
 		&i.UploadedByUsername,
 	)
 	return i, err
 }
 
 const listCodeUploads = `-- name: ListCodeUploads :many
-SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, u.username AS uploaded_by_username
+SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, c.extract_attempts, c.extract_after, c.extract_started_at, c.extracted_at, c.extracted_files, c.extracted_bytes, c.skipped_symlinks, c.skipped_hardlinks, c.skipped_special, u.username AS uploaded_by_username
 FROM code_uploads c
 JOIN users u ON u.id = c.uploaded_by
 WHERE c.project_id = $1
@@ -231,17 +282,7 @@ type ListCodeUploadsParams struct {
 }
 
 type ListCodeUploadsRow struct {
-	ID                 uuid.UUID
-	ProjectID          uuid.UUID
-	FileName           string
-	SizeBytes          int64
-	Sha256             string
-	Format             string
-	Status             string
-	RejectReason       *string
-	UploadedBy         uuid.UUID
-	CreatedAt          time.Time
-	FilesDeletedAt     *time.Time
+	CodeUpload         CodeUpload
 	UploadedByUsername string
 }
 
@@ -256,17 +297,26 @@ func (q *Queries) ListCodeUploads(ctx context.Context, arg ListCodeUploadsParams
 	for rows.Next() {
 		var i ListCodeUploadsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.FileName,
-			&i.SizeBytes,
-			&i.Sha256,
-			&i.Format,
-			&i.Status,
-			&i.RejectReason,
-			&i.UploadedBy,
-			&i.CreatedAt,
-			&i.FilesDeletedAt,
+			&i.CodeUpload.ID,
+			&i.CodeUpload.ProjectID,
+			&i.CodeUpload.FileName,
+			&i.CodeUpload.SizeBytes,
+			&i.CodeUpload.Sha256,
+			&i.CodeUpload.Format,
+			&i.CodeUpload.Status,
+			&i.CodeUpload.RejectReason,
+			&i.CodeUpload.UploadedBy,
+			&i.CodeUpload.CreatedAt,
+			&i.CodeUpload.FilesDeletedAt,
+			&i.CodeUpload.ExtractAttempts,
+			&i.CodeUpload.ExtractAfter,
+			&i.CodeUpload.ExtractStartedAt,
+			&i.CodeUpload.ExtractedAt,
+			&i.CodeUpload.ExtractedFiles,
+			&i.CodeUpload.ExtractedBytes,
+			&i.CodeUpload.SkippedSymlinks,
+			&i.CodeUpload.SkippedHardlinks,
+			&i.CodeUpload.SkippedSpecial,
 			&i.UploadedByUsername,
 		); err != nil {
 			return nil, err
@@ -277,4 +327,101 @@ func (q *Queries) ListCodeUploads(ctx context.Context, arg ListCodeUploadsParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const markExtractionReady = `-- name: MarkExtractionReady :execrows
+UPDATE code_uploads SET status = 'ready', extract_started_at = NULL,
+    extracted_at = $1::timestamptz,
+    extracted_files = $2, extracted_bytes = $3,
+    skipped_symlinks = $4, skipped_hardlinks = $5,
+    skipped_special = $6
+WHERE id = $7 AND status = 'extracting' AND extract_started_at = $8::timestamptz
+`
+
+type MarkExtractionReadyParams struct {
+	Now              time.Time
+	ExtractedFiles   *int32
+	ExtractedBytes   *int64
+	SkippedSymlinks  *int32
+	SkippedHardlinks *int32
+	SkippedSpecial   *int32
+	ID               uuid.UUID
+	StartedAt        time.Time
+}
+
+// The claim (id and its start time) must still hold, so a worker whose
+// lease was taken over cannot overwrite the new outcome.
+func (q *Queries) MarkExtractionReady(ctx context.Context, arg MarkExtractionReadyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markExtractionReady,
+		arg.Now,
+		arg.ExtractedFiles,
+		arg.ExtractedBytes,
+		arg.SkippedSymlinks,
+		arg.SkippedHardlinks,
+		arg.SkippedSpecial,
+		arg.ID,
+		arg.StartedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markExtractionRejected = `-- name: MarkExtractionRejected :one
+UPDATE code_uploads c SET status = 'rejected', reject_reason = $1, extract_started_at = NULL,
+    files_deleted_at = COALESCE(c.files_deleted_at, $2::timestamptz)
+FROM projects p
+WHERE c.id = $3 AND p.id = c.project_id AND c.status = 'extracting'
+  AND c.extract_started_at = $4::timestamptz
+RETURNING p.name AS project_name
+`
+
+type MarkExtractionRejectedParams struct {
+	RejectReason *string
+	Now          time.Time
+	ID           uuid.UUID
+	StartedAt    time.Time
+}
+
+// A rejected upload's files are deleted (F-003): the storage sweep removes
+// the archive and the extracted volume.
+func (q *Queries) MarkExtractionRejected(ctx context.Context, arg MarkExtractionRejectedParams) (string, error) {
+	row := q.db.QueryRow(ctx, markExtractionRejected,
+		arg.RejectReason,
+		arg.Now,
+		arg.ID,
+		arg.StartedAt,
+	)
+	var project_name string
+	err := row.Scan(&project_name)
+	return project_name, err
+}
+
+const retryExtraction = `-- name: RetryExtraction :execrows
+UPDATE code_uploads SET status = 'uploaded', extract_started_at = NULL,
+    extract_after = $1::timestamptz,
+    extract_attempts = extract_attempts + $2::int
+WHERE id = $3 AND status = 'extracting' AND extract_started_at = $4::timestamptz
+`
+
+type RetryExtractionParams struct {
+	After       time.Time
+	AddAttempts int32
+	ID          uuid.UUID
+	StartedAt   time.Time
+}
+
+// Puts a claimed upload back in the queue after a failure.
+func (q *Queries) RetryExtraction(ctx context.Context, arg RetryExtractionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retryExtraction,
+		arg.After,
+		arg.AddAttempts,
+		arg.ID,
+		arg.StartedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

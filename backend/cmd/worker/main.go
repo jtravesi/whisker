@@ -1,6 +1,7 @@
-// Command worker runs background jobs: purging expired sessions, deleting
-// unused code uploads and sweeping the upload storage. Scan pipelines and
-// tool containers arrive with the tool job runner item of v0.1.
+// Command worker runs background jobs: extracting uploaded archives in
+// sandboxed containers (through the dockerproxy service, SEC-12), purging
+// expired sessions, deleting unused code uploads and sweeping the upload
+// storage and the extracted-code volumes.
 //
 // `worker extract` is a one-shot command instead: it extracts one uploaded
 // archive and is meant to run inside a sandboxed container (F-003).
@@ -16,10 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jtravesi/whisker/backend/internal/archive"
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/config"
 	"github.com/jtravesi/whisker/backend/internal/db"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
+	"github.com/jtravesi/whisker/backend/internal/docker"
+	"github.com/jtravesi/whisker/backend/internal/extraction"
+	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/logging"
 	"github.com/jtravesi/whisker/backend/internal/uploads"
 )
@@ -28,6 +33,7 @@ const (
 	sessionPurgeInterval = time.Hour
 	uploadPurgeInterval  = time.Hour
 	storageSweepInterval = 10 * time.Minute
+	dockerSweepTimeout   = 5 * time.Minute
 )
 
 func main() {
@@ -44,14 +50,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	jobsCfg, err := config.LoadJobs(os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "invalid configuration:", err)
+		os.Exit(2)
+	}
 	logger := logging.New(os.Stdout, "worker", cfg.LogLevel)
-	if err := run(ctx, cfg, logger); err != nil {
+	if err := run(ctx, cfg, jobsCfg, logger); err != nil {
 		logger.Error("exiting", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *slog.Logger) error {
 	pool, err := db.Connect(ctx, cfg.DB.ConnString())
 	if err != nil {
 		return err
@@ -65,8 +76,31 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	defer func() { _ = uploadSvc.Close() }()
 
-	logger.Info("worker ready", "db", cfg.DB)
+	client, err := docker.NewClient(jobsCfg.ProxyURL, nil)
+	if err != nil {
+		return err
+	}
+	runner := jobs.NewRunner(client, jobsCfg.UploadsVolume, logger)
+	extractor := extraction.NewService(pool, runner, extraction.Config{
+		Image: jobsCfg.Extract.Image, UploadsVolume: jobsCfg.UploadsVolume, Timeout: jobsCfg.Extract.Timeout,
+		MemoryBytes: jobsCfg.Extract.MemoryBytes, NanoCPUs: jobsCfg.Extract.NanoCPUs, Concurrency: jobsCfg.Extract.Concurrency,
+		Limits: archive.Limits{
+			MaxBytes: cfg.Uploads.MaxExtractedBytes, MaxEntries: cfg.Uploads.MaxFiles,
+			MaxPathBytes: cfg.Uploads.MaxPathBytes, MaxDepth: cfg.Uploads.MaxPathDepth,
+		},
+	}, logger)
+	checkDocker(ctx, client, jobsCfg.Extract.Image, logger)
+
+	logger.Info("worker ready", "db", cfg.DB, "jobs", jobsCfg)
 	var wg sync.WaitGroup
+	wg.Go(func() { extractor.Run(ctx) })
+	// Docker sweeps run apart from the storage sweep: a Docker outage must
+	// not hold up the removal of deleted archives.
+	wg.Go(func() {
+		runEvery(ctx, storageSweepInterval, func(ctx context.Context) {
+			sweepVolumes(ctx, extractor, logger)
+		})
+	})
 	wg.Go(func() {
 		runEvery(ctx, sessionPurgeInterval, func(ctx context.Context) {
 			purgeSessions(ctx, sqlc.New(pool), cfg.Session.IdleTimeout, logger)
@@ -134,5 +168,36 @@ func sweepStorage(ctx context.Context, svc *uploads.Service, logger *slog.Logger
 	}
 	if n > 0 {
 		logger.Info("upload files removed", "count", n)
+	}
+}
+
+func sweepVolumes(ctx context.Context, svc *extraction.Service, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, dockerSweepTimeout)
+	defer cancel()
+	n, err := svc.Sweep(ctx)
+	if err != nil && ctx.Err() == nil {
+		logger.Warn("sweep job containers and code volumes", "error", err)
+	}
+	if n > 0 {
+		logger.Info("job containers and code volumes removed", "count", n)
+	}
+}
+
+// checkDocker reports at start-up whether the proxy answers and the
+// extraction image is present. Jobs never pull images. Failures are logged
+// only: the worker keeps its other jobs running and extraction retries.
+func checkDocker(ctx context.Context, client *docker.Client, image string, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := client.Ping(ctx); err != nil {
+		logger.Error("docker proxy is unreachable; extraction waits for it", "error", err)
+		return
+	}
+	ok, err := client.ImageExists(ctx, image)
+	switch {
+	case err != nil:
+		logger.Error("check the extraction image", "image", image, "error", err)
+	case !ok:
+		logger.Error("extraction image is missing", "image", image)
 	}
 }

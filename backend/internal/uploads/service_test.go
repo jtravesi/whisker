@@ -620,3 +620,39 @@ func TestSweep(t *testing.T) {
 		t.Errorf("unknown entry not logged: %s", logs.String())
 	}
 }
+
+func TestGetReportsExtraction(t *testing.T) {
+	f := newFixture(t)
+	u := f.upload(t, f.analyst, zipBytes(t))
+	if u.Extracted != nil {
+		t.Fatal("new upload reports an extraction")
+	}
+	_, err := f.svc.pool.Exec(f.ctx, `UPDATE code_uploads SET status = 'ready', extracted_at = $2, extracted_files = 3,
+		extracted_bytes = 99, skipped_symlinks = 1, skipped_hardlinks = 0, skipped_special = 2 WHERE id = $1`, u.ID, f.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.svc.Get(f.ctx, f.viewer, f.project, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Extracted{At: f.clock, Files: 3, Bytes: 99, Skipped: archive.Skipped{Symlinks: 1, Special: 2}}
+	if got.Status != StatusReady || got.Extracted == nil || !got.Extracted.At.Equal(want.At) ||
+		got.Extracted.Files != want.Files || got.Extracted.Bytes != want.Bytes || got.Extracted.Skipped != want.Skipped {
+		t.Fatalf("got %+v", got.Extracted)
+	}
+	list, _, err := f.svc.List(f.ctx, f.viewer, f.project, 10, 0)
+	if err != nil || len(list) != 1 || list[0].Extracted == nil {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+
+	// The table keeps the extraction fields and the ready status together.
+	_, err = f.svc.pool.Exec(f.ctx, `UPDATE code_uploads SET status = 'uploaded' WHERE id = $1`, u.ID)
+	if err == nil {
+		t.Fatal("uploaded row with extraction fields accepted")
+	}
+	_, err = f.svc.pool.Exec(f.ctx, `UPDATE code_uploads SET status = 'extracting' WHERE id = $1`, u.ID)
+	if err == nil {
+		t.Fatal("extracting row without a start time accepted")
+	}
+}

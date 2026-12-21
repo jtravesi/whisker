@@ -7,14 +7,14 @@ VALUES (@id, @project_id, @file_name, @size_bytes, @sha256, @format, @uploaded_b
 RETURNING *;
 
 -- name: GetCodeUpload :one
-SELECT c.*, u.username AS uploaded_by_username
+SELECT sqlc.embed(c), u.username AS uploaded_by_username
 FROM code_uploads c
 JOIN users u ON u.id = c.uploaded_by
 WHERE c.project_id = @project_id AND c.id = @id;
 
 -- Newest first.
 -- name: ListCodeUploads :many
-SELECT c.*, u.username AS uploaded_by_username
+SELECT sqlc.embed(c), u.username AS uploaded_by_username
 FROM code_uploads c
 JOIN users u ON u.id = c.uploaded_by
 WHERE c.project_id = @project_id
@@ -48,3 +48,46 @@ GROUP BY d.project_id, p.name;
 -- name: CodeUploadFileStates :many
 SELECT id, (files_deleted_at IS NOT NULL)::bool AS files_deleted
 FROM code_uploads WHERE id = ANY(@ids::uuid[]);
+
+-- Claims the oldest upload waiting for extraction (F-003): an uploaded one
+-- whose back-off has passed, or one whose extraction lease expired (its
+-- worker stopped mid-job). Rows whose code was deleted are skipped.
+-- name: ClaimExtraction :one
+UPDATE code_uploads SET status = 'extracting', extract_started_at = sqlc.arg(now)::timestamptz
+WHERE id = (
+    SELECT c.id FROM code_uploads c
+    WHERE c.files_deleted_at IS NULL
+      AND ((c.status = 'uploaded' AND (c.extract_after IS NULL OR c.extract_after <= sqlc.arg(now)::timestamptz))
+        OR (c.status = 'extracting' AND c.extract_started_at < sqlc.arg(lease_expired_before)::timestamptz))
+    ORDER BY c.created_at
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING id, project_id, file_name, extract_attempts, extract_started_at;
+
+-- The claim (id and its start time) must still hold, so a worker whose
+-- lease was taken over cannot overwrite the new outcome.
+-- name: MarkExtractionReady :execrows
+UPDATE code_uploads SET status = 'ready', extract_started_at = NULL,
+    extracted_at = sqlc.arg(now)::timestamptz,
+    extracted_files = @extracted_files, extracted_bytes = @extracted_bytes,
+    skipped_symlinks = @skipped_symlinks, skipped_hardlinks = @skipped_hardlinks,
+    skipped_special = @skipped_special
+WHERE id = @id AND status = 'extracting' AND extract_started_at = sqlc.arg(started_at)::timestamptz;
+
+-- A rejected upload's files are deleted (F-003): the storage sweep removes
+-- the archive and the extracted volume.
+-- name: MarkExtractionRejected :one
+UPDATE code_uploads c SET status = 'rejected', reject_reason = @reject_reason, extract_started_at = NULL,
+    files_deleted_at = COALESCE(c.files_deleted_at, sqlc.arg(now)::timestamptz)
+FROM projects p
+WHERE c.id = @id AND p.id = c.project_id AND c.status = 'extracting'
+  AND c.extract_started_at = sqlc.arg(started_at)::timestamptz
+RETURNING p.name AS project_name;
+
+-- Puts a claimed upload back in the queue after a failure.
+-- name: RetryExtraction :execrows
+UPDATE code_uploads SET status = 'uploaded', extract_started_at = NULL,
+    extract_after = sqlc.arg(after)::timestamptz,
+    extract_attempts = extract_attempts + sqlc.arg(add_attempts)::int
+WHERE id = @id AND status = 'extracting' AND extract_started_at = sqlc.arg(started_at)::timestamptz;

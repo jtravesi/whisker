@@ -363,3 +363,67 @@ func TestUploadsInvalid(t *testing.T) {
 		t.Errorf("LoadUploads with defaults only: %v", err)
 	}
 }
+
+func TestJobsDefaults(t *testing.T) {
+	j, err := LoadJobs(env(map[string]string{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Jobs{
+		ProxyURL: "http://docker-proxy:2375", UploadsVolume: "whisker_uploads",
+		Extract: Extract{Image: "whisker-backend:local", Timeout: 10 * time.Minute, MemoryBytes: 512 << 20, NanoCPUs: 1e9, Concurrency: 2},
+	}
+	if j != want {
+		t.Fatalf("got %+v", j)
+	}
+}
+
+func TestJobsInvalid(t *testing.T) {
+	cases := map[string]string{
+		"DOCKER_PROXY_URL":    "unix:///var/run/docker.sock",
+		"UPLOADS_VOLUME":      "../x",
+		"EXTRACT_IMAGE":       "bad image",
+		"EXTRACT_TIMEOUT":     "3h",
+		"EXTRACT_MEMORY_MB":   "7",
+		"EXTRACT_CPUS":        "5",
+		"EXTRACT_CONCURRENCY": "100",
+	}
+	for key, val := range cases {
+		_, err := LoadJobs(env(map[string]string{key: val}))
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s=%q: %v", key, val, err)
+		}
+		if err != nil && strings.Contains(err.Error(), val) {
+			t.Errorf("%s: error echoes the value: %v", key, err)
+		}
+	}
+}
+
+func TestProxyConfig(t *testing.T) {
+	if _, err := LoadProxy(env(map[string]string{})); err == nil || !strings.Contains(err.Error(), "DOCKER_PROXY_IMAGES") {
+		t.Fatalf("images not required: %v", err)
+	}
+	p, err := LoadProxy(env(map[string]string{"DOCKER_PROXY_IMAGES": " whisker-backend:local , ghcr.io/x/y@sha256:" + strings.Repeat("a", 64)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Listen != ":2375" || p.Socket != "/var/run/docker.sock" || p.UploadsVolume != "whisker_uploads" || len(p.Images) != 2 ||
+		p.MaxMemory != 8192<<20 || p.MaxNanoCPUs != 4e9 || p.MaxPids != 1024 {
+		t.Fatalf("got %+v", p)
+	}
+	for key, val := range map[string]string{
+		"DOCKER_PROXY_LISTEN":         "2375",
+		"DOCKER_PROXY_SOCKET":         "docker.sock",
+		"DOCKER_PROXY_UPLOADS_VOLUME": "/var/lib",
+		"DOCKER_PROXY_MAX_PIDS":       "1",
+		"DOCKER_PROXY_IMAGES":         "a b",
+	} {
+		_, err := LoadProxy(env(map[string]string{"DOCKER_PROXY_IMAGES": "whisker-backend:local", key: val}))
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s=%q: %v", key, val, err)
+		}
+	}
+	if u, err := ProxyHealthURL(":2375"); err != nil || u != "http://127.0.0.1:2375/_ping" {
+		t.Fatalf("health url: %q %v", u, err)
+	}
+}

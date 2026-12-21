@@ -12,16 +12,9 @@ import (
 
 	"github.com/jtravesi/whisker/backend/internal/archive"
 	"github.com/jtravesi/whisker/backend/internal/config"
+	"github.com/jtravesi/whisker/backend/internal/extraction"
 	"github.com/jtravesi/whisker/backend/internal/logging"
 )
-
-// extractResult is the one line `worker extract` prints on stdout. Reason
-// is one of the user-facing rejection reasons; details go to stderr only.
-type extractResult struct {
-	Status string          `json:"status"` // "ready" or "rejected"
-	Reason archive.Reason  `json:"reason,omitempty"`
-	Result *archive.Result `json:"result,omitempty"`
-}
 
 // extractCommand extracts one archive into an empty directory (F-003).
 // It runs inside the sandboxed extraction container: no network, read-only
@@ -29,7 +22,7 @@ type extractResult struct {
 // the only writable path. It needs only the UPLOAD_* limits.
 //
 // Exit codes: 0 when the archive was extracted or rejected (both are
-// results, printed as JSON), 1 on an internal failure, 2 on bad usage.
+// results, printed as one extraction.Output JSON line), 1 on an internal failure, 2 on bad usage.
 func extractCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	logger := logging.New(stderr, "extract", slog.LevelInfo)
 	fs := flag.NewFlagSet("extract", flag.ContinueOnError)
@@ -50,12 +43,12 @@ func extractCommand(ctx context.Context, args []string, getenv func(string) stri
 		MaxBytes: lim.MaxExtractedBytes, MaxEntries: lim.MaxFiles,
 		MaxPathBytes: lim.MaxPathBytes, MaxDepth: lim.MaxPathDepth,
 	})
-	out := extractResult{Status: "ready", Result: &res}
+	out := extraction.Output{Status: extraction.StatusReady, Result: &res}
 	var rej *archive.RejectError
 	switch {
 	case errors.As(err, &rej):
 		logger.Warn("archive rejected", "reason", rej.Reason, "detail", rej.Detail)
-		out = extractResult{Status: "rejected", Reason: rej.Reason}
+		out = extraction.Output{Status: extraction.StatusRejected, Reason: rej.Reason}
 	case err != nil:
 		logger.Error("extraction failed", "error", err)
 		return 1

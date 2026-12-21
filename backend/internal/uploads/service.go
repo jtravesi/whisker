@@ -63,6 +63,16 @@ type Upload struct {
 	CreatedAt          time.Time
 	// FilesDeletedAt is set once the code was deleted; the record stays.
 	FilesDeletedAt *time.Time
+	// Extracted describes the extracted code once Status is ready.
+	Extracted *Extracted
+}
+
+// Extracted is what an archive held once extracted.
+type Extracted struct {
+	At      time.Time
+	Files   int64
+	Bytes   int64
+	Skipped archive.Skipped
 }
 
 var (
@@ -392,6 +402,16 @@ func fromRow(r sqlc.CodeUpload, username string) Upload {
 		reason := archive.Reason(*r.RejectReason)
 		u.RejectReason = &reason
 	}
+	// The table's check keeps these set together.
+	if r.ExtractedAt != nil && r.ExtractedFiles != nil && r.ExtractedBytes != nil &&
+		r.SkippedSymlinks != nil && r.SkippedHardlinks != nil && r.SkippedSpecial != nil {
+		u.Extracted = &Extracted{
+			At: *r.ExtractedAt, Files: int64(*r.ExtractedFiles), Bytes: *r.ExtractedBytes,
+			Skipped: archive.Skipped{
+				Symlinks: int(*r.SkippedSymlinks), Hardlinks: int(*r.SkippedHardlinks), Special: int(*r.SkippedSpecial),
+			},
+		}
+	}
 	return u
 }
 
@@ -424,11 +444,7 @@ func (s *Service) List(ctx context.Context, p auth.Principal, projectID uuid.UUI
 	}
 	out := make([]Upload, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, fromRow(sqlc.CodeUpload{
-			ID: r.ID, ProjectID: r.ProjectID, FileName: r.FileName, SizeBytes: r.SizeBytes, Sha256: r.Sha256,
-			Format: r.Format, Status: r.Status, RejectReason: r.RejectReason, UploadedBy: r.UploadedBy, CreatedAt: r.CreatedAt,
-			FilesDeletedAt: r.FilesDeletedAt,
-		}, r.UploadedByUsername))
+		out = append(out, fromRow(r.CodeUpload, r.UploadedByUsername))
 	}
 	return out, total, nil
 }
@@ -446,11 +462,7 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 	if err != nil {
 		return Upload{}, err
 	}
-	return fromRow(sqlc.CodeUpload{
-		ID: r.ID, ProjectID: r.ProjectID, FileName: r.FileName, SizeBytes: r.SizeBytes, Sha256: r.Sha256,
-		Format: r.Format, Status: r.Status, RejectReason: r.RejectReason, UploadedBy: r.UploadedBy, CreatedAt: r.CreatedAt,
-		FilesDeletedAt: r.FilesDeletedAt,
-	}, r.UploadedByUsername), nil
+	return fromRow(r.CodeUpload, r.UploadedByUsername), nil
 }
 
 // DeleteProjectCode deletes the code of all the project's uploads and

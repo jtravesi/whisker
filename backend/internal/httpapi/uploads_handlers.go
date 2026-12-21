@@ -83,6 +83,13 @@ func toCodeUpload(u uploads.Upload) CodeUpload {
 		reason := CodeUploadRejectReason(*u.RejectReason)
 		out.RejectReason = &reason
 	}
+	if e := u.Extracted; e != nil {
+		ext := CodeExtraction{Files: e.Files, Bytes: e.Bytes}
+		ext.Skipped.Symlinks = int64(e.Skipped.Symlinks)
+		ext.Skipped.Hardlinks = int64(e.Skipped.Hardlinks)
+		ext.Skipped.Special = int64(e.Skipped.Special)
+		out.Extracted = &ext
+	}
 	return out
 }
 
