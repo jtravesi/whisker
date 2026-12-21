@@ -40,6 +40,9 @@
   color: var(--color-text);
   font-weight: 600;
 }
+.nav a[aria-current="page"] svg {
+  color: var(--color-accent);
+}
 .bottomGroup {
   margin-top: auto;
   display: flex;

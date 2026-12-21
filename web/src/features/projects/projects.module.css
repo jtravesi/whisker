@@ -1,0 +1,592 @@
+/* Project screens, rebuilt from the iteration 1c sources (ProjectsStates,
+   ProjectPage, ProjectMembers, ProjectSettings). Colours: tokens only.
+   Tables, filters and tabs reuse features/users/admin.module.css. */
+
+/* Projects list */
+/* The project name heads its row; it looks like a body cell (design). */
+tbody th.rowHead {
+  text-align: left;
+  font-weight: 400;
+  font-size: 14px;
+  color: var(--color-text);
+  text-transform: none;
+  letter-spacing: normal;
+  background: transparent;
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--color-divider);
+  white-space: normal;
+}
+tbody tr:last-child > th.rowHead {
+  border-bottom: none;
+}
+.projectCell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  font-weight: 400;
+}
+.projectTitle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.projectLink {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.sub {
+  font-size: 12px;
+  color: var(--color-muted);
+  white-space: normal;
+}
+.muted {
+  color: var(--color-muted);
+}
+.notMember {
+  display: block;
+  font-size: 12px;
+  color: var(--color-muted);
+  margin-top: 4px;
+}
+.statusFilter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 40px 24px;
+  text-align: center;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.emptyIcon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-hover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.emptyTitle {
+  font-size: 16px;
+  font-weight: 700;
+}
+.emptyText {
+  font-size: 13.5px;
+  color: var(--color-muted);
+  max-width: 320px;
+  line-height: 1.5;
+}
+
+/* Cards and forms */
+.panel {
+  box-sizing: border-box;
+  padding: 24px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.newPanel {
+  max-width: 560px;
+}
+.panelTitle {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-text-2);
+}
+.labelRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.optional {
+  color: var(--color-muted);
+  font-size: 12px;
+  margin-top: -4px;
+}
+.nameInput {
+  font-family: var(--font-mono);
+}
+.textarea {
+  min-height: 84px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-input);
+  color: var(--color-text);
+  font: 14px/1.5 var(--font-ui);
+  resize: vertical;
+  box-sizing: border-box;
+  width: 100%;
+}
+.textarea:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+.hint {
+  font-size: 12px;
+  color: var(--color-muted);
+  line-height: 1.45;
+}
+.hintRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.counter {
+  font-size: 12px;
+  color: var(--color-warning-fg);
+  font-weight: 600;
+}
+.fieldError {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--color-danger-fg);
+}
+.invalid {
+  border-color: var(--color-danger-fg);
+}
+.twoCols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.selectWrap {
+  position: relative;
+  display: inline-flex;
+  width: 100%;
+}
+.select {
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  padding: 0 34px 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-input);
+  color: var(--color-text);
+  font: 14px var(--font-ui);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.select:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+.selectSmall {
+  height: 40px;
+  color: var(--color-text-2);
+}
+.chevron {
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  display: flex;
+  color: var(--color-muted);
+}
+.note {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+.buttons {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.saveRow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* User search (First Manager, Add member) */
+.picker {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-text-2);
+}
+.pickerBox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-input);
+  box-sizing: border-box;
+  color: var(--color-muted);
+}
+.pickerBox:focus-within {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+.pickerBox input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font: 14px var(--font-ui);
+  outline: none;
+}
+/* Results popover under the field (and its hint). */
+.listbox {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  margin-top: 6px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  background: var(--color-menu);
+  border: 1px solid var(--color-border-strong);
+  box-shadow: 0 12px 30px var(--color-shadow-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--color-text);
+}
+.option[aria-selected="true"],
+.optionActive {
+  background: var(--color-accent-soft);
+}
+.optionCheck {
+  margin-left: auto;
+  display: flex;
+  color: var(--color-accent);
+}
+.person {
+  display: flex;
+  flex-direction: column;
+}
+.personName {
+  font-size: 14px;
+}
+.username {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.matches {
+  padding: 6px 10px 4px;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.searchHint {
+  font-size: 12.5px;
+  color: var(--color-muted);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.noMatches {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--color-border-strong);
+  font-size: 13.5px;
+  color: var(--color-muted);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.avatar {
+  border-radius: 50%;
+  background: var(--color-avatar);
+  color: var(--color-avatar-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  flex: none;
+}
+
+/* Project page header */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.titles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.breadcrumb {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.breadcrumb a {
+  color: var(--color-link);
+}
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.projectTitle h1,
+.title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.roleLabel {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.archivedBar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-fg);
+  font-size: 13.5px;
+}
+.archivedText {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.barButton {
+  height: 36px;
+}
+
+/* Members */
+.addCard {
+  padding: 20px;
+  gap: 12px;
+}
+.cardTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.addRow {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+}
+.addUser {
+  flex: 1;
+  min-width: 0;
+}
+.addRole {
+  width: 150px;
+  flex: none;
+}
+.memberCell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.memberText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.memberName {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 500;
+}
+.date {
+  color: var(--color-text-2);
+}
+
+/* Settings */
+.settingsGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 24px;
+  align-items: start;
+}
+.settingsMain {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.about {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  font-size: 13px;
+  color: var(--color-text-2);
+  line-height: 1.5;
+}
+.about strong {
+  color: var(--color-text);
+}
+.danger {
+  padding: 20px 22px 6px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-danger-border);
+  background: var(--color-surface);
+}
+.dangerTitle {
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-danger-fg);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.dangerRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  padding: 16px 0;
+  border-top: 1px solid var(--color-danger-border);
+}
+.dangerRow > button {
+  flex: none;
+}
+.dangerText {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dangerName {
+  font-size: 14px;
+  font-weight: 600;
+}
+.dangerDesc {
+  font-size: 13px;
+  color: var(--color-text-2);
+  line-height: 1.5;
+}
+.dangerNote {
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-danger-border);
+  font-size: 12.5px;
+  color: var(--color-muted);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.readOnly {
+  gap: 10px;
+}
+.dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dl > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-divider);
+}
+.dl dt {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.dl dd {
+  margin: 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* Dialogs */
+.dialogText {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-text-2);
+  line-height: 1.5;
+}
+.dialogList {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13.5px;
+  color: var(--color-text-2);
+  line-height: 1.45;
+}
+.confirmName {
+  color: var(--color-text);
+  font-family: var(--font-mono);
+}
+.matched {
+  border-color: var(--color-success-fg);
+}
+.nameMatches {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--color-success-fg);
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}

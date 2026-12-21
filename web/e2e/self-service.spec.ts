@@ -48,7 +48,7 @@ test("the bootstrap admin must set up MFA, then reaches Account", async ({ page 
 
   await page.getByLabel("Code from your app").fill(await freshCode());
   await page.getByRole("button", { name: "Confirm and turn on" }).click();
-  await expect(page).toHaveURL(/\/users$/);
+  await expect(page).toHaveURL(/\/projects$/);
   await page.goto("/account");
   await expect(page.getByRole("heading", { name: "Account", level: 1 })).toBeVisible();
   await shot(page, "account");
@@ -56,7 +56,7 @@ test("the bootstrap admin must set up MFA, then reaches Account", async ({ page 
 
 test("signing out and in again asks for a code", async ({ page }) => {
   await signInAdmin(page, true);
-  await expect(page).toHaveURL(/\/users$/);
+  await expect(page).toHaveURL(/\/projects$/);
   await page.getByRole("button", { name: /Admin/ }).click();
   await shot(page, "user-menu");
   await page.getByRole("menuitem", { name: "Log out" }).click();
@@ -70,12 +70,12 @@ test("signing out and in again asks for a code", async ({ page }) => {
   await shot(page, "login-mfa-step");
   await page.getByLabel("Authentication code").fill(await freshCode());
   await page.getByRole("button", { name: "Verify and sign in" }).click();
-  await expect(page).toHaveURL(/\/users$/);
+  await expect(page).toHaveURL(/\/projects$/);
 });
 
 test("the password can be changed from Account", async ({ page }) => {
   await signInAdmin(page, true);
-  await expect(page).toHaveURL(/\/users$/);
+  await expect(page).toHaveURL(/\/projects$/);
   await page.goto("/account");
   await expect(page.getByRole("heading", { name: "Account", level: 1 })).toBeVisible();
   const next = `${admin.password}-changed`;
@@ -93,7 +93,7 @@ test("the password can be changed from Account", async ({ page }) => {
   // The new password works.
   await page.context().clearCookies();
   await signInAdmin(page, true);
-  await expect(page).toHaveURL(/\/users$/);
+  await expect(page).toHaveURL(/\/projects$/);
 });
 
 test("the theme choice survives a reload", async ({ page }) => {
@@ -110,7 +110,7 @@ test("the theme choice survives a reload", async ({ page }) => {
 test("a user with a temporary password changes it, then turns MFA on and off", async ({ page }) => {
   // The admin creates the account through the API (the Users screen comes next).
   await signInAdmin(page, true);
-  await expect(page).toHaveURL(/\/users$/);
+  await expect(page).toHaveURL(/\/projects$/);
   const me = (await (await page.request.get("/api/v1/auth/me")).json()) as { csrf_token: string };
   const created = await page.request.post("/api/v1/users", {
     headers: { "X-CSRF-Token": me.csrf_token },
@@ -133,9 +133,10 @@ test("a user with a temporary password changes it, then turns MFA on and off", a
   await expect(page.getByRole("alert")).toHaveText("Passwords do not match.");
   await page.getByLabel("Confirm new password").fill(lucasPassword);
   await page.getByRole("button", { name: "Change password and continue" }).click();
-  await expect(page).toHaveURL(/\/account$/);
+  await expect(page).toHaveURL(/\/projects$/);
 
   // MFA is optional for users: turn it on from Account, in a dialog.
+  await page.goto("/account");
   await page.getByRole("button", { name: "Turn on" }).click();
   const dialog = page.getByRole("dialog", { name: "Set up two-factor authentication" });
   await expect(dialog).toBeVisible();
@@ -158,7 +159,7 @@ test("a user with a temporary password changes it, then turns MFA on and off", a
 
 test("a session that ends while in use returns to sign-in with a notice", async ({ page }) => {
   await signInAdmin(page, true);
-  await expect(page).toHaveURL(/\/users$/);
+  await expect(page).toHaveURL(/\/projects$/);
   await page.goto("/account");
   await expect(page.getByRole("heading", { name: "Account", level: 1 })).toBeVisible();
   // The session disappears server-side (as after a timeout or an admin

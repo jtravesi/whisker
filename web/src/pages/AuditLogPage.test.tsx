@@ -32,6 +32,27 @@ describe("audit labels", () => {
     expect(actionLabel({ action: "something_new", details: {} })).toBe("something_new");
   });
 
+  it("names the project of project events", () => {
+    const project = { id: "7a1c2b1e-0000-4000-8000-0000000000a1", name: "acme-webshop" };
+    expect(actionLabel({ action: "project_created", details: {}, project })).toBe(
+      "Project created: acme-webshop",
+    );
+    expect(actionLabel({ action: "member_added", details: { role: "viewer" }, project })).toBe(
+      "Member added to acme-webshop as Viewer",
+    );
+    expect(
+      actionLabel({
+        action: "member_role_changed",
+        details: { from: "analyst", to: "manager" },
+        project,
+      }),
+    ).toBe("Member role changed in acme-webshop: Analyst → Manager");
+    expect(actionLabel({ action: "member_removed", details: { role: "analyst" }, project })).toBe(
+      "Member removed from acme-webshop",
+    );
+    expect(actionLabel({ action: "project_deleted", details: {} })).toBe("Project deleted");
+  });
+
   it("shows audit times in UTC whatever offset the API uses", async () => {
     const { formatUtc } = await import("../features/users/format.ts");
     expect(formatUtc("2026-12-19T22:38:04+01:00")).toBe("2026-12-19 21:38:04");
