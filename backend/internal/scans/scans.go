@@ -103,6 +103,8 @@ type Job struct {
 	Status     Status
 	FailReason *string
 	Findings   *int32
+	// Files is set once the job is done.
+	Files      *Files
 	StartedAt  *time.Time
 	FinishedAt *time.Time
 }
@@ -359,10 +361,14 @@ func attachJobs(ctx context.Context, q *sqlc.Queries, scans []Scan, ids []uuid.U
 	}
 	byScan := make(map[uuid.UUID][]Job, len(ids))
 	for _, j := range rows {
-		byScan[j.ScanID] = append(byScan[j.ScanID], Job{
+		job := Job{
 			Tool: j.Tool, Status: Status(j.Status), FailReason: j.FailReason, Findings: j.Findings,
 			StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
-		})
+		}
+		if j.FilesScanned != nil && j.FilesSkipped != nil && j.FilesErrored != nil {
+			job.Files = &Files{Scanned: int(*j.FilesScanned), Skipped: int(*j.FilesSkipped), Errored: int(*j.FilesErrored)}
+		}
+		byScan[j.ScanID] = append(byScan[j.ScanID], job)
 	}
 	for i := range scans {
 		scans[i].Jobs = byScan[scans[i].ID]

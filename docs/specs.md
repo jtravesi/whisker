@@ -195,6 +195,7 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
 - Opengrep runs from an image built by the project: the release binary is pinned by version and SHA-256 and its Cosign signature is verified at build time, and the base image is pinned by digest. The project's rules are part of the image, so the rules version follows the whisker version.
 - Opengrep runs in the sandbox with no network and the extracted code mounted read-only. It never downloads rules, sends telemetry or checks for updates.
 - Default limits, configurable through environment variables: 30 minutes per job, 2 GB of memory, 2 CPUs, a per-file timeout, and files over 1 MB skipped.
+- The uploaded code does not decide what is scanned: ignore files (`.semgrepignore`, `.gitignore`) and inline suppression comments (`nosemgrep`) are not honoured. Version control, dependency and virtual environment folders (`.git`, `node_modules`, `bower_components`, `vendor`, `venv`, `.venv`, `site-packages`) and minified files are not scanned; dependencies are covered by SCA (F-005).
 - The analysis runs on any language: rules for languages that are not in the code simply do not match. Files Opengrep skips or fails to parse do not fail the job; the job records how many files were scanned, skipped and had errors.
 - Opengrep's output is untrusted and size-capped; over the cap, the job fails with the reason "output too large". Raw output is not stored, only the normalised findings.
 

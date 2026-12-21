@@ -1,0 +1,26 @@
+rules:
+  - id: js-sqli-string-building
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      A SQL query is built by concatenating or interpolating values into the
+      query string. If any value comes from the user, an attacker can change
+      the query. Pass values as bound parameters instead.
+    metadata:
+      title: SQL query built from strings
+      cwe: [CWE-89]
+      owasp: "A05:2025"
+      vuln_class: sqli
+      sink_type: sql-query
+      verifier: sqlmap
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: $DB.$METHOD("$SQL" + $X, ...)
+          - pattern: $DB.$METHOD(`$SQL${$X}...`, ...)
+          - pattern: $DB.$METHOD(`...${$X}...`, ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(query|raw|execute|unsafe|\$queryRawUnsafe|\$executeRawUnsafe)$

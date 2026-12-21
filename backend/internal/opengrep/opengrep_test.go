@@ -1,0 +1,301 @@
+package opengrep
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"github.com/jtravesi/whisker/backend/internal/docker"
+	"github.com/jtravesi/whisker/backend/internal/jobs"
+	"github.com/jtravesi/whisker/backend/internal/scans"
+)
+
+var testCfg = Config{
+	Image: "whisker-opengrep:local", Timeout: 30 * time.Minute, MemoryBytes: 2 << 30, NanoCPUs: 2e9,
+	MaxOutputBytes: 32 << 20, FileTimeout: 30 * time.Second, MaxFileBytes: 1 << 20,
+}
+
+func newTestTool(t *testing.T) *Tool {
+	t.Helper()
+	tool, err := New(testCfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tool
+}
+
+func testJob() scans.ToolJob {
+	upload := uuid.New()
+	return scans.ToolJob{ID: uuid.New(), ScanID: uuid.New(), ProjectID: uuid.New(), UploadID: upload, Tool: Name, CodeVolume: docker.CodeVolumeName(upload)}
+}
+
+func jobResult(stdout string) jobs.Result {
+	return jobs.Result{Output: docker.Output{Stdout: []byte(stdout)}}
+}
+
+func TestEmbeddedRules(t *testing.T) {
+	rules, err := LoadRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules) < 20 {
+		t.Fatalf("%d rules", len(rules))
+	}
+	for id, r := range rules {
+		if r.ID != id || r.Title == "" || len(r.CWE) == 0 || r.OWASP == "" || r.CVSS31.Vector == "" || r.CVSS40.Vector == "" {
+			t.Errorf("incomplete rule %s: %+v", id, r)
+		}
+	}
+}
+
+// The adapter reports the version the image is built with.
+func TestVersionMatchesDockerfile(t *testing.T) {
+	b, err := os.ReadFile("../../../tools/opengrep/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^ARG OPENGREP_VERSION=(\S+)$`).FindSubmatch(b)
+	if m == nil || string(m[1]) != Version {
+		t.Fatalf("Dockerfile has OPENGREP_VERSION %q, the adapter %q", m, Version)
+	}
+}
+
+func TestNewNeedsLimits(t *testing.T) {
+	bad := testCfg
+	bad.MaxOutputBytes = 0
+	if _, err := New(bad, slog.New(slog.DiscardHandler)); err == nil {
+		t.Fatal("missing output cap accepted")
+	}
+}
+
+// At the largest OPENGREP_MAX_OUTPUT_MB (64), the job's log stays within
+// the proxy's default DOCKER_PROXY_MAX_LOG_MB (512).
+func TestLogMaxBytesWithinProxyDefault(t *testing.T) {
+	if n := LogMaxBytes(64 << 20); n > 512<<20 {
+		t.Fatalf("log of %d MiB over the proxy default", n>>20)
+	}
+}
+
+func TestSpec(t *testing.T) {
+	tool := newTestTool(t)
+	job := testJob()
+	spec := tool.Spec(job)
+	if spec.Image != testCfg.Image || spec.Limits.Timeout != testCfg.Timeout || spec.Limits.MemoryBytes != testCfg.MemoryBytes ||
+		spec.Limits.NanoCPUs != testCfg.NanoCPUs || spec.MaxStdout != testCfg.MaxOutputBytes {
+		t.Fatalf("limits: %+v", spec)
+	}
+	// Docker may store each output byte as six (`<` as \u003c).
+	if spec.LogMaxBytes < 6*int64(spec.MaxStdout)+16<<20 {
+		t.Fatalf("log file %d too small for output cap %d", spec.LogMaxBytes, spec.MaxStdout)
+	}
+	if len(spec.Mounts) != 1 || spec.Mounts[0].Volume != job.CodeVolume || spec.Mounts[0].Target != scans.CodePath || !spec.Mounts[0].ReadOnly {
+		t.Fatalf("mounts: %+v", spec.Mounts)
+	}
+	args := strings.Join(spec.Cmd, " ")
+	for _, want := range []string{
+		"scan --json --verbose", "--config /rules", "--no-rewrite-rule-ids", "--project-root /src",
+		"--x-ignore-semgrepignore-files", "--disable-nosem", "--timeout 30 ", "--max-target-bytes 1048576",
+		"--max-memory 768", "--jobs 2", "--exclude node_modules",
+	} {
+		if !strings.Contains(args, want) {
+			t.Errorf("command lacks %q: %s", want, args)
+		}
+	}
+	if spec.Cmd[len(spec.Cmd)-1] != scans.CodePath {
+		t.Errorf("target is not the code root: %v", spec.Cmd)
+	}
+}
+
+// Real output of the image (testdata/scan.json): a few rule test files, a
+// file that does not parse, a file over the size limit, node_modules, an
+// uploaded .semgrepignore that must not apply and a nosem comment that
+// must not hide the finding.
+func TestParseRealOutput(t *testing.T) {
+	stdout, err := os.ReadFile("testdata/scan.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := newTestTool(t).Parse(context.Background(), testJob(), jobResult(string(stdout)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Findings) != 14 {
+		t.Fatalf("%d findings", len(out.Findings))
+	}
+	if err := scans.CheckOutcome(out); err != nil {
+		t.Fatal(err)
+	}
+	if f := out.Files; f == nil || f.Scanned != 7 || f.Skipped != 2 || f.Errored != 1 {
+		t.Fatalf("files: %+v", out.Files)
+	}
+	var sqli, nosem *scans.Finding
+	for i, f := range out.Findings {
+		if f.File == "app/js-sqli-string-building.js" && sqli == nil {
+			sqli = &out.Findings[i]
+		}
+		if f.File == "lib/nosem.py" {
+			nosem = &out.Findings[i]
+		}
+	}
+	if nosem == nil {
+		t.Error("a nosem comment hid a finding")
+	}
+	if sqli == nil {
+		t.Fatal("no finding in the file ignored by the uploaded .semgrepignore")
+	}
+	if sqli.RuleID != "js-sqli-string-building" || sqli.ToolVersion != Version || sqli.Title != "SQL query built from strings" ||
+		!slices.Equal(sqli.CWE, []int{89}) || sqli.OWASP != "A05:2025" || sqli.Confidence != "medium" ||
+		sqli.CVSS31Score != 9.8 || sqli.CVSS40Score != 9.3 || sqli.StartLine != 3 || sqli.StartCol < 1 ||
+		!strings.Contains(sqli.Snippet, "db.query(") {
+		t.Fatalf("sqli finding: %+v", *sqli)
+	}
+}
+
+func fakeOutput(results ...string) string {
+	return `{"version":"2.2.0","results":[` + strings.Join(results, ",") + `],"errors":[],"paths":{"scanned":["/src/a.py"]}}`
+}
+
+func res(checkID, path string, startLine, startCol, endLine, endCol int, lines string) string {
+	q := func(s string) string {
+		b, _ := json.Marshal(s)
+		return string(b)
+	}
+	return fmt.Sprintf(`{"check_id":%s,"path":%s,"start":{"line":%d,"col":%d},"end":{"line":%d,"col":%d},"extra":{"lines":%s,"message":"ignored","metadata":{"cwe":["CWE-1"]}}}`,
+		q(checkID), q(path), startLine, startCol, endLine, endCol, q(lines))
+}
+
+func TestParseDropsBadResults(t *testing.T) {
+	good := res("py-code-injection-eval", "/src/app/a.py", 3, 1, 3, 8, "eval(x)")
+	cases := map[string]string{
+		"unknown rule":      res("not-a-rule", "/src/app/a.py", 1, 1, 1, 2, "x"),
+		"absolute path":     res("py-code-injection-eval", "/etc/passwd", 1, 1, 1, 2, "x"),
+		"outside code root": res("py-code-injection-eval", "/srcx/a.py", 1, 1, 1, 2, "x"),
+		"dot dot":           res("py-code-injection-eval", "/src/../etc/passwd", 1, 1, 1, 2, "x"),
+		"inner dot dot":     res("py-code-injection-eval", "/src/a/../../etc/passwd", 1, 1, 1, 2, "x"),
+		"unclean":           res("py-code-injection-eval", "/src/a//b.py", 1, 1, 1, 2, "x"),
+		"code root":         res("py-code-injection-eval", "/src/", 1, 1, 1, 2, "x"),
+		"relative":          res("py-code-injection-eval", "app/a.py", 1, 1, 1, 2, "x"),
+		"control character": res("py-code-injection-eval", "/src/a\nb.py", 1, 1, 1, 2, "x"),
+		"line 0":            res("py-code-injection-eval", "/src/a.py", 0, 1, 1, 2, "x"),
+		"end before start":  res("py-code-injection-eval", "/src/a.py", 5, 1, 4, 2, "x"),
+		"column 0":          res("py-code-injection-eval", "/src/a.py", 1, 0, 1, 2, "x"),
+		"line over int32":   res("py-code-injection-eval", "/src/a.py", 1, 1, 1<<40, 2, "x"),
+		"long path":         res("py-code-injection-eval", "/src/"+strings.Repeat("a", 1025), 1, 1, 1, 2, "x"),
+		"nul in rule id":    res("py-code-injection-eval\x00", "/src/a.py", 1, 1, 1, 2, "x"),
+		"nul in path":       res("py-code-injection-eval", "/src/a\x00.py", 1, 1, 1, 2, "x"),
+		"escape in path":    res("py-code-injection-eval", "/src/a\x1b[31m.py", 1, 1, 1, 2, "x"),
+	}
+	for name, bad := range cases {
+		t.Run(name, func(t *testing.T) {
+			out, err := newTestTool(t).Parse(context.Background(), testJob(), jobResult(fakeOutput(good, bad)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Findings) != 1 || out.Findings[0].File != "app/a.py" {
+				t.Fatalf("findings: %+v", out.Findings)
+			}
+		})
+	}
+}
+
+func TestParseTakesMetadataFromRules(t *testing.T) {
+	r := res("py-code-injection-eval", "/src/a.py", 1, 1, 1, 5, "eval(x)")
+	r = strings.Replace(r, `"message":"ignored"`, `"message":"<script>alert(1)</script>","title":"fake"`, 1)
+	out, err := newTestTool(t).Parse(context.Background(), testJob(), jobResult(fakeOutput(r)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, _ := LoadRules()
+	want := rules["py-code-injection-eval"]
+	f := out.Findings[0]
+	if f.Title != want.Title || f.Description != want.Description || !slices.Equal(f.CWE, want.CWE) || f.CVSS40Vector != want.CVSS40.Vector {
+		t.Fatalf("metadata not from the rule table: %+v", f)
+	}
+}
+
+func TestParseFailures(t *testing.T) {
+	tool := newTestTool(t)
+	tooMany := make([]string, scans.MaxFindings+1)
+	for i := range tooMany {
+		tooMany[i] = res("py-code-injection-eval", "/src/a.py", 1, 1, 1, 2, "x")
+	}
+	cases := map[string]struct {
+		res      jobs.Result
+		tooLarge bool
+	}{
+		"exit code":      {jobs.Result{ExitCode: 2, Output: docker.Output{Stdout: []byte(fakeOutput())}}, false},
+		"no output":      {jobResult(""), false},
+		"not json":       {jobResult(`{"version": nope`), false},
+		"trailing data":  {jobResult(fakeOutput() + `{}`), false},
+		"no version":     {jobResult(`{"version":null,"results":[]}`), false},
+		"start rotated":  {jobResult(`ults":[],"errors":[]}`), true},
+		"leading spaces": {jobResult(" " + fakeOutput()), true},
+		"too many":       {jobResult(fakeOutput(tooMany...)), true},
+		"wrong types":    {jobResult(`{"version":"2.2.0","results":"x"}`), false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := tool.Parse(context.Background(), testJob(), c.res)
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			if errors.Is(err, scans.ErrOutputTooLarge) != c.tooLarge {
+				t.Fatalf("error %v, too large %v", err, c.tooLarge)
+			}
+		})
+	}
+}
+
+func TestSnippet(t *testing.T) {
+	long := strings.Repeat("line\n", 50)
+	if got := Snippet(long); strings.Count(got, "\n") != MaxSnippetLines {
+		t.Errorf("lines not capped: %d", strings.Count(got, "\n"))
+	}
+	wide := strings.Repeat("é", MaxSnippetBytes)
+	if got := Snippet(wide); len(got) > MaxSnippetBytes || !utf8.ValidString(got) {
+		t.Errorf("bytes not capped on a rune boundary: %d", len(got))
+	}
+	if got := Snippet("a\x00b\xffc"); got != "ab\uFFFDc" {
+		t.Errorf("got %q", got)
+	}
+	if got := Snippet("<script>"); got != "<script>" {
+		t.Errorf("snippet changed: %q (escaping belongs to the UI)", got)
+	}
+}
+
+func FuzzParse(f *testing.F) {
+	if b, err := os.ReadFile("testdata/scan.json"); err == nil {
+		f.Add(b)
+	}
+	f.Add([]byte(fakeOutput(res("py-code-injection-eval", "/src/a.py", 1, 1, 1, 2, "x"))))
+	f.Add([]byte(`{"version":"x","results":[{"check_id":"py-cmdi-shell","path":"/src/../x"}]}`))
+	tool, err := New(testCfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Fuzz(func(t *testing.T, stdout []byte) {
+		out, err := tool.Parse(context.Background(), testJob(), jobs.Result{Output: docker.Output{Stdout: stdout}})
+		if err != nil {
+			return
+		}
+		if err := scans.CheckOutcome(out); err != nil {
+			t.Fatalf("invalid outcome: %v", err)
+		}
+		for _, fd := range out.Findings {
+			if strings.HasPrefix(fd.File, "/") || slices.Contains(strings.Split(fd.File, "/"), "..") || len(fd.Snippet) > MaxSnippetBytes {
+				t.Fatalf("unsafe finding: %+v", fd)
+			}
+		}
+	})
+}

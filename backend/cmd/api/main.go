@@ -28,8 +28,10 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/config"
 	"github.com/jtravesi/whisker/backend/internal/db"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
+	"github.com/jtravesi/whisker/backend/internal/findings"
 	"github.com/jtravesi/whisker/backend/internal/httpapi"
 	"github.com/jtravesi/whisker/backend/internal/logging"
+	"github.com/jtravesi/whisker/backend/internal/opengrep"
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scans"
 	"github.com/jtravesi/whisker/backend/internal/secrets"
@@ -120,10 +122,10 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	defer func() { _ = uploadSvc.Close() }()
-	// No scan tool is offered yet: Opengrep arrives with its adapter
-	// (F-004), until then launching a scan answers tool_unavailable.
-	scanSvc := scans.NewService(pool, scans.Config{})
-	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc, uploadSvc, scanSvc), authSvc,
+	// The tools the worker runs (cmd/worker registers the same ones).
+	scanSvc := scans.NewService(pool, scans.Config{Available: []string{opengrep.Name}})
+	findingSvc := findings.NewService(pool)
+	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc, uploadSvc, scanSvc, findingSvc), authSvc,
 		httpapi.RouterConfig{TrustedProxies: cfg.TrustedProxies, Projects: projectSvc, MaxUploadBytes: cfg.Uploads.MaxArchiveBytes})
 	if err != nil {
 		return err

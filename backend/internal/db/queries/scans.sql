@@ -119,6 +119,8 @@ SELECT EXISTS (
 -- Records a job's outcome while the claim still holds.
 -- name: FinishScanJob :execrows
 UPDATE scan_jobs SET status = @status, fail_reason = sqlc.narg(fail_reason), findings = sqlc.narg(findings),
+    files_scanned = sqlc.narg(files_scanned), files_skipped = sqlc.narg(files_skipped),
+    files_errored = sqlc.narg(files_errored),
     started_at = NULL, finished_at = sqlc.arg(now)::timestamptz
 WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
 

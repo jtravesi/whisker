@@ -1,0 +1,32 @@
+rules:
+  - id: js-code-injection-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Code is evaluated from a value that is not a constant. If the value
+      comes from the user, an attacker can run their own code. Parse data
+      with JSON.parse or map inputs to fixed functions instead.
+    metadata:
+      title: Code evaluated from a variable
+      cwe: [CWE-95]
+      owasp: "A05:2025"
+      vuln_class: code-injection
+      sink_type: code-eval
+      verifier: oob
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: eval($CODE)
+          - pattern: new Function(..., $CODE)
+          - pattern: Function(..., $CODE)
+          - pattern: $VM.runInNewContext($CODE, ...)
+          - pattern: $VM.runInThisContext($CODE, ...)
+          - pattern: setTimeout($A + $B, ...)
+          - pattern: setTimeout(`...${$X}...`, ...)
+          - pattern: setInterval($A + $B, ...)
+          - pattern: setInterval(`...${$X}...`, ...)
+      - pattern-not: $F("...", ...)
+      - pattern-not: $F(..., "...")
+      - pattern-not: new Function(..., "...")

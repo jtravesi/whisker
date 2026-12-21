@@ -1,0 +1,24 @@
+rules:
+  - id: py-xxe-parser
+    languages: [python]
+    severity: ERROR
+    message: >-
+      An XML parser is set up to resolve external entities. A document from
+      an attacker can then read local files or make requests from the server.
+      Turn entity resolution off, or use defusedxml.
+    metadata:
+      title: XML parser resolves external entities
+      cwe: [CWE-611]
+      owasp: "A02:2025"
+      vuln_class: xxe
+      sink_type: xml-parser
+      verifier: oob
+      confidence: high
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:L"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:L/SC:N/SI:N/SA:N"
+    pattern-either:
+      - pattern: $ETREE.XMLParser(..., resolve_entities=True, ...)
+      - pattern: $ETREE.XMLParser(..., no_network=False, ...)
+      - pattern: $PARSER.setFeature($SAX.feature_external_ges, True)
+      - pattern: $PARSER.setFeature($SAX.feature_external_pes, True)
+      - pattern: $PARSER.setFeature("http://xml.org/sax/features/external-general-entities", True)

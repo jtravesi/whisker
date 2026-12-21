@@ -195,3 +195,13 @@ func details(t *testing.T, e sqlc.AuditLog) map[string]any {
 func sqlGetUploadScanState(project, upload uuid.UUID) sqlc.GetUploadScanStateParams {
 	return sqlc.GetUploadScanStateParams{ProjectID: project, ID: upload}
 }
+
+// countFindings counts the findings stored for a scan.
+func (f *fixture) countFindings(scan uuid.UUID) int64 {
+	f.t.Helper()
+	n, err := f.q.CountScanFindings(f.ctx, sqlc.CountScanFindingsParams{ProjectID: f.project, ScanID: scan})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}

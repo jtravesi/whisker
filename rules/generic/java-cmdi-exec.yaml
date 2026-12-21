@@ -1,0 +1,32 @@
+rules:
+  - id: java-cmdi-exec
+    languages: [java]
+    severity: ERROR
+    message: >-
+      An OS command is built from a value that is not a constant, or run
+      through a shell. If any part comes from the user, an attacker can run
+      their own commands. Pass a fixed program and an argument array, with no
+      shell.
+    metadata:
+      title: OS command built from a variable
+      cwe: [CWE-78]
+      owasp: "A05:2025"
+      vuln_class: cmdi
+      sink_type: os-command
+      verifier: oob
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    pattern-either:
+      - patterns:
+          - pattern: Runtime.getRuntime().exec($CMD, ...)
+          - pattern-not: Runtime.getRuntime().exec("...", ...)
+          - pattern-not: Runtime.getRuntime().exec(new String[] {"...", ...}, ...)
+      - patterns:
+          - pattern-either:
+              - pattern: new ProcessBuilder("$SHELL", "-c", $CMD, ...)
+              - pattern: new ProcessBuilder("$SHELL", "/c", $CMD, ...)
+          - pattern-not: new ProcessBuilder("$SHELL", $FLAG, "...", ...)
+          - metavariable-regex:
+              metavariable: $SHELL
+              regex: ^(sh|bash|zsh|/bin/sh|/bin/bash|cmd|cmd\.exe|powershell)$

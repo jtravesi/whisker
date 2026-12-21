@@ -16,7 +16,6 @@ import (
 const (
 	maxJSONResponse = 1 << 20
 	maxErrorBody    = 4 << 10
-	maxLogsResponse = 8 << 20
 )
 
 // APIError is a non-2xx answer from the Engine API or the proxy.
@@ -179,15 +178,30 @@ func (c *Client) Inspect(ctx context.Context, id string) (ContainerInfo, error) 
 	return out, err
 }
 
-// Logs returns the container's stdout and stderr, each capped.
-func (c *Client) Logs(ctx context.Context, id string, maxStdout, maxStderr int) (Output, error) {
+// Logs returns the container's stdout and stderr, each capped. At most
+// maxRead bytes of the log stream are read (the daemon's log file size
+// bounds it already): a longer stream is cut and both streams are marked
+// truncated.
+func (c *Client) Logs(ctx context.Context, id string, maxStdout, maxStderr int, maxRead int64) (Output, error) {
 	resp, err := c.do(ctx, http.MethodGet, v("/containers/"+url.PathEscape(id)+"/logs"),
 		url.Values{"stdout": {"1"}, "stderr": {"1"}}, nil)
 	if err != nil {
 		return Output{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	return Demux(io.LimitReader(resp.Body, maxLogsResponse), maxStdout, maxStderr)
+	lr := &io.LimitedReader{R: resp.Body, N: maxRead}
+	out, err := Demux(lr, maxStdout, maxStderr)
+	if err != nil && lr.N == 0 {
+		out.StdoutTruncated, out.StderrTruncated = true, true
+		return out, nil
+	}
+	if err == nil && lr.N == 0 {
+		// Exactly at the limit: anything after it was not read.
+		if n, _ := resp.Body.Read(make([]byte, 1)); n > 0 {
+			out.StdoutTruncated, out.StderrTruncated = true, true
+		}
+	}
+	return out, err
 }
 
 // Remove force-removes a container. A container that is already gone is

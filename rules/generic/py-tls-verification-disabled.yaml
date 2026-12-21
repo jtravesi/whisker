@@ -1,0 +1,25 @@
+rules:
+  - id: py-tls-verification-disabled
+    languages: [python]
+    severity: ERROR
+    message: >-
+      TLS certificate verification is turned off. Anyone on the network path
+      can impersonate the server and read or change the traffic. Keep
+      verification on and pass a CA bundle if the server uses a private CA.
+    metadata:
+      title: TLS certificate verification disabled
+      cwe: [CWE-295]
+      owasp: "A07:2025"
+      vuln_class: tls-verification
+      sink_type: tls-config
+      verifier: none
+      confidence: high
+      cvss_v3_1: "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      cvss_v4_0: "CVSS:4.0/AV:A/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+    pattern-either:
+      - pattern: requests.$FN(..., verify=False, ...)
+      - pattern: httpx.$FN(..., verify=False, ...)
+      - pattern: $SESSION.verify = False
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: $CTX.check_hostname = False
+      - pattern: $CTX.verify_mode = ssl.CERT_NONE

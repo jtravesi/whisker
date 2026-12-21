@@ -1,0 +1,32 @@
+rules:
+  - id: php-sqli-request
+    languages: [php]
+    severity: ERROR
+    message: >-
+      A SQL query includes request data directly. An attacker can change the
+      query. Use prepared statements with bound parameters (PDO or mysqli).
+    metadata:
+      title: SQL query built from request data
+      cwe: [CWE-89]
+      owasp: "A05:2025"
+      vuln_class: sqli
+      sink_type: sql-query
+      verifier: sqlmap
+      confidence: high
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: mysqli_query($CONN, <... $SG[$K] ...>, ...)
+          - pattern: mysql_query(<... $SG[$K] ...>, ...)
+          - pattern: pg_query($CONN, <... $SG[$K] ...>)
+          - pattern: $DB->query(<... $SG[$K] ...>, ...)
+          - pattern: $DB->exec(<... $SG[$K] ...>)
+          - pattern: $DB->prepare(<... $SG[$K] ...>, ...)
+          - pattern: $DB->rawQuery(<... $SG[$K] ...>, ...)
+          - pattern: DB::raw(<... $SG[$K] ...>)
+          - pattern: DB::select(<... $SG[$K] ...>, ...)
+          - pattern: DB::statement(<... $SG[$K] ...>, ...)
+      - metavariable-regex:
+          metavariable: $SG
+          regex: ^\$_(GET|POST|REQUEST|COOKIE)$

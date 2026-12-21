@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,9 +38,14 @@ const (
 	User = "65532:65532"
 	// jobPids is the default pids limit.
 	jobPids = 64
-	// logMaxSize bounds the output the daemon keeps per job.
-	logMaxSize = "1m"
-	// CallTimeout bounds every Docker call except waiting for a job.
+	// DefaultLogMaxBytes bounds the output the daemon keeps per job unless
+	// the spec asks for more.
+	DefaultLogMaxBytes = 1 << 20
+	// logReadMargin covers the last log entry, written past max-size
+	// before the daemon rotates the file.
+	logReadMargin = 64 << 10
+	// CallTimeout bounds every Docker call except waiting for a job and
+	// reading its log, which also gets a second per MiB it may hold.
 	CallTimeout = 30 * time.Second
 	// Default output caps.
 	defaultMaxStdout = 64 << 10
@@ -78,6 +84,11 @@ type Spec struct {
 	Limits     Limits
 	// Output caps; 64 KiB each by default.
 	MaxStdout, MaxStderr int
+	// LogMaxBytes is the size of the log file the daemon keeps for the
+	// job, 1 MiB by default. The daemon stores output JSON-encoded, so it
+	// should be a few times MaxStdout+MaxStderr. Output past it is
+	// rotated away from the start: a tool must detect a missing start.
+	LogMaxBytes int64
 }
 
 // Result is what a job left behind.
@@ -95,7 +106,7 @@ type Engine interface {
 	Wait(ctx context.Context, id string) (int64, error)
 	Kill(ctx context.Context, id string) error
 	Inspect(ctx context.Context, id string) (docker.ContainerInfo, error)
-	Logs(ctx context.Context, id string, maxStdout, maxStderr int) (docker.Output, error)
+	Logs(ctx context.Context, id string, maxStdout, maxStderr int, maxRead int64) (docker.Output, error)
 	Remove(ctx context.Context, id string) error
 	ListContainers(ctx context.Context, stack string) ([]docker.ContainerSummary, error)
 	CreateVolume(ctx context.Context, spec docker.VolumeCreate) error
@@ -140,6 +151,14 @@ func call0(ctx context.Context, fn func(context.Context) error) error {
 	return err
 }
 
+// logMaxBytes is the spec's log file size, or the default.
+func logMaxBytes(spec Spec) int64 {
+	if spec.LogMaxBytes > 0 {
+		return spec.LogMaxBytes
+	}
+	return DefaultLogMaxBytes
+}
+
 // ContainerSpec builds the create request for spec, with the sandbox, for
 // the given stack.
 func ContainerSpec(stack string, spec Spec) docker.ContainerCreate {
@@ -179,7 +198,10 @@ func ContainerSpec(stack string, spec Spec) docker.ContainerCreate {
 			NanoCpus:       spec.Limits.NanoCPUs,
 			PidsLimit:      pids,
 			Mounts:         mounts,
-			LogConfig:      docker.LogConfig{Type: "json-file", Config: map[string]string{"max-size": logMaxSize, "max-file": "1"}},
+			LogConfig: docker.LogConfig{Type: "json-file", Config: map[string]string{
+				// In KiB, rounded up: the daemon's units are powers of 1024.
+				"max-size": strconv.FormatInt((logMaxBytes(spec)+1023)/1024, 10) + "k", "max-file": "1",
+			}},
 		},
 	}
 }
@@ -187,7 +209,8 @@ func ContainerSpec(stack string, spec Spec) docker.ContainerCreate {
 // Run runs one job to completion and removes its container. A job that
 // outlives its timeout is killed and reported as TimedOut. If ctx is
 // cancelled the job is killed and removed and ctx's error is returned.
-// Every Docker call but the wait is bounded by CallTimeout.
+// Every Docker call but the wait is bounded by CallTimeout (the log read
+// also by its size).
 func (r *Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 	if spec.Limits.Timeout <= 0 || spec.Limits.MemoryBytes <= 0 || spec.Limits.NanoCPUs <= 0 {
 		return Result{}, errors.New("job limits are required")
@@ -251,7 +274,12 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 	if res.TimedOut {
 		res.ExitCode = info.State.ExitCode
 	}
-	out, err := call(ctx, func(cctx context.Context) (docker.Output, error) { return r.engine.Logs(cctx, id, maxOut, maxErr) })
+	maxRead := (logMaxBytes(spec)+1023)/1024*1024 + logReadMargin
+	// The daemon decodes the log file and streams it through the proxy:
+	// allow at least 1 MiB/s on top of the usual call timeout.
+	lctx, lcancel := context.WithTimeout(ctx, CallTimeout+time.Duration(maxRead>>20)*time.Second)
+	out, err := r.engine.Logs(lctx, id, maxOut, maxErr, maxRead)
+	lcancel()
 	if err != nil {
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()

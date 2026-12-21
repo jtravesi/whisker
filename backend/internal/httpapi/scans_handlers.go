@@ -94,6 +94,13 @@ func toScan(s scans.Scan) Scan {
 		if j.Findings != nil {
 			job.Findings = new(int64(*j.Findings))
 		}
+		if j.Files != nil {
+			job.Files = &struct {
+				Errors  int64 `json:"errors"`
+				Scanned int64 `json:"scanned"`
+				Skipped int64 `json:"skipped"`
+			}{Errors: int64(j.Files.Errored), Scanned: int64(j.Files.Scanned), Skipped: int64(j.Files.Skipped)}
+		}
 		out.Jobs = append(out.Jobs, job)
 	}
 	return out

@@ -376,6 +376,10 @@ func TestJobsDefaults(t *testing.T) {
 		ProxyURL: "http://docker-proxy:2375", UploadsVolume: "whisker_uploads",
 		Extract:         Extract{Image: "whisker-backend:local", Timeout: 10 * time.Minute, MemoryBytes: 512 << 20, NanoCPUs: 1e9, Concurrency: 2},
 		ScanConcurrency: 2,
+		Opengrep: Opengrep{
+			Image: "whisker-opengrep:local", Timeout: 30 * time.Minute, MemoryBytes: 2048 << 20, NanoCPUs: 2e9,
+			MaxOutputBytes: 32 << 20, FileTimeout: 30 * time.Second, MaxFileBytes: 1 << 20,
+		},
 	}
 	if j != want {
 		t.Fatalf("got %+v", j)
@@ -384,14 +388,21 @@ func TestJobsDefaults(t *testing.T) {
 
 func TestJobsInvalid(t *testing.T) {
 	cases := map[string]string{
-		"DOCKER_PROXY_URL":    "unix:///var/run/docker.sock",
-		"UPLOADS_VOLUME":      "../x",
-		"EXTRACT_IMAGE":       "bad image",
-		"EXTRACT_TIMEOUT":     "3h",
-		"EXTRACT_MEMORY_MB":   "7",
-		"EXTRACT_CPUS":        "5",
-		"EXTRACT_CONCURRENCY": "100",
-		"SCAN_CONCURRENCY":    "17",
+		"DOCKER_PROXY_URL":       "unix:///var/run/docker.sock",
+		"UPLOADS_VOLUME":         "../x",
+		"EXTRACT_IMAGE":          "bad image",
+		"EXTRACT_TIMEOUT":        "3h",
+		"EXTRACT_MEMORY_MB":      "7",
+		"EXTRACT_CPUS":           "5",
+		"EXTRACT_CONCURRENCY":    "100",
+		"SCAN_CONCURRENCY":       "17",
+		"OPENGREP_IMAGE":         "bad image",
+		"OPENGREP_TIMEOUT":       "7h",
+		"OPENGREP_MEMORY_MB":     "100",
+		"OPENGREP_CPUS":          "9",
+		"OPENGREP_MAX_OUTPUT_MB": "65",
+		"OPENGREP_FILE_TIMEOUT":  "11m",
+		"OPENGREP_MAX_FILE_KB":   "8",
 	}
 	for key, val := range cases {
 		_, err := LoadJobs(env(map[string]string{key: val}))
@@ -413,7 +424,7 @@ func TestProxyConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.Listen != ":2375" || p.Socket != "/var/run/docker.sock" || p.UploadsVolume != "whisker_uploads" || len(p.Images) != 2 ||
-		p.MaxMemory != 8192<<20 || p.MaxNanoCPUs != 4e9 || p.MaxPids != 1024 {
+		p.MaxMemory != 8192<<20 || p.MaxNanoCPUs != 4e9 || p.MaxPids != 1024 || p.MaxLogBytes != 512<<20 {
 		t.Fatalf("got %+v", p)
 	}
 	for key, val := range map[string]string{

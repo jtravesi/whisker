@@ -117,6 +117,14 @@ services:
       EXTRACT_CONCURRENCY: ${EXTRACT_CONCURRENCY:-2}
       SCAN_CONCURRENCY: ${SCAN_CONCURRENCY:-2}
       CODE_RETENTION_DAYS: ${CODE_RETENTION_DAYS:-30}
+      # Opengrep tool jobs (F-004). The image is built by `make up`.
+      OPENGREP_IMAGE: whisker-opengrep:local
+      OPENGREP_TIMEOUT: ${OPENGREP_TIMEOUT:-30m}
+      OPENGREP_MEMORY_MB: ${OPENGREP_MEMORY_MB:-2048}
+      OPENGREP_CPUS: ${OPENGREP_CPUS:-2}
+      OPENGREP_MAX_OUTPUT_MB: ${OPENGREP_MAX_OUTPUT_MB:-32}
+      OPENGREP_FILE_TIMEOUT: ${OPENGREP_FILE_TIMEOUT:-30s}
+      OPENGREP_MAX_FILE_KB: ${OPENGREP_MAX_FILE_KB:-1024}
     volumes:
       - uploads:/var/lib/whisker/uploads
     networks: [backend, docker]
@@ -127,7 +135,10 @@ services:
       docker-proxy: {condition: service_started}
     deploy:
       resources:
-        limits: {cpus: "1", memory: 256m, pids: 128}
+        # Each finished tool job holds its output (OPENGREP_MAX_OUTPUT_MB)
+        # while it is parsed: the worker refuses to start if this limit is
+        # below SCAN_CONCURRENCY x 4 x that + 64 MiB.
+        limits: {cpus: "1", memory: 768m, pids: 128}
     restart: unless-stopped
 
   # The only service with the Docker socket (SEC-12). It forwards the few
@@ -143,7 +154,8 @@ services:
     user: "0:0"
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      DOCKER_PROXY_IMAGES: whisker-backend:local
+      DOCKER_PROXY_IMAGES: whisker-backend:local,whisker-opengrep:local
+      DOCKER_PROXY_MAX_LOG_MB: ${DOCKER_PROXY_MAX_LOG_MB:-512}
       DOCKER_PROXY_UPLOADS_VOLUME: *uploads-volume
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
@@ -158,6 +170,18 @@ services:
       resources:
         limits: {cpus: "0.5", memory: 64m, pids: 64}
     restart: unless-stopped
+
+  # Build only: the Opengrep tool image, with the project's rules in it.
+  # Its containers are started by the worker through docker-proxy, never by
+  # compose (the profile keeps `up` from running it).
+  opengrep-image:
+    build:
+      context: ./tools/opengrep
+      additional_contexts:
+        rules: ./rules
+    image: whisker-opengrep:local
+    pull_policy: never
+    profiles: [tools]
 
   # SPA + reverse proxy to the api. The only published port of the stack.
   web:

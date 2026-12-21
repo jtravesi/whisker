@@ -1,0 +1,29 @@
+rules:
+  - id: java-unsafe-deserialization
+    languages: [java]
+    severity: ERROR
+    message: >-
+      Objects are read with Java serialisation (ObjectInputStream or
+      XMLDecoder). Reading data an attacker controls this way can run their
+      code through gadget classes. Use a data format such as JSON, or an
+      ObjectInputFilter that allows only expected classes.
+    metadata:
+      title: Unsafe deserialisation
+      cwe: [CWE-502]
+      owasp: "A08:2025"
+      vuln_class: deserialization
+      sink_type: deserializer
+      verifier: none
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: (ObjectInputStream $IN).readObject()
+          - pattern: (ObjectInputStream $IN).readUnshared()
+          - pattern: new ObjectInputStream(...).readObject()
+          - pattern: (java.beans.XMLDecoder $D).readObject()
+          - pattern: (XMLDecoder $D).readObject()
+      - pattern-not-inside: |
+          $IN.setObjectInputFilter(...);
+          ...

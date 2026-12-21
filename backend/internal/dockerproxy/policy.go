@@ -15,6 +15,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 
 	"github.com/jtravesi/whisker/backend/internal/docker"
 )
@@ -34,6 +35,8 @@ type Policy struct {
 	MaxMemory   int64
 	MaxNanoCPUs int64
 	MaxPids     int64
+	// MaxLogBytes bounds the log file the daemon keeps per job.
+	MaxLogBytes int64
 }
 
 // maxCreateBody bounds a create request body.
@@ -105,7 +108,7 @@ func (p Policy) CheckCreate(c docker.ContainerCreate) error {
 	case h.PidsLimit <= 0 || h.PidsLimit > p.MaxPids:
 		return errors.New("pids limit is missing or too high")
 	}
-	if err := checkLogConfig(h.LogConfig); err != nil {
+	if err := checkLogConfig(h.LogConfig, p.MaxLogBytes); err != nil {
 		return err
 	}
 	for _, m := range h.Mounts {
@@ -116,22 +119,54 @@ func (p Policy) CheckCreate(c docker.ContainerCreate) error {
 	return nil
 }
 
-func checkLogConfig(l docker.LogConfig) error {
+func checkLogConfig(l docker.LogConfig, maxBytes int64) error {
 	if l.Type != "json-file" {
 		return errors.New("log driver must be json-file")
 	}
-	if !logMaxSize.MatchString(l.Config["max-size"]) {
+	size, ok := logSize(l.Config["max-size"])
+	if !ok {
 		return errors.New("log max-size is missing or invalid")
 	}
+	files := int64(1)
 	for k, v := range l.Config {
 		switch {
 		case k == "max-size":
 		case k == "max-file" && logMaxFile.MatchString(v):
+			files, _ = strconv.ParseInt(v, 10, 64)
 		default:
 			return errors.New("log option is not allowed")
 		}
 	}
+	// The daemon keeps up to max-file files of max-size each.
+	if size > maxBytes/files {
+		return errors.New("log max-size is too high")
+	}
 	return nil
+}
+
+// logSize parses a json-file max-size: a number with an optional k, m or g
+// suffix, in powers of 1024 as the daemon reads them.
+func logSize(s string) (int64, bool) {
+	if !logMaxSize.MatchString(s) {
+		return 0, false
+	}
+	unit := int64(1)
+	switch s[len(s)-1] {
+	case 'k':
+		unit = 1 << 10
+	case 'm':
+		unit = 1 << 20
+	case 'g':
+		unit = 1 << 30
+	}
+	if unit > 1 {
+		s = s[:len(s)-1]
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n * unit, true
 }
 
 func (p Policy) checkMount(m docker.Mount) error {

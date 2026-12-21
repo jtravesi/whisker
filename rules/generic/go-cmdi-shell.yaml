@@ -1,0 +1,30 @@
+rules:
+  - id: go-cmdi-shell
+    languages: [go]
+    severity: ERROR
+    message: >-
+      A command is run through a shell with a value that is not a constant.
+      If any part comes from the user, an attacker can run their own
+      commands. Call the program directly with separate arguments.
+    metadata:
+      title: OS command run through a shell with a variable
+      cwe: [CWE-78]
+      owasp: "A05:2025"
+      vuln_class: cmdi
+      sink_type: os-command
+      verifier: oob
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: exec.Command("$SHELL", "$FLAG", $CMD, ...)
+          - pattern: exec.CommandContext($CTX, "$SHELL", "$FLAG", $CMD, ...)
+      - pattern-not: exec.Command("$SHELL", "$FLAG", "...", ...)
+      - pattern-not: exec.CommandContext($CTX, "$SHELL", "$FLAG", "...", ...)
+      - metavariable-regex:
+          metavariable: $SHELL
+          regex: ^(sh|bash|zsh|/bin/sh|/bin/bash|cmd|cmd\.exe|powershell)$
+      - metavariable-regex:
+          metavariable: $FLAG
+          regex: ^(-c|/c|-Command)$

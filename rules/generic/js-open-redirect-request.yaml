@@ -1,0 +1,27 @@
+rules:
+  - id: js-open-redirect-request
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The response redirects to a location taken from request data. An
+      attacker can send users to a site of their choice through a trusted
+      link. Redirect only to relative paths or to an allow-list of hosts.
+    metadata:
+      title: Redirect to a location from request data
+      cwe: [CWE-601]
+      owasp: "A01:2025"
+      vuln_class: open-redirect
+      sink_type: redirect
+      verifier: canary-redirect
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N"
+    patterns:
+      - pattern-either:
+          - pattern: $RES.redirect(<... req.$SRC ...>)
+          - pattern: $RES.redirect(<... request.$SRC ...>)
+          - pattern: $RES.redirect($CODE, <... req.$SRC ...>)
+          - pattern: $RES.redirect($CODE, <... request.$SRC ...>)
+      - metavariable-regex:
+          metavariable: $SRC
+          regex: ^(query|params|body|cookies|headers)$

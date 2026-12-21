@@ -11,12 +11,13 @@ COMPOSE := docker compose
 CHECK   := docker compose -f docker-compose.check.yml
 E2E     := docker compose -f docker-compose.e2e.yml
 
-.PHONY: help up down logs ps gen check check-backend check-web test-targets secret-key e2e
+.PHONY: help up down logs ps gen check check-backend check-rules check-web test-targets secret-key e2e
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 up: .env ## Build and start the stack
+	$(COMPOSE) build opengrep-image
 	$(COMPOSE) up -d --build
 
 down: ## Stop the stack (data volumes are kept)
@@ -47,9 +48,19 @@ check-backend:
 	$(CHECK) run --rm golangci-lint || status=1; \
 	echo "==> go test"; \
 	$(CHECK) run --rm backend-dev go test -race -count=1 ./... || status=1; \
+	echo "==> opengrep rules"; \
+	$(MAKE) --no-print-directory check-rules || status=1; \
 	$(CHECK) down --remove-orphans >/dev/null 2>&1; \
 	if [ $$status -ne 0 ]; then echo "check-backend: FAILED" >&2; else echo "check-backend: OK"; fi; \
 	exit $$status
+
+# Runs the rule tests (`ruleid:` / `ok:` annotations) in the image the
+# worker uses, sandboxed like a scan job.
+check-rules:
+	@docker build -q --build-context rules=./rules -t whisker-opengrep:local tools/opengrep >/dev/null
+	@docker run --rm --read-only --network none --cap-drop ALL \
+		--security-opt no-new-privileges:true \
+		whisker-opengrep:local scan --test /rules
 
 # Same pattern as check-backend: every step runs, failure is reported at the end.
 check-web:
