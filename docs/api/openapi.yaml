@@ -13,6 +13,13 @@ info:
     no scope means any unrestricted session; `restricted` also admits sessions limited to
     MFA enrollment or password change; `admin` requires the Admin global role.
     State-changing requests also need the `X-CSRF-Token` header (SEC-24).
+
+
+    Project authorization (SEC-31): `project:viewer`, `project:analyst` and
+    `project:manager` require at least that role in the project named by the
+    `{projectId}` path parameter; admins pass every project check. Every path with
+    `{projectId}` declares one of them. A project the caller cannot see answers 404,
+    the same as one that does not exist.
   license:
     name: MIT
 paths:
@@ -430,6 +437,298 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /api/v1/projects:
+    get:
+      operationId: listProjects
+      summary: List the projects visible to the caller
+      description: Members see their projects; admins see every project.
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, archived, all]
+            default: active
+        - name: name
+          in: query
+          description: Exact project name, to resolve a name from a UI URL
+          schema:
+            $ref: "#/components/schemas/ProjectName"
+      responses:
+        "200":
+          description: Projects, sorted by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createProject
+      summary: Create a project
+      description: >
+        The caller becomes its first Manager. Only admins may set `first_manager_id`
+        to choose another active user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProjectRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/ProjectResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/projects/{projectId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: getProject
+      summary: Get a project
+      security:
+        - sessionCookie: ["project:viewer"]
+      responses:
+        "200":
+          $ref: "#/components/responses/ProjectResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateProject
+      summary: Change the name, description or settings of an active project
+      security:
+        - sessionCookie: ["project:manager"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/ProjectResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: deleteProject
+      summary: Permanently delete an archived project
+      description: >
+        Removes the project, its members and all its data. Audit log entries about the
+        project are kept.
+      security:
+        - sessionCookie: ["project:manager"]
+      parameters:
+        - name: confirm_name
+          in: query
+          required: true
+          description: Must equal the project name
+          schema:
+            $ref: "#/components/schemas/ProjectName"
+      responses:
+        "204":
+          description: Project deleted
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/projects/{projectId}/archive:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: archiveProject
+      summary: Archive a project (read-only until restored)
+      security:
+        - sessionCookie: ["project:manager"]
+      responses:
+        "200":
+          $ref: "#/components/responses/ProjectResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/projects/{projectId}/restore:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: restoreProject
+      summary: Restore an archived project
+      security:
+        - sessionCookie: ["project:manager"]
+      responses:
+        "200":
+          $ref: "#/components/responses/ProjectResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/projects/{projectId}/members:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectMembers
+      summary: List the members of a project
+      security:
+        - sessionCookie: ["project:viewer"]
+      responses:
+        "200":
+          description: Members, sorted by username
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectMemberList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: addProjectMember
+      summary: Add an active user to an active project
+      security:
+        - sessionCookie: ["project:manager"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddProjectMemberRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/ProjectMemberResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/projects/{projectId}/members/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/MemberUserId"
+    patch:
+      operationId: updateProjectMember
+      summary: Change a member's role
+      description: The last Manager cannot be given another role.
+      security:
+        - sessionCookie: ["project:manager"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectMemberRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/ProjectMemberResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: removeProjectMember
+      summary: Remove a member from a project
+      description: The last Manager cannot be removed.
+      security:
+        - sessionCookie: ["project:manager"]
+      responses:
+        "204":
+          description: Member removed
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/projects/{projectId}/member-candidates:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: searchMemberCandidates
+      summary: Search active users who are not members, to add them
+      description: >
+        Matches username or display name. Returns at most 10 users with only their
+        username and display name, plus how many match in total.
+      security:
+        - sessionCookie: ["project:manager"]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 64
+      responses:
+        "200":
+          description: Matching users, sorted by username
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberCandidateList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -669,6 +968,8 @@ components:
           type: string
         target:
           $ref: "#/components/schemas/UserRef"
+        project:
+          $ref: "#/components/schemas/ProjectRef"
         outcome:
           type: string
           enum: [success, failure]
@@ -696,6 +997,177 @@ components:
           type: integer
           format: int64
 
+    ProjectName:
+      type: string
+      pattern: "^[a-z0-9-]{3,64}$"
+
+    ProjectRole:
+      type: string
+      enum: [manager, analyst, viewer]
+
+    EffectiveProjectRole:
+      type: string
+      description: The caller's role; `admin` for an admin who is not a member
+      enum: [manager, analyst, viewer, admin]
+
+    ReportLanguage:
+      type: string
+      enum: [en, es]
+
+    CvssVersion:
+      type: string
+      enum: ["4.0", "3.1"]
+
+    Project:
+      type: object
+      required: [id, name, description, report_language, cvss_version, created_at, created_by, member_count, my_role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        report_language:
+          $ref: "#/components/schemas/ReportLanguage"
+        cvss_version:
+          $ref: "#/components/schemas/CvssVersion"
+        created_at:
+          type: string
+          format: date-time
+        created_by:
+          $ref: "#/components/schemas/UserRef"
+        archived_at:
+          type: string
+          format: date-time
+        member_count:
+          type: integer
+          format: int64
+        my_role:
+          $ref: "#/components/schemas/EffectiveProjectRole"
+
+    ProjectList:
+      type: object
+      required: [projects]
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/Project"
+
+    CreateProjectRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          $ref: "#/components/schemas/ProjectName"
+        description:
+          type: string
+          maxLength: 500
+        report_language:
+          $ref: "#/components/schemas/ReportLanguage"
+        cvss_version:
+          $ref: "#/components/schemas/CvssVersion"
+        first_manager_id:
+          type: string
+          format: uuid
+          description: Admins only; defaults to the caller
+
+    UpdateProjectRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name:
+          $ref: "#/components/schemas/ProjectName"
+        description:
+          type: string
+          maxLength: 500
+        report_language:
+          $ref: "#/components/schemas/ReportLanguage"
+        cvss_version:
+          $ref: "#/components/schemas/CvssVersion"
+
+    ProjectMember:
+      type: object
+      required: [user, role, status, added_at]
+      properties:
+        user:
+          $ref: "#/components/schemas/MemberUser"
+        role:
+          $ref: "#/components/schemas/ProjectRole"
+        status:
+          type: string
+          enum: [active, disabled]
+        added_at:
+          type: string
+          format: date-time
+
+    MemberUser:
+      type: object
+      required: [id, username, display_name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        display_name:
+          type: string
+
+    ProjectMemberList:
+      type: object
+      required: [members]
+      properties:
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectMember"
+
+    AddProjectMemberRequest:
+      type: object
+      required: [user_id, role]
+      additionalProperties: false
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        role:
+          $ref: "#/components/schemas/ProjectRole"
+
+    UpdateProjectMemberRequest:
+      type: object
+      required: [role]
+      additionalProperties: false
+      properties:
+        role:
+          $ref: "#/components/schemas/ProjectRole"
+
+    MemberCandidateList:
+      type: object
+      required: [users, total]
+      properties:
+        users:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberUser"
+        total:
+          type: integer
+          format: int64
+          description: Users matching the search, of which at most 10 are returned
+
+    ProjectRef:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
   parameters:
     UserId:
       name: id
@@ -705,7 +1177,34 @@ components:
         type: string
         format: uuid
 
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MemberUserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
   responses:
+    ProjectResponse:
+      description: The project
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Project"
+    ProjectMemberResponse:
+      description: The member
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ProjectMember"
     UserResponse:
       description: The account after the change
       content:
@@ -721,13 +1220,17 @@ components:
     Conflict:
       description: >
         The change conflicts with the current state. Codes: `username_taken`,
-        `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`.
+        `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`,
+        `not_archived`, `last_manager`, `already_member`.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     BadRequest:
-      description: Invalid request
+      description: >
+        Invalid request. Codes besides `invalid request`: `invalid_user` (the user does
+        not exist or is disabled), `confirm_mismatch` (the confirmation does not match
+        the project name).
       content:
         application/json:
           schema:

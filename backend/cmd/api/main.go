@@ -30,6 +30,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/httpapi"
 	"github.com/jtravesi/whisker/backend/internal/logging"
+	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/secrets"
 )
 
@@ -109,8 +110,9 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	if err := bootstrapAdmin(ctx, authSvc, cfg.Bootstrap, logger); err != nil {
 		return err
 	}
-	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool))), authSvc,
-		httpapi.RouterConfig{TrustedProxies: cfg.TrustedProxies})
+	projectSvc := projects.NewService(pool)
+	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc), authSvc,
+		httpapi.RouterConfig{TrustedProxies: cfg.TrustedProxies, Projects: projectSvc})
 	if err != nil {
 		return err
 	}
