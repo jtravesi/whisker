@@ -275,10 +275,11 @@ func (r *Runner) remove(ctx context.Context, id string) {
 	}
 }
 
-// Cleanup removes the stack's job containers created before olderThan
-// ago: leftovers of a worker that stopped mid-job. It returns how many it
-// removed.
-func (r *Runner) Cleanup(ctx context.Context, olderThan time.Duration) (int, error) {
+// Cleanup removes the stack's job containers of one kind created before
+// olderThan ago: leftovers of a worker that stopped mid-job. Each kind has
+// its own timeout, so each is cleaned up against its own age. It returns
+// how many it removed.
+func (r *Runner) Cleanup(ctx context.Context, kind string, olderThan time.Duration) (int, error) {
 	list, err := call(ctx, func(cctx context.Context) ([]docker.ContainerSummary, error) {
 		return r.engine.ListContainers(cctx, r.stack)
 	})
@@ -289,7 +290,7 @@ func (r *Runner) Cleanup(ctx context.Context, olderThan time.Duration) (int, err
 	removed := 0
 	var errs []error
 	for _, c := range list {
-		if !docker.Owned(c.Labels, r.stack) || c.Created > cutoff {
+		if !docker.Owned(c.Labels, r.stack) || c.Labels[docker.LabelJob] != kind || c.Created > cutoff {
 			continue
 		}
 		if err := call0(ctx, func(cctx context.Context) error { return r.engine.Remove(cctx, c.ID) }); err != nil {

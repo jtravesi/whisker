@@ -76,6 +76,19 @@ describe("audit labels", () => {
     );
   });
 
+  it("labels scan events with the scan number", () => {
+    const project = { id: "7a1c2b1e-0000-4000-8000-0000000000a1", name: "acme-webshop" };
+    expect(actionLabel({ action: "scan_launched", details: { number: 13 }, project })).toBe(
+      "Scan launched in acme-webshop: #13",
+    );
+    expect(actionLabel({ action: "scan_cancelled", details: { number: 13 }, project })).toBe(
+      "Scan cancelled in acme-webshop: #13",
+    );
+    expect(actionLabel({ action: "scan_cancelled", details: {}, project })).toBe(
+      "Scan cancelled in acme-webshop",
+    );
+  });
+
   it("shows audit times in UTC whatever offset the API uses", async () => {
     const { formatUtc } = await import("../features/users/format.ts");
     expect(formatUtc("2026-12-19T22:38:04+01:00")).toBe("2026-12-19 21:38:04");

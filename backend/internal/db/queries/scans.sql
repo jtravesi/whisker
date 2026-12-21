@@ -1,0 +1,141 @@
+-- F-004, F-011 partial. Callers have already checked the caller's role in
+-- the project (SEC-30, SEC-31); api queries are scoped by project_id.
+--
+-- Lock order, to keep transactions free of deadlocks: project, then upload,
+-- then scan, then its jobs. The claim locks a job and its scan together
+-- with SKIP LOCKED, so it never waits.
+
+-- Marks the upload as used by a scan. No row: the upload is not in the
+-- project, was rejected, its code was deleted, or a scan already uses it.
+-- name: MarkUploadScanned :one
+UPDATE code_uploads SET scan_launched_at = sqlc.arg(now)::timestamptz
+WHERE project_id = @project_id AND id = @id
+  AND scan_launched_at IS NULL AND status <> 'rejected' AND files_deleted_at IS NULL
+RETURNING file_name;
+
+-- Why MarkUploadScanned found nothing.
+-- name: GetUploadScanState :one
+SELECT status, (files_deleted_at IS NOT NULL)::bool AS files_deleted, (scan_launched_at IS NOT NULL)::bool AS scanned
+FROM code_uploads WHERE project_id = @project_id AND id = @id;
+
+-- Runs under the project lock, so numbers are unique and gapless.
+-- name: NextScanNumber :one
+SELECT (COALESCE(max(number), 0) + 1)::int FROM scans WHERE project_id = @project_id;
+
+-- name: CreateScan :one
+INSERT INTO scans (id, project_id, number, mode, upload_id, tools, launched_by, created_at)
+VALUES (@id, @project_id, @number, @mode, @upload_id, @tools::text[], @launched_by, sqlc.arg(now)::timestamptz)
+RETURNING *;
+
+-- name: CreateScanJob :exec
+INSERT INTO scan_jobs (scan_id, tool, created_at) VALUES (@scan_id, @tool, sqlc.arg(now)::timestamptz);
+
+-- name: GetScan :one
+SELECT sqlc.embed(s), lu.username AS launched_by_username, cu.username AS cancelled_by_username,
+    c.file_name AS upload_file_name, c.files_deleted_at AS upload_files_deleted_at
+FROM scans s
+JOIN users lu ON lu.id = s.launched_by
+LEFT JOIN users cu ON cu.id = s.cancelled_by
+JOIN code_uploads c ON c.id = s.upload_id
+WHERE s.project_id = @project_id AND s.id = @id;
+
+-- Newest first.
+-- name: ListScans :many
+SELECT sqlc.embed(s), lu.username AS launched_by_username, cu.username AS cancelled_by_username,
+    c.file_name AS upload_file_name, c.files_deleted_at AS upload_files_deleted_at
+FROM scans s
+JOIN users lu ON lu.id = s.launched_by
+LEFT JOIN users cu ON cu.id = s.cancelled_by
+JOIN code_uploads c ON c.id = s.upload_id
+WHERE s.project_id = @project_id
+ORDER BY s.number DESC
+LIMIT @lim OFFSET @off;
+
+-- name: CountScans :one
+SELECT count(*) FROM scans WHERE project_id = @project_id;
+
+-- The jobs of these scans, in the order their tools were chosen.
+-- name: ListScanJobs :many
+SELECT j.* FROM scan_jobs j
+JOIN scans s ON s.id = j.scan_id
+WHERE j.scan_id = ANY(@scan_ids::uuid[])
+ORDER BY j.scan_id, array_position(s.tools, j.tool);
+
+-- Locks a scan for a change of status.
+-- name: LockScan :one
+SELECT status FROM scans WHERE project_id = @project_id AND id = @id FOR UPDATE;
+
+-- Locks a scan from the worker, which has no project in hand.
+-- name: LockScanByID :one
+SELECT status FROM scans WHERE id = @id FOR UPDATE;
+
+-- name: CancelScan :execrows
+UPDATE scans SET status = 'cancelled', cancelled_by = @cancelled_by, finished_at = sqlc.arg(now)::timestamptz
+WHERE id = @id AND status IN ('queued', 'running');
+
+-- Stops the scan's unfinished jobs. Clearing started_at voids the running
+-- job's claim: its worker notices, kills the job and records nothing.
+-- name: CancelScanJobs :exec
+UPDATE scan_jobs SET status = 'cancelled', started_at = NULL, finished_at = sqlc.arg(now)::timestamptz
+WHERE scan_id = @scan_id AND status IN ('queued', 'running');
+
+-- The scan waiting for an upload that extraction rejected fails (F-004).
+-- name: FailScanForUpload :many
+UPDATE scans SET status = 'failed', fail_reason = 'upload_rejected', finished_at = sqlc.arg(now)::timestamptz
+WHERE upload_id = @upload_id AND status IN ('queued', 'running')
+RETURNING id;
+
+-- Finds the oldest job the worker can run: a queued one whose back-off has
+-- passed, or a running one whose lease expired (its worker stopped), of a
+-- scan still in progress whose code is extracted and present. The job and
+-- its scan are locked together; rows locked by others are skipped.
+-- name: FindScanJob :one
+SELECT j.id, j.scan_id, j.tool, s.project_id, s.upload_id
+FROM scan_jobs j
+JOIN scans s ON s.id = j.scan_id
+JOIN code_uploads c ON c.id = s.upload_id
+WHERE j.tool = ANY(@tools::text[])
+  AND s.status IN ('queued', 'running')
+  AND c.status = 'ready' AND c.files_deleted_at IS NULL
+  AND ((j.status = 'queued' AND (j.run_after IS NULL OR j.run_after <= sqlc.arg(now)::timestamptz))
+    OR (j.status = 'running' AND j.started_at < sqlc.arg(lease_expired_before)::timestamptz))
+ORDER BY j.created_at, j.id
+LIMIT 1
+FOR UPDATE OF j, s SKIP LOCKED;
+
+-- name: StartScanJob :exec
+UPDATE scan_jobs SET status = 'running', started_at = sqlc.arg(now)::timestamptz WHERE id = @id;
+
+-- name: StartScan :exec
+UPDATE scans SET status = 'running', started_at = COALESCE(started_at, sqlc.arg(now)::timestamptz)
+WHERE id = @id AND status IN ('queued', 'running');
+
+-- Whether the claim (id and its start time) still holds.
+-- name: ScanJobClaimed :one
+SELECT EXISTS (
+    SELECT 1 FROM scan_jobs WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz
+)::bool;
+
+-- Records a job's outcome while the claim still holds.
+-- name: FinishScanJob :execrows
+UPDATE scan_jobs SET status = @status, fail_reason = sqlc.narg(fail_reason), findings = sqlc.narg(findings),
+    started_at = NULL, finished_at = sqlc.arg(now)::timestamptz
+WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
+
+-- Puts a claimed job back in the queue (Docker outage, shutdown).
+-- name: RequeueScanJob :execrows
+UPDATE scan_jobs SET status = 'queued', started_at = NULL, run_after = sqlc.arg(after)::timestamptz
+WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
+
+-- Ends a running scan once none of its jobs is queued or running: failed
+-- if any job failed, done otherwise. Runs after LockScanByID.
+-- name: SettleScan :execrows
+UPDATE scans s SET
+    status = CASE WHEN f.failed THEN 'failed' ELSE 'done' END,
+    fail_reason = CASE WHEN f.failed THEN 'tool_failed' END,
+    finished_at = sqlc.arg(now)::timestamptz
+FROM (
+    SELECT EXISTS (SELECT 1 FROM scan_jobs WHERE scan_id = @id AND status = 'failed') AS failed
+) f
+WHERE s.id = @id AND s.status = 'running'
+  AND NOT EXISTS (SELECT 1 FROM scan_jobs WHERE scan_id = @id AND status IN ('queued', 'running'));

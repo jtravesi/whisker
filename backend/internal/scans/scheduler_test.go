@@ -1,0 +1,485 @@
+package scans
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/jtravesi/whisker/backend/internal/docker"
+	"github.com/jtravesi/whisker/backend/internal/jobs"
+)
+
+// fakeTool is a scan tool whose Parse reads the finding count from stdout
+// ("findings=N") and treats any exit code but 0 as an error.
+type fakeTool struct {
+	name    string
+	timeout time.Duration
+	// writable asks for a writable mount, which the scheduler must refuse.
+	writable bool
+}
+
+func (t fakeTool) Name() string           { return t.name }
+func (t fakeTool) Timeout() time.Duration { return t.timeout }
+
+func (t fakeTool) Spec(job ToolJob) jobs.Spec {
+	return jobs.Spec{
+		Kind:   "spoofed",
+		Image:  "tool:1",
+		Cmd:    []string{"scan", CodePath},
+		Mounts: []jobs.Mount{{Volume: job.CodeVolume, Target: CodePath, ReadOnly: !t.writable}},
+		Labels: map[string]string{docker.LabelScanJob: "spoofed", "tool": t.name},
+		Limits: jobs.Limits{NanoCPUs: 1e9, MemoryBytes: 256 << 20, Timeout: 10 * t.timeout},
+	}
+}
+
+func (t fakeTool) Parse(_ context.Context, _ ToolJob, res jobs.Result) (Outcome, error) {
+	if res.ExitCode != 0 {
+		return Outcome{}, fmt.Errorf("exit code %d", res.ExitCode)
+	}
+	out := strings.TrimSpace(string(res.Stdout))
+	if out == "huge" {
+		return Outcome{}, ErrOutputTooLarge
+	}
+	var n int
+	if _, err := fmt.Sscanf(out, "findings=%d", &n); err != nil {
+		return Outcome{}, fmt.Errorf("bad output: %w", err)
+	}
+	return Outcome{Findings: n}, nil
+}
+
+type fakeSandbox struct {
+	mu   sync.Mutex
+	run  func(ctx context.Context, spec jobs.Spec) (jobs.Result, error)
+	runs []jobs.Spec
+	// leftovers are containers per scan job id, as RemoveJobs sees them.
+	leftovers map[string]int
+	removed   []string
+	cleanups  map[string]time.Duration
+}
+
+func newSandbox() *fakeSandbox {
+	return &fakeSandbox{leftovers: map[string]int{}, cleanups: map[string]time.Duration{}}
+}
+
+func (s *fakeSandbox) Run(ctx context.Context, spec jobs.Spec) (jobs.Result, error) {
+	s.mu.Lock()
+	s.runs = append(s.runs, spec)
+	fn := s.run
+	s.mu.Unlock()
+	return fn(ctx, spec)
+}
+
+func (s *fakeSandbox) RemoveJobs(_ context.Context, key, value string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if key != docker.LabelScanJob {
+		return 0, errors.New("unexpected label")
+	}
+	s.removed = append(s.removed, value)
+	n := s.leftovers[value]
+	delete(s.leftovers, value)
+	return n, nil
+}
+
+func (s *fakeSandbox) Cleanup(_ context.Context, kind string, olderThan time.Duration) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cleanups[kind] = olderThan
+	return 1, nil
+}
+
+func (s *fakeSandbox) returns(res jobs.Result, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.run = func(context.Context, jobs.Spec) (jobs.Result, error) { return res, err }
+}
+
+func stdout(s string) jobs.Result { return jobs.Result{Output: docker.Output{Stdout: []byte(s)}} }
+
+type schedFixture struct {
+	*fixture
+	box   *fakeSandbox
+	sched *Scheduler
+}
+
+func newSchedFixture(t *testing.T, tools ...Tool) *schedFixture {
+	t.Helper()
+	f := newFixture(t)
+	if tools == nil {
+		tools = []Tool{fakeTool{name: "opengrep", timeout: 30 * time.Minute}, fakeTool{name: "trivy-sca", timeout: 10 * time.Minute}}
+	}
+	box := newSandbox()
+	sched, err := NewScheduler(f.pool, box, tools, SchedulerConfig{Concurrency: 2}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched.now = func() time.Time { return f.clock }
+	sched.watchEvery = 10 * time.Millisecond
+	return &schedFixture{fixture: f, box: box, sched: sched}
+}
+
+func (f *schedFixture) claim() ToolJob {
+	f.t.Helper()
+	j, ok, err := f.sched.Claim(f.ctx)
+	if err != nil || !ok {
+		f.t.Fatalf("claim: %v %v", ok, err)
+	}
+	return j
+}
+
+func (f *schedFixture) noClaim() {
+	f.t.Helper()
+	if j, ok, err := f.sched.Claim(f.ctx); err != nil || ok {
+		f.t.Fatalf("unexpected claim: %+v %v", j, err)
+	}
+}
+
+func TestNewSchedulerValidatesTools(t *testing.T) {
+	pool := newFixture(t).pool
+	for name, tools := range map[string][]Tool{
+		"bad name":        {fakeTool{name: "Open Grep", timeout: time.Minute}},
+		"extraction kind": {fakeTool{name: "extract", timeout: time.Minute}},
+		"duplicate":       {fakeTool{name: "opengrep", timeout: time.Minute}, fakeTool{name: "opengrep", timeout: time.Minute}},
+		"no timeout":      {fakeTool{name: "opengrep"}},
+	} {
+		if _, err := NewScheduler(pool, newSandbox(), tools, SchedulerConfig{}, slog.New(slog.DiscardHandler)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestClaimWaitsForExtractedCode(t *testing.T) {
+	f := newSchedFixture(t, fakeTool{name: "opengrep", timeout: 30 * time.Minute})
+	upload := f.upload(f.project, "uploaded")
+	s := f.launch(upload, "opengrep", "trivy-sca")
+	f.noClaim()
+	f.setUpload(upload, "extracting")
+	f.noClaim()
+	f.setUpload(upload, "ready")
+
+	j := f.claim()
+	if j.ScanID != s.ID || j.Tool != "opengrep" || j.UploadID != upload || j.ProjectID != f.project ||
+		j.CodeVolume != docker.CodeVolumeName(upload) || !j.StartedAt.Equal(f.clock) {
+		t.Fatalf("job: %+v", j)
+	}
+	got := f.get(s.ID)
+	if got.Status != StatusRunning || got.StartedAt == nil || got.Jobs[0].Status != StatusRunning {
+		t.Fatalf("scan after the claim: %+v", got)
+	}
+	// trivy-sca is not registered here: its job is left alone.
+	f.noClaim()
+	if r := f.jobRow(s.ID, "trivy-sca"); r.Status != "queued" {
+		t.Errorf("unregistered tool's job: %+v", r)
+	}
+
+	// Code deleted under a queued job: never claimed.
+	other := f.upload(f.project, "ready")
+	s2 := f.launch(other, "opengrep")
+	f.setUpload(other, "deleted")
+	f.noClaim()
+	if r := f.jobRow(s2.ID, "opengrep"); r.Status != "queued" {
+		t.Errorf("job of deleted code: %+v", r)
+	}
+}
+
+func TestProcessOutcomes(t *testing.T) {
+	cases := map[string]struct {
+		res      jobs.Result
+		status   string
+		reason   string
+		findings int32
+	}{
+		"done":              {stdout("findings=3\n"), "done", "", 3},
+		"timeout":           {jobs.Result{TimedOut: true, ExitCode: 137}, "failed", JobFailTimeout, 0},
+		"out of memory":     {jobs.Result{OOMKilled: true, ExitCode: 137}, "failed", JobFailOutOfMemory, 0},
+		"output truncated":  {jobs.Result{Output: docker.Output{Stdout: []byte("findings=1"), StdoutTruncated: true}}, "failed", JobFailOutputTooLarge, 0},
+		"parse: too large":  {stdout("huge"), "failed", JobFailOutputTooLarge, 0},
+		"parse: bad exit":   {jobs.Result{ExitCode: 2}, "failed", JobFailToolError, 0},
+		"parse: bad output": {stdout("garbage"), "failed", JobFailToolError, 0},
+		"done, no findings": {stdout("findings=0"), "done", "", 0},
+		"negative findings": {stdout("findings=-1"), "failed", JobFailToolError, 0},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newSchedFixture(t)
+			s := f.launch(f.upload(f.project, "ready"), "opengrep")
+			f.box.returns(c.res, nil)
+			f.sched.Process(f.ctx, f.claim())
+
+			r := f.jobRow(s.ID, "opengrep")
+			if r.Status != c.status || r.StartedAt != nil || r.FinishedAt == nil {
+				t.Fatalf("job: %+v", r)
+			}
+			if c.reason != "" && (r.FailReason == nil || *r.FailReason != c.reason) {
+				t.Fatalf("reason: %v, want %s", r.FailReason, c.reason)
+			}
+			if c.status == "done" && (r.Findings == nil || *r.Findings != c.findings) {
+				t.Fatalf("findings: %v", r.Findings)
+			}
+			got := f.get(s.ID)
+			wantStatus, wantReason := StatusDone, ""
+			if c.status == "failed" {
+				wantStatus, wantReason = StatusFailed, FailToolFailed
+			}
+			if got.Status != wantStatus || got.FinishedAt == nil || (wantReason != "") != (got.FailReason != nil) ||
+				(got.FailReason != nil && *got.FailReason != wantReason) {
+				t.Fatalf("scan: %+v", got)
+			}
+		})
+	}
+}
+
+func TestSpecEnforcement(t *testing.T) {
+	f := newSchedFixture(t, fakeTool{name: "opengrep", timeout: 30 * time.Minute, writable: true})
+	s := f.launch(f.upload(f.project, "ready"), "opengrep")
+	f.box.returns(stdout("findings=0"), nil)
+	j := f.claim()
+	f.sched.Process(f.ctx, j)
+	if len(f.box.runs) != 1 {
+		t.Fatalf("runs: %d", len(f.box.runs))
+	}
+	spec := f.box.runs[0]
+	if spec.Kind != "opengrep" || spec.Labels[docker.LabelScanJob] != j.ID.String() || spec.Labels["tool"] != "opengrep" {
+		t.Errorf("kind and labels: %q %v", spec.Kind, spec.Labels)
+	}
+	for _, m := range spec.Mounts {
+		if !m.ReadOnly {
+			t.Errorf("writable mount: %+v", m)
+		}
+	}
+	if spec.Limits.Timeout != 30*time.Minute {
+		t.Errorf("timeout above the tool's: %v", spec.Limits.Timeout)
+	}
+	if f.get(s.ID).Status != StatusDone {
+		t.Error("scan not done")
+	}
+}
+
+func TestScanSettlesAfterItsLastJob(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.launch(f.upload(f.project, "ready"), "opengrep", "trivy-sca")
+	first, second := f.claim(), f.claim()
+	f.box.returns(stdout("findings=2"), nil)
+	f.sched.Process(f.ctx, first)
+	if got := f.get(s.ID); got.Status != StatusRunning || got.FinishedAt != nil {
+		t.Fatalf("scan settled with a job left: %+v", got)
+	}
+	f.box.returns(jobs.Result{ExitCode: 3}, nil)
+	f.sched.Process(f.ctx, second)
+	got := f.get(s.ID)
+	if got.Status != StatusFailed || got.FailReason == nil || *got.FailReason != FailToolFailed {
+		t.Fatalf("scan: %+v", got)
+	}
+	// The finished job's findings are kept.
+	if r := f.jobRow(s.ID, first.Tool); r.Status != "done" || r.Findings == nil || *r.Findings != 2 {
+		t.Errorf("finished job: %+v", r)
+	}
+}
+
+func TestConcurrentLastJobsSettleOnce(t *testing.T) {
+	for range 5 {
+		f := newSchedFixture(t)
+		s := f.launch(f.upload(f.project, "ready"), "opengrep", "trivy-sca")
+		a, b := f.claim(), f.claim()
+		f.box.returns(stdout("findings=1"), nil)
+		var wg sync.WaitGroup
+		wg.Go(func() { f.sched.Process(f.ctx, a) })
+		wg.Go(func() { f.sched.Process(f.ctx, b) })
+		wg.Wait()
+		if got := f.get(s.ID); got.Status != StatusDone || got.FinishedAt == nil {
+			t.Fatalf("scan after concurrent jobs: %+v", got)
+		}
+	}
+}
+
+func TestCancelStopsRunningJob(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.launch(f.upload(f.project, "ready"), "opengrep")
+	started := make(chan struct{})
+	var runErr error
+	f.box.run = func(ctx context.Context, _ jobs.Spec) (jobs.Result, error) {
+		close(started)
+		<-ctx.Done() // the runner kills and removes the container
+		runErr = ctx.Err()
+		return jobs.Result{}, ctx.Err()
+	}
+	j := f.claim()
+	done := make(chan struct{})
+	go func() {
+		f.sched.Process(f.ctx, j)
+		close(done)
+	}()
+	<-started
+	if _, err := f.svc.Cancel(f.ctx, f.analyst, f.project, s.ID, testMeta); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("job not stopped after cancel")
+	}
+	if !errors.Is(runErr, context.Canceled) {
+		t.Errorf("job context: %v", runErr)
+	}
+	got := f.get(s.ID)
+	if got.Status != StatusCancelled || got.Jobs[0].Status != StatusCancelled {
+		t.Fatalf("scan: %+v", got)
+	}
+	// Recording late is refused: the claim is gone.
+	f.sched.finish(f.ctx, f.sched.logger, j, "done", nil, new(int32(1)))
+	if r := f.jobRow(s.ID, "opengrep"); r.Status != "cancelled" || r.Findings != nil {
+		t.Errorf("late outcome overwrote the cancel: %+v", r)
+	}
+}
+
+func TestInfrastructureFailuresRequeue(t *testing.T) {
+	for name, err := range map[string]error{
+		"docker down": fmt.Errorf("create: %w", jobs.ErrDocker),
+		"refused":     fmt.Errorf("create: %w", jobs.ErrRefused),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSchedFixture(t)
+			s := f.launch(f.upload(f.project, "ready"), "opengrep")
+			f.box.returns(jobs.Result{}, err)
+			f.sched.Process(f.ctx, f.claim())
+			r := f.jobRow(s.ID, "opengrep")
+			if r.Status != "queued" || r.StartedAt != nil || r.RunAfter == nil || !r.RunAfter.Equal(f.clock.Add(time.Minute)) {
+				t.Fatalf("job: %+v", r)
+			}
+			if got := f.get(s.ID); got.Status != StatusRunning {
+				t.Fatalf("scan: %+v", got)
+			}
+			f.noClaim() // back-off
+			f.clock = f.clock.Add(time.Minute)
+			f.box.returns(stdout("findings=0"), nil)
+			f.sched.Process(f.ctx, f.claim())
+			if got := f.get(s.ID); got.Status != StatusDone {
+				t.Fatalf("scan after recovery: %+v", got)
+			}
+		})
+	}
+}
+
+func TestUnbuildableJobFails(t *testing.T) {
+	// An error that is not Docker's (here, what Run says of a spec without
+	// limits) would repeat forever: the job fails instead.
+	f := newSchedFixture(t)
+	s := f.launch(f.upload(f.project, "ready"), "opengrep")
+	f.box.returns(jobs.Result{}, errors.New("job limits are required"))
+	f.sched.Process(f.ctx, f.claim())
+	r := f.jobRow(s.ID, "opengrep")
+	if r.Status != "failed" || r.FailReason == nil || *r.FailReason != JobFailToolError {
+		t.Fatalf("job: %+v", r)
+	}
+	if got := f.get(s.ID); got.Status != StatusFailed {
+		t.Fatalf("scan: %+v", got)
+	}
+}
+
+func TestShutdownRequeuesAtOnce(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.launch(f.upload(f.project, "ready"), "opengrep")
+	ctx, cancel := context.WithCancel(f.ctx)
+	f.box.run = func(ctx context.Context, _ jobs.Spec) (jobs.Result, error) {
+		cancel()
+		<-ctx.Done()
+		return jobs.Result{}, ctx.Err()
+	}
+	j := f.claim()
+	f.sched.Process(ctx, j)
+	r := f.jobRow(s.ID, "opengrep")
+	if r.Status != "queued" || r.RunAfter == nil || !r.RunAfter.Equal(f.clock) {
+		t.Fatalf("job: %+v", r)
+	}
+}
+
+func TestLeaseReclaim(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.launch(f.upload(f.project, "ready"), "opengrep")
+	stale := f.claim()
+	f.noClaim()
+	// The worker stopped: after the longest timeout plus the margin the
+	// job is claimed again, and its leftover container removed.
+	f.clock = f.clock.Add(30*time.Minute + leaseMargin - time.Second)
+	f.noClaim()
+	f.clock = f.clock.Add(2 * time.Second)
+	fresh := f.claim()
+	if fresh.ID != stale.ID || fresh.StartedAt.Equal(stale.StartedAt) {
+		t.Fatalf("reclaim: %+v", fresh)
+	}
+	f.box.leftovers[fresh.ID.String()] = 1
+	f.box.returns(stdout("findings=4"), nil)
+	f.sched.Process(f.ctx, fresh)
+	if len(f.box.removed) != 1 || f.box.removed[0] != fresh.ID.String() || len(f.box.leftovers) != 0 {
+		t.Errorf("leftovers: removed %v, left %v", f.box.removed, f.box.leftovers)
+	}
+	// The stale claim cannot record over the new outcome.
+	f.sched.fail(f.ctx, f.sched.logger, stale, JobFailTimeout)
+	if r := f.jobRow(s.ID, "opengrep"); r.Status != "done" || r.Findings == nil || *r.Findings != 4 {
+		t.Errorf("stale outcome recorded: %+v", r)
+	}
+}
+
+func TestSweepCleansEachToolAgainstItsTimeout(t *testing.T) {
+	f := newSchedFixture(t)
+	n, err := f.sched.Sweep(f.ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("sweep: %d %v", n, err)
+	}
+	if f.box.cleanups["opengrep"] != 30*time.Minute+leaseMargin || f.box.cleanups["trivy-sca"] != 10*time.Minute+leaseMargin {
+		t.Errorf("cleanups: %v", f.box.cleanups)
+	}
+}
+
+func TestRunLoop(t *testing.T) {
+	f := newSchedFixture(t)
+	f.sched.poll = 10 * time.Millisecond
+	ids := []uuid.UUID{
+		f.launch(f.upload(f.project, "ready"), "opengrep", "trivy-sca").ID,
+		f.launch(f.upload(f.project, "ready"), "opengrep").ID,
+	}
+	f.box.returns(stdout("findings=1"), nil)
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan struct{})
+	go func() {
+		f.sched.Run(ctx)
+		close(done)
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		all := true
+		for _, id := range ids {
+			if f.get(id).Status != StatusDone {
+				all = false
+			}
+		}
+		if all {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("scans not done")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	// With no tools, Run only waits for the context.
+	idle, err := NewScheduler(f.pool, f.box, nil, SchedulerConfig{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithCancel(f.ctx)
+	cancel()
+	idle.Run(ctx)
+	if j, ok, err := idle.Claim(f.ctx); ok || err != nil {
+		t.Errorf("claim with no tools: %+v %v", j, err)
+	}
+}

@@ -120,13 +120,17 @@ type Config struct {
 	Dir             string
 	MaxArchiveBytes int64
 	MaxConcurrent   int
+	// CodeRetention: the code a scan used is deleted this long after the
+	// scan finishes (F-003, SEC-43). Only the worker uses it.
+	CodeRetention time.Duration
 }
 
 // Service implements uploads.
 type Service struct {
-	pool     *pgxpool.Pool
-	root     *os.Root
-	maxBytes int64
+	pool          *pgxpool.Pool
+	root          *os.Root
+	maxBytes      int64
+	codeRetention time.Duration
 	// Uploads being received: at most maxConcurrent, one per user, so a
 	// few slow uploads cannot hold every slot for MaxUploadDuration.
 	mu            sync.Mutex
@@ -155,6 +159,7 @@ func NewService(pool *pgxpool.Pool, cfg Config) (*Service, error) {
 		pool:          pool,
 		root:          root,
 		maxBytes:      cfg.MaxArchiveBytes,
+		codeRetention: cfg.CodeRetention,
 		maxConcurrent: cfg.MaxConcurrent,
 		receiving:     make(map[uuid.UUID]bool),
 		now:           time.Now,
@@ -465,23 +470,36 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 	return fromRow(r.CodeUpload, r.UploadedByUsername), nil
 }
 
-// DeleteProjectCode deletes the code of all the project's uploads and
-// returns how many had code left. The records stay, marked. p must be a
-// Manager or admin; archived projects are allowed ("at any time", F-003).
-// The worker's storage sweep removes the files.
-func (s *Service) DeleteProjectCode(ctx context.Context, p auth.Principal, projectID uuid.UUID, meta auth.RequestMeta) (int64, error) {
-	var n int64
+// DeletedCode is what DeleteProjectCode did.
+type DeletedCode struct {
+	// Deleted uploads whose code was deleted.
+	Deleted int64
+	// InUse uploads whose code was kept because a queued or running scan
+	// uses it (F-003).
+	InUse int64
+}
+
+// DeleteProjectCode deletes the code of the project's uploads, except the
+// code a queued or running scan uses. The records stay, marked. p must be
+// a Manager or admin; archived projects are allowed ("at any time", F-003).
+// The worker's storage sweep removes the files. Launching a scan takes the
+// same project lock, so no scan starts using code while it is deleted.
+func (s *Service) DeleteProjectCode(ctx context.Context, p auth.Principal, projectID uuid.UUID, meta auth.RequestMeta) (DeletedCode, error) {
+	var out DeletedCode
 	err := s.inTx(ctx, func(q *sqlc.Queries) error {
 		a, err := projects.LockFor(ctx, q, p, projectID, projects.RoleManager)
 		if err != nil {
 			return err
 		}
 		now := s.now()
-		if n, err = q.DeleteProjectCode(ctx, sqlc.DeleteProjectCodeParams{ProjectID: projectID, Now: now}); err != nil || n == 0 {
+		if out.Deleted, err = q.DeleteProjectCode(ctx, sqlc.DeleteProjectCodeParams{ProjectID: projectID, Now: now}); err != nil {
 			return err
 		}
-		ev := projects.AuditEvent(p, a, audit.ActionCodeDeleted, meta, map[string]any{"uploads": n, "via": "manager"})
+		if out.InUse, err = q.CountCodeInUse(ctx, projectID); err != nil || out.Deleted == 0 {
+			return err
+		}
+		ev := projects.AuditEvent(p, a, audit.ActionCodeDeleted, meta, map[string]any{"uploads": out.Deleted, "via": "manager"})
 		return audit.Record(ctx, q, now, ev)
 	})
-	return n, err
+	return out, err
 }

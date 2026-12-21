@@ -26,6 +26,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/extraction"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/logging"
+	"github.com/jtravesi/whisker/backend/internal/scans"
 	"github.com/jtravesi/whisker/backend/internal/uploads"
 )
 
@@ -70,6 +71,7 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 	defer pool.Close()
 	uploadSvc, err := uploads.NewService(pool, uploads.Config{
 		Dir: cfg.Uploads.Dir, MaxArchiveBytes: cfg.Uploads.MaxArchiveBytes, MaxConcurrent: cfg.Uploads.MaxConcurrent,
+		CodeRetention: cfg.Uploads.CodeRetention,
 	})
 	if err != nil {
 		return err
@@ -89,16 +91,23 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 			MaxPathBytes: cfg.Uploads.MaxPathBytes, MaxDepth: cfg.Uploads.MaxPathDepth,
 		},
 	}, logger)
+	// No scan tool is registered yet: Opengrep arrives with its adapter
+	// (F-004). The scheduler waits idle until then.
+	scheduler, err := scans.NewScheduler(pool, runner, nil, scans.SchedulerConfig{Concurrency: jobsCfg.ScanConcurrency}, logger)
+	if err != nil {
+		return err
+	}
 	checkDocker(ctx, client, jobsCfg.Extract.Image, logger)
 
 	logger.Info("worker ready", "db", cfg.DB, "jobs", jobsCfg)
 	var wg sync.WaitGroup
 	wg.Go(func() { extractor.Run(ctx) })
+	wg.Go(func() { scheduler.Run(ctx) })
 	// Docker sweeps run apart from the storage sweep: a Docker outage must
 	// not hold up the removal of deleted archives.
 	wg.Go(func() {
 		runEvery(ctx, storageSweepInterval, func(ctx context.Context) {
-			sweepVolumes(ctx, extractor, logger)
+			sweepVolumes(ctx, extractor, scheduler, logger)
 		})
 	})
 	wg.Go(func() {
@@ -150,14 +159,18 @@ func purgeSessions(ctx context.Context, q *sqlc.Queries, idle time.Duration, log
 
 func purgeUploads(ctx context.Context, svc *uploads.Service, logger *slog.Logger) {
 	n, err := svc.PurgeUnused(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			logger.Error("delete unused uploads", "error", err)
-		}
-		return
+	if err != nil && ctx.Err() == nil {
+		logger.Error("delete unused uploads", "error", err)
 	}
 	if n > 0 {
 		logger.Info("unused uploads deleted", "count", n)
+	}
+	n, err = svc.PurgeExpired(ctx)
+	if err != nil && ctx.Err() == nil {
+		logger.Error("delete expired code", "error", err)
+	}
+	if n > 0 {
+		logger.Info("expired code deleted", "count", n)
 	}
 }
 
@@ -171,7 +184,7 @@ func sweepStorage(ctx context.Context, svc *uploads.Service, logger *slog.Logger
 	}
 }
 
-func sweepVolumes(ctx context.Context, svc *extraction.Service, logger *slog.Logger) {
+func sweepVolumes(ctx context.Context, svc *extraction.Service, scheduler *scans.Scheduler, logger *slog.Logger) {
 	ctx, cancel := context.WithTimeout(ctx, dockerSweepTimeout)
 	defer cancel()
 	n, err := svc.Sweep(ctx)
@@ -180,6 +193,13 @@ func sweepVolumes(ctx context.Context, svc *extraction.Service, logger *slog.Log
 	}
 	if n > 0 {
 		logger.Info("job containers and code volumes removed", "count", n)
+	}
+	n, err = scheduler.Sweep(ctx)
+	if err != nil && ctx.Err() == nil {
+		logger.Warn("sweep scan job containers", "error", err)
+	}
+	if n > 0 {
+		logger.Info("scan job containers removed", "count", n)
 	}
 }
 

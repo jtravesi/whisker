@@ -62,8 +62,8 @@ func (f *fakeUploads) Get(_ context.Context, _ auth.Principal, projectID, _ uuid
 	return cannedUpload(projectID), f.err
 }
 
-func (f *fakeUploads) DeleteProjectCode(context.Context, auth.Principal, uuid.UUID, auth.RequestMeta) (int64, error) {
-	return 2, f.err
+func (f *fakeUploads) DeleteProjectCode(context.Context, auth.Principal, uuid.UUID, auth.RequestMeta) (uploads.DeletedCode, error) {
+	return uploads.DeletedCode{Deleted: 2, InUse: 1}, f.err
 }
 
 // countingReader counts the bytes read from it.
@@ -217,7 +217,7 @@ func TestDeleteProjectCodeShape(t *testing.T) {
 	w := newProjectWorld(t)
 	rec := serve(w.h, http.MethodDelete, "/api/v1/projects/"+w.project.String()+"/uploads", "", w.as("manager")...)
 	var out DeletedCode
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Deleted != 2 {
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Deleted != 2 || out.InUse != 1 {
 		t.Errorf("delete: %d %s", rec.Code, rec.Body)
 	}
 	rec = serve(w.h, http.MethodGet, "/api/v1/projects/"+w.project.String()+"/uploads", "", w.as("viewer")...)

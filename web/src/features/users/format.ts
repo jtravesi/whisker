@@ -58,6 +58,8 @@ export const ACTION_LABELS: Record<string, string> = {
   code_uploaded: "Code uploaded",
   upload_rejected: "Upload rejected",
   code_deleted: "Code deleted",
+  scan_launched: "Scan launched",
+  scan_cancelled: "Scan cancelled",
 };
 
 /** Rejection reasons of uploads, as F-003 words them. */
@@ -80,7 +82,7 @@ const PROJECT_ROLE_LABELS: Record<string, string> = {
  * project column, so project events name the project here, as in
  * "Project created: acme-webshop", "Member added to acme-webshop as Viewer"
  * or "Member role changed in acme-webshop: Analyst → Manager". Upload events
- * add the file name or the rejection reason.
+ * add the file name or the rejection reason, scan events the scan number.
  */
 export function actionLabel(
   e: Pick<AuditEvent, "action" | "details" | "project" | "reason">,
@@ -111,6 +113,10 @@ export function actionLabel(
   if (e.action === "upload_rejected") {
     const reason = UPLOAD_REASON_LABELS[e.reason ?? ""];
     return reason ? `${base} in ${project}: ${reason}` : `${base} in ${project}`;
+  }
+  if (e.action === "scan_launched" || e.action === "scan_cancelled") {
+    const n = e.details.number;
+    return typeof n === "number" ? `${base} in ${project}: #${n}` : `${base} in ${project}`;
   }
   return `${base}: ${project}`;
 }

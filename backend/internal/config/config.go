@@ -51,6 +51,9 @@ type Uploads struct {
 	MaxPathDepth      int
 	// MaxConcurrent caps uploads received at the same time by one api.
 	MaxConcurrent int
+	// CodeRetention: the code a scan used is deleted this long after the
+	// scan finishes (F-003, SEC-43). Used by the worker.
+	CodeRetention time.Duration
 }
 
 const mib = 1 << 20
@@ -81,6 +84,7 @@ func LoadUploads(getenv func(string) string) (Uploads, error) {
 		MaxPathBytes:      number("UPLOAD_MAX_PATH_BYTES", 1024, 64, 4096),
 		MaxPathDepth:      number("UPLOAD_MAX_PATH_DEPTH", 64, 2, 256),
 		MaxConcurrent:     number("UPLOAD_MAX_CONCURRENT", 4, 1, 64),
+		CodeRetention:     time.Duration(number("CODE_RETENTION_DAYS", 30, 1, 3650)) * 24 * time.Hour,
 	}
 	if !strings.HasPrefix(u.Dir, "/") {
 		errs = append(errs, errors.New("UPLOAD_DIR must be an absolute path"))

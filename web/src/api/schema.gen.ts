@@ -475,7 +475,7 @@ export interface paths {
         post: operations["uploadCode"];
         /**
          * Delete all of a project's uploaded code
-         * @description Allowed on archived projects too. The uploads stay listed with `files_deleted_at` set. Findings, their code snippets, triage and reports are kept. The worker removes the files from storage within minutes.
+         * @description Code that a queued or running scan uses is kept and counted in `in_use`. Allowed on archived projects too. The uploads stay listed with `files_deleted_at` set. Findings, their code snippets, triage and reports are kept. The worker removes the files from storage within minutes.
          */
         delete: operations["deleteProjectCode"];
         options?: never;
@@ -497,6 +497,72 @@ export interface paths {
         get: operations["getCodeUpload"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** List a project's scans, newest first */
+        get: operations["listScans"];
+        put?: never;
+        /**
+         * Launch a scan on one of the project's uploads
+         * @description Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). An upload is used by one scan only. A scan launched on an upload that is still being extracted waits for it, and fails with `upload_rejected` if the archive is rejected. Scans on archived projects are refused.
+         */
+        post: operations["launchScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/scans/{scanId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        /** Get a scan and its tool jobs */
+        get: operations["getScan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/scans/{scanId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a queued or running scan
+         * @description Running jobs are stopped. Findings from jobs that had already finished are kept. Allowed on archived projects: it stops work and changes nothing else.
+         */
+        post: operations["cancelScan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -787,9 +853,112 @@ export interface components {
              * @description Uploads deleted
              */
             deleted: number;
+            /**
+             * Format: int64
+             * @description Uploads whose code was kept because a queued or running scan uses it
+             */
+            in_use: number;
+        };
+        /**
+         * @description A tool a scan can run. A tool the server does not offer yet is refused with `tool_unavailable`.
+         * @enum {string}
+         */
+        ScanTool: "opengrep";
+        /**
+         * @description Only SAST in 0.1
+         * @enum {string}
+         */
+        ScanMode: "sast";
+        /**
+         * @description `queued` until its first job starts, then `running`. It ends `done` when every job is done, `failed` when its upload was rejected or a job failed, or `cancelled`.
+         * @enum {string}
+         */
+        ScanStatus: "queued" | "running" | "done" | "failed" | "cancelled";
+        /** @enum {string} */
+        ScanFailReason: "upload_rejected" | "tool_failed";
+        /**
+         * @description `cancelled` for the jobs of a cancelled scan that had not finished, and for the jobs of a scan whose upload was rejected.
+         * @enum {string}
+         */
+        ScanJobStatus: "queued" | "running" | "done" | "failed" | "cancelled";
+        /**
+         * @description Why the job failed; details go to the server log only (SEC-53)
+         * @enum {string}
+         */
+        ScanJobFailReason: "timeout" | "out_of_memory" | "tool_error" | "output_too_large";
+        LaunchScanRequest: {
+            mode: components["schemas"]["ScanMode"];
+            /** Format: uuid */
+            upload_id: string;
+            tools: components["schemas"]["ScanTool"][];
+        };
+        ScanJob: {
+            tool: components["schemas"]["ScanTool"];
+            status: components["schemas"]["ScanJobStatus"];
+            fail_reason?: components["schemas"]["ScanJobFailReason"];
+            /**
+             * Format: int64
+             * @description Findings the job produced, once done
+             */
+            findings?: number;
+            /**
+             * Format: date-time
+             * @description When the current run started, while running
+             */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+        };
+        Scan: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            project_id: string;
+            /**
+             * Format: int64
+             * @description Sequential within the project, from 1
+             */
+            number: number;
+            mode: components["schemas"]["ScanMode"];
+            status: components["schemas"]["ScanStatus"];
+            fail_reason?: components["schemas"]["ScanFailReason"];
+            upload: {
+                /** Format: uuid */
+                id: string;
+                file_name: string;
+                /**
+                 * Format: date-time
+                 * @description When the scan's code was deleted (by retention or a Manager); findings are kept
+                 */
+                files_deleted_at?: string;
+            };
+            tools: components["schemas"]["ScanTool"][];
+            launched_by: components["schemas"]["UserRef"];
+            cancelled_by?: components["schemas"]["UserRef"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            jobs: components["schemas"]["ScanJob"][];
+        };
+        ScanList: {
+            scans: components["schemas"]["Scan"][];
+            /** Format: int64 */
+            total: number;
         };
     };
     responses: {
+        /** @description The scan */
+        ScanResponse: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Scan"];
+            };
+        };
         /** @description The project */
         ProjectResponse: {
             headers: {
@@ -826,7 +995,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`. */
+        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `scan_finished`. */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -835,7 +1004,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Invalid request. Codes besides `invalid request`: `invalid_user` (the user does not exist or is disabled), `confirm_mismatch` (the confirmation does not match the project name), `unsupported_archive` (the upload is neither a zip nor a tar.gz archive). */
+        /** @description Invalid request. Codes besides `invalid request`: `invalid_user` (the user does not exist or is disabled), `confirm_mismatch` (the confirmation does not match the project name), `unsupported_archive` (the upload is neither a zip nor a tar.gz archive), `invalid_upload` (no such upload in the project). */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -895,6 +1064,7 @@ export interface components {
         ProjectId: string;
         MemberUserId: string;
         UploadId: string;
+        ScanId: string;
     };
     requestBodies: never;
     headers: never;
@@ -1696,6 +1866,95 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listScans: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of scans */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    launchScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LaunchScanRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["ScanResponse"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ScanResponse"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    cancelScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ScanResponse"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
 }

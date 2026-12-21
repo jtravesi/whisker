@@ -234,18 +234,24 @@ func TestVolumesAndCleanup(t *testing.T) {
 		t.Fatalf("other stack's volume listed: %v %v", names, err)
 	}
 
-	// Leftover job containers are removed once old enough; others stay.
-	engine.AddContainer(docker.JobContainerName(uuid.New()), map[string]string{docker.LabelManaged: "true", docker.LabelStack: stack})
-	engine.AddContainer(docker.JobContainerName(uuid.New()), map[string]string{docker.LabelManaged: "true", docker.LabelStack: "other"})
+	// Leftover job containers of the kind are removed once old enough;
+	// others stay, including jobs of another kind, which have their own
+	// timeout.
+	engine.AddContainer(docker.JobContainerName(uuid.New()), map[string]string{docker.LabelManaged: "true", docker.LabelStack: stack, docker.LabelJob: "extract"})
+	engine.AddContainer(docker.JobContainerName(uuid.New()), map[string]string{docker.LabelManaged: "true", docker.LabelStack: stack, docker.LabelJob: "scan-tool"})
+	engine.AddContainer(docker.JobContainerName(uuid.New()), map[string]string{docker.LabelManaged: "true", docker.LabelStack: "other", docker.LabelJob: "extract"})
 	engine.AddContainer("whisker-api-1", map[string]string{})
-	if n, err := r.Cleanup(ctx, time.Hour); err != nil || n != 0 {
+	if n, err := r.Cleanup(ctx, "extract", time.Hour); err != nil || n != 0 {
 		t.Fatalf("recent job removed: %d %v", n, err)
 	}
-	if n, err := r.Cleanup(ctx, -time.Minute); err != nil || n != 1 {
+	if n, err := r.Cleanup(ctx, "extract", -time.Minute); err != nil || n != 1 {
 		t.Fatalf("cleanup: %d %v", n, err)
 	}
-	if engine.ContainerCount() != 2 {
-		t.Fatal("foreign container touched")
+	if engine.ContainerCount() != 3 {
+		t.Fatal("foreign container or another kind's job touched")
+	}
+	if n, err := r.Cleanup(ctx, "scan-tool", -time.Minute); err != nil || n != 1 {
+		t.Fatalf("cleanup of the other kind: %d %v", n, err)
 	}
 
 	// The jobs of one upload, running or not, are removed on demand.

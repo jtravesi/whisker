@@ -18,10 +18,45 @@ import (
 // UnusedAfter (F-003), with one audit entry per project. It returns how
 // many were deleted. The records stay; the files go with the next Sweep.
 func (s *Service) PurgeUnused(ctx context.Context) (int64, error) {
+	return s.purge(ctx, func(q *sqlc.Queries, now time.Time) ([]purged, error) {
+		rows, err := q.DeleteUnusedCode(ctx, sqlc.DeleteUnusedCodeParams{Now: now, Before: now.Add(-UnusedAfter)})
+		out := make([]purged, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, purged(r))
+		}
+		return out, err
+	})
+}
+
+// PurgeExpired deletes the code of uploads whose scan finished more than
+// the configured retention ago (F-003, SEC-43), with one audit entry per
+// project. Findings and their snippets are kept.
+func (s *Service) PurgeExpired(ctx context.Context) (int64, error) {
+	if s.codeRetention <= 0 {
+		return 0, errors.New("uploads: code retention is not set")
+	}
+	return s.purge(ctx, func(q *sqlc.Queries, now time.Time) ([]purged, error) {
+		rows, err := q.DeleteExpiredCode(ctx, sqlc.DeleteExpiredCodeParams{Now: now, Before: now.Add(-s.codeRetention)})
+		out := make([]purged, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, purged(r))
+		}
+		return out, err
+	})
+}
+
+// purged counts the uploads whose code a purge deleted in one project.
+type purged struct {
+	ProjectID   uuid.UUID
+	ProjectName string
+	Uploads     int64
+}
+
+func (s *Service) purge(ctx context.Context, del func(q *sqlc.Queries, now time.Time) ([]purged, error)) (int64, error) {
 	var total int64
 	err := s.inTx(ctx, func(q *sqlc.Queries) error {
 		now := s.now()
-		rows, err := q.DeleteUnusedCode(ctx, sqlc.DeleteUnusedCodeParams{Now: now, Before: now.Add(-UnusedAfter)})
+		rows, err := del(q, now)
 		if err != nil {
 			return err
 		}

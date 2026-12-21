@@ -43,13 +43,20 @@ Backend language: **Go**. Single static binary per service (`api`, `worker`), sm
 Licence note: GPL tools run as separate processes in their own containers and are not linked or vendored, which is compatible with an MIT project. Check every new tool's licence. Trivy had its release pipeline compromised in March 2026 (CVE-2026-33634): its image is pinned by digest to a release outside the affected range, its signature is verified, and upgrades are reviewed manually (security.md SEC-74). Its vulnerability DB is refreshed by a separate job and mounted read-only. Opengrep has no official image: `tools/opengrep/` builds one from the release binary, pinned by SHA-256 with its Cosign signature verified at build time, with the project rules baked in. Its rules are the project's own (roadmap A-04).
 
 ### Adapter interface
-Every tool is a plugin with:
-- `category`: `sast` | `sca` | `secrets` | `dast` | `import`
-- `image`: container image pinned by digest
-- `build_job(context) -> JobSpec`: command, mounts, network (`none` or `scan`), CPU/memory/time limits
-- `parse(raw_output) -> Iterable[Finding]`: native output to the normalised model, including CWE, OWASP and CVSS mapping
+Every tool is a plugin (`scans.Tool` in Go) with:
+- a name, which is also its job kind and the value of the scan's `tools`
+- a timeout, the longest a job of the tool may run
+- `Spec(job) -> jobs.Spec`: image (pinned by digest), command, mounts, CPU/memory limits. The scheduler adds the sandbox, the labels and read-only mounts (tools receive the extracted code read-only, at `/src`)
+- `Parse(job, result) -> Outcome`: native output to the normalised model, including CWE, OWASP and CVSS mapping. It decides which exit codes mean success; its output is untrusted (SEC-15)
 
 Adding a tool = adapter + real output fixtures + parser tests + taxonomy mapping. Nothing else changes.
+
+### Scans (F-004, F-011 partial)
+- Launching a scan, in one transaction under the project lock: the upload is marked as used with a single conditional update (one upload, one scan; not rejected, code not deleted), the scan gets the next number of its project, and one queued job per tool is recorded. An upload still being extracted is accepted: its jobs are not claimed until it is `ready`, and if extraction rejects it the scan fails (`upload_rejected`) in the rejection's transaction. Tools the worker does not run are refused (`tool_unavailable`).
+- The worker's scheduler claims the oldest runnable job of its tools (`FOR UPDATE SKIP LOCKED` on the job and its scan together, at most `SCAN_CONCURRENCY` at a time), and marks job and scan `running`. As with extraction, the claim's start time is a lease (longest tool timeout + 5 min) and a token: outcomes are recorded only while the job still carries it.
+- A job's outcome and the scan's settlement happen in one transaction after locking the scan, so the last job to finish always ends the scan: `done`, or `failed` (`tool_failed`) when any job failed. Timeouts, out-of-memory kills and oversized output fail the job; Docker or proxy failures and shutdowns put it back in the queue without failing it.
+- Cancelling locks the scan and cancels its unfinished jobs, which voids the running job's claim. The worker running it checks its claim every few seconds; when it is gone it cancels the job's context and the runner kills and removes the container. Lock order everywhere: project, upload, scan, jobs.
+- Retention: uploads used by a scan are never purged as unused; their code is deleted `CODE_RETENTION_DAYS` after the scan finishes (hourly, audited per project). A Manager's deletion keeps code that a queued or running scan uses. Tool containers left by a stopped worker are removed by the sweep, each tool against its own timeout (extraction jobs against theirs).
 
 ### Code storage and extraction (F-003)
 - The api streams each uploaded archive to a storage volume shared with the worker (`uploads`, mounted at `/var/lib/whisker/uploads`), enforcing the size limit while it reads and checking the format from the file's magic bytes. It never parses the archive's contents. Each archive is written to a temporary file and renamed to the upload's id, durably, just before its record is committed; if the commit fails the file is left for the storage sweep.
@@ -69,7 +76,7 @@ Adding a tool = adapter + real output fixtures + parser tests + taxonomy mapping
 |---|---|
 | `auth` | Users, sessions, roles and permissions, audit log |
 | `projects` | Projects, members, targets, scope, credentials, code uploads |
-| `scans` | Scan lifecycle: queued → running → parsing → done / failed, per tool job |
+| `scans` | Scan lifecycle: queued → running → done / failed / cancelled, one sandboxed job per tool; the tool adapter interface and the worker's scheduler |
 | `tools` | Adapters |
 | `jobs` | Sandboxed job runner through the Docker proxy (SEC-10..12) |
 | `findings` | Normalised findings, fingerprints, deduplication across tools and scans |
@@ -93,7 +100,9 @@ Modules talk through internal service interfaces, never through each other's tab
 ## 6. Core data model
 - **Project**: name (unique slug), description, report language, CVSS version shown, created by and at, archived at (archived projects are read-only), members with roles (`manager`, `analyst`, `viewer`, plus who added them and when), and later targets, scope, credentials (encrypted) and code sources. Deleting an archived project cascades to everything that references it; audit log entries keep the project ID (no foreign key) and its name in their details.
 - **Code upload** (a code source; Git repositories can be added later as another kind): project, original file name, size, SHA-256, uploaded by and at, status (`uploaded`, `extracting`, `ready`, `rejected` with a reason), extraction attempts, back-off and claim time, when it was extracted with file, byte and skipped-entry counts, and when its files were deleted.
-- **Scan**: project, mode, tools, code upload (for SAST), status, started/finished, triggered by.
+- **Code upload** also records when a scan was launched on it (one upload, one scan).
+- **Scan**: project, sequential number within the project, mode, tools, code upload (for SAST, unique), status (`queued`, `running`, `done`, `failed` with `upload_rejected` or `tool_failed`, `cancelled`), launched by, cancelled by, created/started/finished.
+- **Scan job**: scan, tool, status (`queued`, `running`, `done`, `failed` with a reason, `cancelled`), back-off, claim time, finished, findings count.
 - **Finding**: `id, scan_id, category (sast|sca|secrets|dast), tool, tool_version, rule_id, title, description, cwe[], capec[], owasp_top10, cvss {v3_1: {vector, score}, v4_0: {vector, score}, estimated, adjusted}, severity, confidence, location` where location is one of:
   - code: `file, start_line, end_line, snippet, dataflow[]`
   - dependency: `package, version, ecosystem, fixed_version, cve[]`

@@ -19,6 +19,8 @@ type Jobs struct {
 	// daemon names it. Extraction jobs mount one archive of it.
 	UploadsVolume string
 	Extract       Extract
+	// ScanConcurrency bounds the scan tool jobs running at once (F-004).
+	ScanConcurrency int
 }
 
 // Extract holds the extraction job's image and limits (F-003).
@@ -48,6 +50,7 @@ func LoadJobs(getenv func(string) string) (Jobs, error) {
 			NanoCPUs:    int64(number("EXTRACT_CPUS", 1, 1, 4)) * 1e9,
 			Concurrency: number("EXTRACT_CONCURRENCY", 2, 1, 16),
 		},
+		ScanConcurrency: number("SCAN_CONCURRENCY", 2, 1, 16),
 	}
 	d, err := time.ParseDuration(get("EXTRACT_TIMEOUT", "10m"))
 	if err != nil || d < time.Second || d > 2*time.Hour {
@@ -79,6 +82,7 @@ func (j Jobs) LogValue() slog.Value {
 		slog.Int64("extract_memory_bytes", j.Extract.MemoryBytes),
 		slog.Int64("extract_nano_cpus", j.Extract.NanoCPUs),
 		slog.Int("extract_concurrency", j.Extract.Concurrency),
+		slog.Int("scan_concurrency", j.ScanConcurrency),
 	)
 }
 

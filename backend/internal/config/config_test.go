@@ -306,6 +306,7 @@ func TestUploadsDefaults(t *testing.T) {
 		MaxPathBytes:      1024,
 		MaxPathDepth:      64,
 		MaxConcurrent:     4,
+		CodeRetention:     30 * 24 * time.Hour,
 	}
 	if cfg.Uploads != want {
 		t.Errorf("Uploads = %+v, want %+v", cfg.Uploads, want)
@@ -321,12 +322,13 @@ func TestUploadsValues(t *testing.T) {
 		"UPLOAD_MAX_PATH_BYTES":   "512",
 		"UPLOAD_MAX_PATH_DEPTH":   "16",
 		"UPLOAD_MAX_CONCURRENT":   "2",
+		"CODE_RETENTION_DAYS":     "7",
 	}))
 	if err != nil {
 		t.Fatalf("LoadUploads: %v", err)
 	}
 	want := Uploads{Dir: "/data/uploads", MaxArchiveBytes: 10 << 20, MaxExtractedBytes: 20 << 20,
-		MaxFiles: 300, MaxPathBytes: 512, MaxPathDepth: 16, MaxConcurrent: 2}
+		MaxFiles: 300, MaxPathBytes: 512, MaxPathDepth: 16, MaxConcurrent: 2, CodeRetention: 7 * 24 * time.Hour}
 	if u != want {
 		t.Errorf("Uploads = %+v, want %+v", u, want)
 	}
@@ -341,6 +343,7 @@ func TestUploadsInvalid(t *testing.T) {
 		"UPLOAD_MAX_PATH_BYTES":   "8",
 		"UPLOAD_MAX_PATH_DEPTH":   "1000",
 		"UPLOAD_MAX_CONCURRENT":   "65",
+		"CODE_RETENTION_DAYS":     "3651",
 	}
 	for key, value := range cases {
 		t.Run(key, func(t *testing.T) {
@@ -371,7 +374,8 @@ func TestJobsDefaults(t *testing.T) {
 	}
 	want := Jobs{
 		ProxyURL: "http://docker-proxy:2375", UploadsVolume: "whisker_uploads",
-		Extract: Extract{Image: "whisker-backend:local", Timeout: 10 * time.Minute, MemoryBytes: 512 << 20, NanoCPUs: 1e9, Concurrency: 2},
+		Extract:         Extract{Image: "whisker-backend:local", Timeout: 10 * time.Minute, MemoryBytes: 512 << 20, NanoCPUs: 1e9, Concurrency: 2},
+		ScanConcurrency: 2,
 	}
 	if j != want {
 		t.Fatalf("got %+v", j)
@@ -387,6 +391,7 @@ func TestJobsInvalid(t *testing.T) {
 		"EXTRACT_MEMORY_MB":   "7",
 		"EXTRACT_CPUS":        "5",
 		"EXTRACT_CONCURRENCY": "100",
+		"SCAN_CONCURRENCY":    "17",
 	}
 	for key, val := range cases {
 		_, err := LoadJobs(env(map[string]string{key: val}))

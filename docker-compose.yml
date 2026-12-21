@@ -115,6 +115,8 @@ services:
       EXTRACT_MEMORY_MB: ${EXTRACT_MEMORY_MB:-512}
       EXTRACT_CPUS: ${EXTRACT_CPUS:-1}
       EXTRACT_CONCURRENCY: ${EXTRACT_CONCURRENCY:-2}
+      SCAN_CONCURRENCY: ${SCAN_CONCURRENCY:-2}
+      CODE_RETENTION_DAYS: ${CODE_RETENTION_DAYS:-30}
     volumes:
       - uploads:/var/lib/whisker/uploads
     networks: [backend, docker]

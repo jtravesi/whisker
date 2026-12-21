@@ -46,6 +46,7 @@ type CodeUpload struct {
 	SkippedSymlinks  *int32
 	SkippedHardlinks *int32
 	SkippedSpecial   *int32
+	ScanLaunchedAt   *time.Time
 }
 
 type Project struct {
@@ -66,6 +67,35 @@ type ProjectMember struct {
 	Role      string
 	AddedAt   time.Time
 	AddedBy   *uuid.UUID
+}
+
+type Scan struct {
+	ID          uuid.UUID
+	ProjectID   uuid.UUID
+	Number      int32
+	Mode        string
+	UploadID    uuid.UUID
+	Tools       []string
+	Status      string
+	FailReason  *string
+	LaunchedBy  uuid.UUID
+	CancelledBy *uuid.UUID
+	CreatedAt   time.Time
+	StartedAt   *time.Time
+	FinishedAt  *time.Time
+}
+
+type ScanJob struct {
+	ID         uuid.UUID
+	ScanID     uuid.UUID
+	Tool       string
+	Status     string
+	FailReason *string
+	CreatedAt  time.Time
+	RunAfter   *time.Time
+	StartedAt  *time.Time
+	FinishedAt *time.Time
+	Findings   *int32
 }
 
 type Session struct {
