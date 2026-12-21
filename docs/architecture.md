@@ -51,6 +51,11 @@ Every tool is a plugin with:
 
 Adding a tool = adapter + real output fixtures + parser tests + taxonomy mapping. Nothing else changes.
 
+### Code storage and extraction (F-003)
+- The api streams each uploaded archive to a storage volume shared with the worker, enforcing the size limit while it reads and checking the format from the file's magic bytes. It never parses the archive's contents.
+- The worker extracts each archive as the first job of its pipeline, in a short-lived container built from the worker's own image (`worker extract`) with the same sandbox as SAST tools: no network, read-only root filesystem, unprivileged user, no capabilities, CPU, memory, pids and time limits. Only the upload's archive is mounted (read-only) and an empty per-upload volume (read-write). The extractor writes through `os.Root`, so no entry can escape the destination, and enforces the size, file-count and path limits itself (a Docker volume has no quota).
+- Tool containers mount the extracted code read-only. The worker deletes archives and extracted volumes when retention expires, when a Manager deletes the project's code, or when the project is deleted.
+
 ## 5. Backend modules
 | Module | Responsibility |
 |---|---|
@@ -78,7 +83,8 @@ Modules talk through internal service interfaces, never through each other's tab
 
 ## 6. Core data model
 - **Project**: name (unique slug), description, report language, CVSS version shown, created by and at, archived at (archived projects are read-only), members with roles (`manager`, `analyst`, `viewer`, plus who added them and when), and later targets, scope, credentials (encrypted) and code sources. Deleting an archived project cascades to everything that references it; audit log entries keep the project ID (no foreign key) and its name in their details.
-- **Scan**: project, mode, tools, status, started/finished, triggered by.
+- **Code upload** (a code source; Git repositories can be added later as another kind): project, original file name, size, SHA-256, uploaded by and at, status (`uploaded`, `extracting`, `ready`, `rejected` with a reason), skipped-entry counts, and when its files were deleted.
+- **Scan**: project, mode, tools, code upload (for SAST), status, started/finished, triggered by.
 - **Finding**: `id, scan_id, category (sast|sca|secrets|dast), tool, tool_version, rule_id, title, description, cwe[], capec[], owasp_top10, cvss {v3_1: {vector, score}, v4_0: {vector, score}, estimated, adjusted}, severity, confidence, location` where location is one of:
   - code: `file, start_line, end_line, snippet, dataflow[]`
   - dependency: `package, version, ecosystem, fixed_version, cve[]`
