@@ -32,6 +32,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/logging"
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/secrets"
+	"github.com/jtravesi/whisker/backend/internal/uploads"
 )
 
 func main() {
@@ -111,8 +112,15 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	projectSvc := projects.NewService(pool)
-	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc), authSvc,
-		httpapi.RouterConfig{TrustedProxies: cfg.TrustedProxies, Projects: projectSvc})
+	uploadSvc, err := uploads.NewService(pool, uploads.Config{
+		Dir: cfg.Uploads.Dir, MaxArchiveBytes: cfg.Uploads.MaxArchiveBytes, MaxConcurrent: cfg.Uploads.MaxConcurrent,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = uploadSvc.Close() }()
+	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc, uploadSvc), authSvc,
+		httpapi.RouterConfig{TrustedProxies: cfg.TrustedProxies, Projects: projectSvc, MaxUploadBytes: cfg.Uploads.MaxArchiveBytes})
 	if err != nil {
 		return err
 	}

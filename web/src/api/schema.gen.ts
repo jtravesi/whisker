@@ -456,6 +456,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** List a project's uploads, newest first */
+        get: operations["listCodeUploads"];
+        put?: never;
+        /**
+         * Upload source code as a zip or tar.gz archive
+         * @description The body is the archive itself, streamed (not multipart). The format is recognised from the file's first bytes, not from its name or content type. The archive is extracted later, in a sandboxed container, before its first scan (F-003, SEC-13). Uploads to archived projects are refused.
+         */
+        post: operations["uploadCode"];
+        /**
+         * Delete all of a project's uploaded code
+         * @description Allowed on archived projects too. The uploads stay listed with `files_deleted_at` set. Findings, their code snippets, triage and reports are kept. The worker removes the files from storage within minutes.
+         */
+        delete: operations["deleteProjectCode"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/uploads/{uploadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                uploadId: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        /** Get an upload and its status */
+        get: operations["getCodeUpload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -667,6 +714,51 @@ export interface components {
             id: string;
             name: string;
         };
+        /** @enum {string} */
+        CodeUploadStatus: "uploaded" | "extracting" | "ready" | "rejected";
+        /**
+         * @description Why the archive was rejected; details go to the server log only (SEC-53)
+         * @enum {string}
+         */
+        CodeUploadRejectReason: "too_large" | "too_many_files" | "unsupported" | "unsafe_paths";
+        CodeUpload: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            project_id: string;
+            file_name: string;
+            /**
+             * Format: int64
+             * @description Archive size in bytes
+             */
+            size: number;
+            /** @description SHA-256 of the archive, lowercase hex */
+            sha256: string;
+            /** @enum {string} */
+            format: "zip" | "tar.gz";
+            status: components["schemas"]["CodeUploadStatus"];
+            reject_reason?: components["schemas"]["CodeUploadRejectReason"];
+            uploaded_by: components["schemas"]["UserRef"];
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the code was deleted (by a Manager or by retention); the record stays
+             */
+            files_deleted_at?: string;
+        };
+        CodeUploadList: {
+            uploads: components["schemas"]["CodeUpload"][];
+            /** Format: int64 */
+            total: number;
+        };
+        DeletedCode: {
+            /**
+             * Format: int64
+             * @description Uploads deleted
+             */
+            deleted: number;
+        };
     };
     responses: {
         /** @description The project */
@@ -714,7 +806,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Invalid request. Codes besides `invalid request`: `invalid_user` (the user does not exist or is disabled), `confirm_mismatch` (the confirmation does not match the project name). */
+        /** @description Invalid request. Codes besides `invalid request`: `invalid_user` (the user does not exist or is disabled), `confirm_mismatch` (the confirmation does not match the project name), `unsupported_archive` (the upload is neither a zip nor a tar.gz archive). */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -741,7 +833,16 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Too many attempts from this client; retry later */
+        /** @description The body is over the size limit. Code `too_large` for uploads. */
+        PayloadTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Too many attempts from this client, or (code `busy`) too many uploads at once, or another upload by the same user still in progress; retry later */
         TooManyRequests: {
             headers: {
                 [name: string]: unknown;
@@ -750,7 +851,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Temporarily unable to process the request; retry later */
+        /** @description Temporarily unable to process the request; retry later. Code `storage_full` when there is no room for an upload. */
         ServiceUnavailable: {
             headers: {
                 [name: string]: unknown;
@@ -764,6 +865,7 @@ export interface components {
         UserId: string;
         ProjectId: string;
         MemberUserId: string;
+        UploadId: string;
     };
     requestBodies: never;
     headers: never;
@@ -1445,6 +1547,123 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listCodeUploads: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of uploads */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeUploadList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    uploadCode: {
+        parameters: {
+            query: {
+                /** @description The original file name, kept as metadata only. Besides this pattern, the server refuses names that are not UTF-8 or hold Unicode control or bidirectional formatting characters. */
+                filename: string;
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The archive was stored */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    deleteProjectCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many uploads were deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedCode"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getCodeUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                uploadId: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeUpload"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

@@ -55,6 +55,17 @@ export const ACTION_LABELS: Record<string, string> = {
   member_added: "Member added",
   member_role_changed: "Member role changed",
   member_removed: "Member removed",
+  code_uploaded: "Code uploaded",
+  upload_rejected: "Upload rejected",
+  code_deleted: "Code deleted",
+};
+
+/** Rejection reasons of uploads, as F-003 words them. */
+const UPLOAD_REASON_LABELS: Record<string, string> = {
+  too_large: "Too large",
+  too_many_files: "Too many files",
+  unsupported: "Unsupported or corrupt archive",
+  unsafe_paths: "Unsafe paths",
 };
 
 const ROLE_LABELS: Record<string, string> = { admin: "Admin", user: "User" };
@@ -68,9 +79,12 @@ const PROJECT_ROLE_LABELS: Record<string, string> = {
  * Action column text, e.g. "Role changed: User → Admin". The design has no
  * project column, so project events name the project here, as in
  * "Project created: acme-webshop", "Member added to acme-webshop as Viewer"
- * or "Member role changed in acme-webshop: Analyst → Manager".
+ * or "Member role changed in acme-webshop: Analyst → Manager". Upload events
+ * add the file name or the rejection reason.
  */
-export function actionLabel(e: Pick<AuditEvent, "action" | "details" | "project">): string {
+export function actionLabel(
+  e: Pick<AuditEvent, "action" | "details" | "project" | "reason">,
+): string {
   const base = ACTION_LABELS[e.action] ?? e.action;
   if (e.action === "role_changed") {
     const from = ROLE_LABELS[String(e.details.from)];
@@ -88,6 +102,15 @@ export function actionLabel(e: Pick<AuditEvent, "action" | "details" | "project"
     const role = PROJECT_ROLE_LABELS[String(e.details.role)];
     return role ? `${base} to ${project} as ${role}` : `${base} to ${project}`;
   }
-  if (e.action === "member_removed") return `${base} from ${project}`;
+  if (e.action === "member_removed" || e.action === "code_deleted")
+    return `${base} from ${project}`;
+  if (e.action === "code_uploaded") {
+    const file = e.details.file_name;
+    return typeof file === "string" ? `${base} to ${project}: ${file}` : `${base} to ${project}`;
+  }
+  if (e.action === "upload_rejected") {
+    const reason = UPLOAD_REASON_LABELS[e.reason ?? ""];
+    return reason ? `${base} in ${project}: ${reason}` : `${base} in ${project}`;
+  }
   return `${base}: ${project}`;
 }

@@ -107,13 +107,20 @@ func userPrincipal(name string, role auth.Role) auth.Principal {
 type projectWorld struct {
 	h                     http.Handler
 	fp                    *fakeProjects
+	fu                    *fakeUploads
 	project, otherProject uuid.UUID
 	byName                map[string]auth.Principal
 }
 
 func newProjectWorld(t *testing.T) *projectWorld {
 	t.Helper()
-	w := &projectWorld{project: uuid.New(), otherProject: uuid.New(), byName: map[string]auth.Principal{}}
+	return newProjectWorldWith(t, 0)
+}
+
+// newProjectWorldWith sets the upload body limit (zero: the default).
+func newProjectWorldWith(t *testing.T, maxUpload int64) *projectWorld {
+	t.Helper()
+	w := &projectWorld{project: uuid.New(), otherProject: uuid.New(), byName: map[string]auth.Principal{}, fu: &fakeUploads{}}
 	for _, n := range []string{"viewer", "analyst", "manager", "outsider"} {
 		w.byName[n] = userPrincipal(n, auth.RoleUser)
 	}
@@ -130,7 +137,8 @@ func newProjectWorld(t *testing.T) *projectWorld {
 	for n, p := range w.byName {
 		fa.sessions["tok-"+n] = p
 	}
-	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, w.fp), fa, RouterConfig{Projects: w.fp})
+	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, w.fp, w.fu), fa,
+		RouterConfig{Projects: w.fp, MaxUploadBytes: maxUpload})
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
 	}
@@ -155,6 +163,10 @@ var projectSamples = map[string]struct{ query, body string }{
 	"PATCH /api/v1/projects/{projectId}/members/{userId}":  {body: `{"role":"analyst"}`},
 	"DELETE /api/v1/projects/{projectId}/members/{userId}": {},
 	"GET /api/v1/projects/{projectId}/member-candidates":   {query: "?q=la"},
+	"POST /api/v1/projects/{projectId}/uploads":            {query: "?filename=app.zip", body: "PK\x03\x04 archive"},
+	"GET /api/v1/projects/{projectId}/uploads":             {},
+	"DELETE /api/v1/projects/{projectId}/uploads":          {},
+	"GET /api/v1/projects/{projectId}/uploads/{uploadId}":  {},
 }
 
 func projectPath(key string, project uuid.UUID) (method, path string) {
@@ -246,7 +258,7 @@ func TestProjectOperationsNeedCSRF(t *testing.T) {
 func TestProjectAccessErrorIsGeneric(t *testing.T) {
 	w := newProjectWorld(t)
 	fa := &fakeAuth{sessions: map[string]auth.Principal{"tok-manager": w.byName["manager"]}}
-	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, w.fp), fa, RouterConfig{Projects: failingAccess{}})
+	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, w.fp, nil), fa, RouterConfig{Projects: failingAccess{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +275,7 @@ func (failingAccess) Access(context.Context, auth.Principal, uuid.UUID) (project
 }
 
 func TestRouterRequiresProjectResolver(t *testing.T) {
-	if _, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(&fakeAuth{}, nil, nil), &fakeAuth{}, RouterConfig{}); err == nil {
+	if _, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(&fakeAuth{}, nil, nil, nil), &fakeAuth{}, RouterConfig{}); err == nil {
 		t.Fatal("NewRouter without a project resolver: expected error")
 	}
 }

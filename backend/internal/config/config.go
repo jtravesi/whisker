@@ -33,6 +33,62 @@ type Config struct {
 	// SecretsKey encrypts secrets at rest (SEC-40). Required by the api;
 	// see RequireSecretsKey.
 	SecretsKey SecretKey
+	Uploads    Uploads
+}
+
+// Uploads holds where uploaded archives are stored and the limits they must
+// meet (F-003, SEC-13).
+type Uploads struct {
+	// Dir is the storage volume shared by the api and the worker.
+	Dir string
+	// MaxArchiveBytes caps the uploaded file.
+	MaxArchiveBytes int64
+	// MaxExtractedBytes, MaxFiles, MaxPathBytes and MaxPathDepth bound
+	// what one archive may expand to.
+	MaxExtractedBytes int64
+	MaxFiles          int
+	MaxPathBytes      int
+	MaxPathDepth      int
+	// MaxConcurrent caps uploads received at the same time by one api.
+	MaxConcurrent int
+}
+
+const mib = 1 << 20
+
+// LoadUploads reads the UPLOAD_* variables. It stands alone because the
+// sandboxed `worker extract` container gets these and nothing else.
+func LoadUploads(getenv func(string) string) (Uploads, error) {
+	var errs []error
+	get := func(key, def string) string {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			return v
+		}
+		return def
+	}
+	number := func(key string, def, minimum, maximum int) int {
+		n, err := strconv.Atoi(get(key, strconv.Itoa(def)))
+		if err != nil || n < minimum || n > maximum {
+			errs = append(errs, fmt.Errorf("%s must be a whole number between %d and %d", key, minimum, maximum))
+			return 0
+		}
+		return n
+	}
+	u := Uploads{
+		Dir:               get("UPLOAD_DIR", "/var/lib/whisker/uploads"),
+		MaxArchiveBytes:   int64(number("UPLOAD_MAX_ARCHIVE_MB", 500, 1, 64*1024)) * mib,
+		MaxExtractedBytes: int64(number("UPLOAD_MAX_EXTRACTED_MB", 2048, 1, 1024*1024)) * mib,
+		MaxFiles:          number("UPLOAD_MAX_FILES", 100_000, 1, 10_000_000),
+		MaxPathBytes:      number("UPLOAD_MAX_PATH_BYTES", 1024, 64, 4096),
+		MaxPathDepth:      number("UPLOAD_MAX_PATH_DEPTH", 64, 2, 256),
+		MaxConcurrent:     number("UPLOAD_MAX_CONCURRENT", 4, 1, 64),
+	}
+	if !strings.HasPrefix(u.Dir, "/") {
+		errs = append(errs, errors.New("UPLOAD_DIR must be an absolute path"))
+	}
+	if len(errs) > 0 {
+		return Uploads{}, errors.Join(errs...)
+	}
+	return u, nil
 }
 
 // SecretKey is key material that never appears in output.
@@ -58,6 +114,7 @@ func (c Config) LogValue() slog.Value {
 		slog.Int("trusted_proxies", len(c.TrustedProxies)),
 		slog.Any("bootstrap", c.Bootstrap),
 		slog.Bool("secrets_key_set", len(c.SecretsKey) > 0),
+		slog.Any("uploads", c.Uploads),
 	)
 }
 
@@ -213,6 +270,12 @@ func Load(getenv func(string) string) (Config, error) {
 	if strings.TrimSpace(cfg.Bootstrap.Password) == "" {
 		cfg.Bootstrap.Password = ""
 	}
+
+	uploads, err := LoadUploads(getenv)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.Uploads = uploads
 
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))

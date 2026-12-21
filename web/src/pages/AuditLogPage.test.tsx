@@ -53,6 +53,29 @@ describe("audit labels", () => {
     expect(actionLabel({ action: "project_deleted", details: {} })).toBe("Project deleted");
   });
 
+  it("labels code upload events", () => {
+    const project = { id: "7a1c2b1e-0000-4000-8000-0000000000a1", name: "acme-webshop" };
+    expect(
+      actionLabel({
+        action: "code_uploaded",
+        details: { file_name: "app.zip", size: 10 },
+        project,
+      }),
+    ).toBe("Code uploaded to acme-webshop: app.zip");
+    expect(
+      actionLabel({ action: "upload_rejected", details: {}, reason: "too_large", project }),
+    ).toBe("Upload rejected in acme-webshop: Too large");
+    expect(
+      actionLabel({ action: "upload_rejected", details: {}, reason: "unsupported", project }),
+    ).toBe("Upload rejected in acme-webshop: Unsupported or corrupt archive");
+    expect(actionLabel({ action: "upload_rejected", details: {}, reason: "other", project })).toBe(
+      "Upload rejected in acme-webshop",
+    );
+    expect(actionLabel({ action: "code_deleted", details: { via: "retention" }, project })).toBe(
+      "Code deleted from acme-webshop",
+    );
+  });
+
   it("shows audit times in UTC whatever offset the API uses", async () => {
     const { formatUtc } = await import("../features/users/format.ts");
     expect(formatUtc("2026-12-19T22:38:04+01:00")).toBe("2026-12-19 21:38:04");

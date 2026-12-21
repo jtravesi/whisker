@@ -47,6 +47,11 @@ const (
 	ActionMemberAdded       Action = "member_added"
 	ActionMemberRoleChanged Action = "member_role_changed"
 	ActionMemberRemoved     Action = "member_removed"
+
+	// Code uploads (docs/specs.md, F-003).
+	ActionCodeUploaded   Action = "code_uploaded"
+	ActionUploadRejected Action = "upload_rejected"
+	ActionCodeDeleted    Action = "code_deleted"
 )
 
 // Failure reasons for ActionLogin. Visible only to admins (F-001).

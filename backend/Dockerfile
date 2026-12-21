@@ -24,10 +24,14 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api && \
-    go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker
+    go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker && \
+    mkdir -p /out/uploads
 
 FROM ${RUNTIME_IMAGE} AS runtime
 COPY --from=build /out/api /out/worker /usr/local/bin/
+# Upload storage (F-003). A new named volume mounted here takes this owner
+# and mode: distroless has no shell to fix them afterwards.
+COPY --from=build --chown=65532:65532 --chmod=0700 /out/uploads /var/lib/whisker/uploads
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/api"]
