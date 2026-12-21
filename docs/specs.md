@@ -161,7 +161,7 @@ An open source **aggregator of security tools** for web applications. It runs SA
 **Out of scope for 0.1:** Git repositories (SEC-14), other archive formats (`.tar`, `.tar.bz2`, `.tar.xz`, `.7z`, `.rar`), single-file uploads, browsing uploaded code in the UI. The UI for deleting a project's code needs a design iteration; until then it is API only.
 
 ### F-004 SAST: code analysis
-- Opengrep with project-maintained rule packs, plus optional user rule packs.
+- Opengrep with project-maintained rule packs, plus optional user rule packs (after 0.1).
 - Supported stacks for 1.0 (custom rule packs, route extraction for correlation and verification):
 
 | Stack | Frameworks | Reference vulnerable app for tests |
@@ -172,6 +172,59 @@ An open source **aggregator of security tools** for web applications. It runs SA
 | Python | Django, Flask, FastAPI | To be selected |
 
 - Stacks are delivered incrementally across versions (order defined in `roadmap.md`). Opengrep's generic analysis runs on any language from the first version.
+
+#### Acceptance criteria (0.1)
+F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partial).
+
+**Launching scans (F-011 partial, SEC-30, SEC-31)**
+- A Manager or Analyst launches a SAST-only scan on an active project, choosing one of the project's uploads and the tools to run. In 0.1 the tools are Opengrep, then Trivy SCA and secrets when F-005 and F-006 land. Viewers cannot launch scans, and nobody can launch a scan on an archived project.
+- An upload is used by one scan only: a re-scan needs a new upload (F-003). Launching is refused for an upload that is rejected, whose code was deleted, or that another scan already uses.
+- A scan launched on an upload that is still being extracted waits for it. If the extraction rejects the archive, the scan fails with the reason "upload rejected".
+- Each scan records a sequential number within its project, the mode, the tools, the upload, who launched it, when it was created, started and finished, and a status: `queued`, `running`, `done`, `failed` or `cancelled`.
+
+**Tool jobs (SEC-10, SEC-11)**
+- Each tool of a scan runs as its own sandboxed job, with a status (`queued`, `running`, `done` or `failed`) and, when it fails, a short reason. Details go to the server log only (SEC-53).
+- Jobs run oldest first, with a configurable number at once. Failures of Docker or of the socket proxy are retried and do not fail the job. A job interrupted by a worker restart is picked up again.
+- A scan is `done` when all its jobs are done. It is `failed` when its upload was rejected or any of its jobs failed; findings from the jobs that finished are kept and shown.
+- A Manager or Analyst cancels a queued or running scan. Its running jobs are stopped and the scan is `cancelled`; findings from jobs that had already finished are kept.
+
+**Retention (SEC-43)**
+- This completes the F-003 rules that depend on scans: an upload used by a scan is not purged as unused, its code is deleted the configured number of days after the scan finishes, and a Manager cannot delete code that a queued or running scan uses.
+
+**Opengrep (SEC-10, SEC-11, SEC-15, SEC-70, SEC-74)**
+- Opengrep runs from an image built by the project: the release binary is pinned by version and SHA-256 and its Cosign signature is verified at build time, and the base image is pinned by digest. The project's rules are part of the image, so the rules version follows the whisker version.
+- Opengrep runs in the sandbox with no network and the extracted code mounted read-only. It never downloads rules, sends telemetry or checks for updates.
+- Default limits, configurable through environment variables: 30 minutes per job, 2 GB of memory, 2 CPUs, a per-file timeout, and files over 1 MB skipped.
+- The analysis runs on any language: rules for languages that are not in the code simply do not match. Files Opengrep skips or fails to parse do not fail the job; the job records how many files were scanned, skipped and had errors.
+- Opengrep's output is untrusted and size-capped; over the cap, the job fails with the reason "output too large". Raw output is not stored, only the normalised findings.
+
+**Generic rule pack**
+- About 20 to 30 rules written by the project (MIT), in `rules/generic/`, for JavaScript/TypeScript, Python, Java, PHP and Go. They cover high-value weaknesses: SQL injection by string building (CWE-89), OS command injection (CWE-78), code injection and `eval` (CWE-94, CWE-95), path traversal (CWE-22), unsafe deserialisation (CWE-502), XML parsers open to external entities (CWE-611), TLS certificate checks disabled (CWE-295), weak hashing of passwords and weak ciphers or ECB mode (CWE-327, CWE-328), insecure randomness for security values (CWE-338), open redirect (CWE-601), and cookies without the Secure or HttpOnly flag (CWE-614, CWE-1004).
+- Every rule carries this metadata:
+  - `cwe`: one or more CWE IDs;
+  - `owasp`: the OWASP Top 10:2025 category, consistent with the CWE through MITRE view 1450;
+  - `vuln_class`: the kind of vulnerability (for example `sqli`, `cmdi`, `path-traversal`), used to choose a verifier in F-015;
+  - `sink_type`: the kind of dangerous call (for example `sql-query`, `os-command`, `file-path`);
+  - `verifier`: the planned F-015 verifier, or `none`;
+  - `confidence`: `high`, `medium` or `low`;
+  - default CVSS 3.1 and 4.0 vectors (F-013).
+- Every rule has tests: annotated code it must match and code it must not match. `make check` validates the rules, runs their tests, and fails on any rule with missing or invalid metadata or an invalid CVSS vector.
+- Third-party rule sets are not included. The `opengrep-rules` and `semgrep-rules` collections carry the Commons Clause, which is not compatible with an open source project.
+
+**Findings (F-013 partial)**
+- Each Opengrep result becomes a finding with the tool and its version, the rule ID, a title and description, the rule's CWE, OWASP category, confidence and CVSS 3.1 and 4.0 vectors and scores, and the location: the file path relative to the code root, start and end line and column, and a code snippet capped in lines and bytes.
+- The severity shown is the qualitative rating of the CVSS score in the version the project displays (F-002 setting).
+- A result whose path is absolute, contains `..` or lies outside the code root is dropped and logged.
+- Snippets are stored as plain text and always escaped when displayed (SEC-16).
+
+**Audit log (SEC-60, SEC-61)**
+- Audited events: scan launched (scan ID and number, mode, tools, upload ID) and scan cancelled. Each entry records the project ID and who did it.
+
+**API**
+- Scans: launch, list a project's scans (newest first), get a scan with its jobs and each job's finding count, and cancel. Project-scoped: `analyst` to launch and cancel, `viewer` to read (SEC-30, SEC-31).
+- Findings: list a scan's findings (most severe first, paginated) and get one finding, for `viewer` and above.
+
+**Out of scope for 0.1:** user rule packs; stack-specific rule packs and route extraction (0.5, 0.9); fingerprints, deduplication and triage (0.2); CAPEC (0.2); scheduled scans and scan comparison (F-011). The scan and findings screens arrive with the implementation of the iteration 1 screens; until then this is API only.
 
 ### F-005 SAST: dependency analysis (SCA)
 - Detect vulnerable dependencies from manifests and lockfiles, with CVE, affected and fixed versions, using **Trivy** (filesystem mode).
