@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -71,7 +72,7 @@ func newAuthRouter(t *testing.T, fa *fakeAuth) http.Handler {
 	if fa.sessions == nil {
 		fa.sessions = map[string]auth.Principal{"tok-alice": alice, "tok-root": restrictedAdmin}
 	}
-	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil), fa, RouterConfig{})
+	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, &fakeProjects{}), fa, RouterConfig{Projects: &fakeProjects{}})
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
 	}
@@ -172,7 +173,9 @@ func TestDenyByDefaultForEveryOperation(t *testing.T) {
 			continue
 		}
 		method, path, _ := strings.Cut(key, " ")
-		path = param.ReplaceAllString(path, uuid.NewString())
+		// Path and required query parameters are bound before the
+		// authorizer runs, so the request carries valid ones to reach it.
+		path = param.ReplaceAllString(path, uuid.NewString()) + requiredQuery(t, spec, method, key)
 		for _, cookie := range []string{"", "unknown-token"} {
 			var opts []reqOpt
 			if cookie != "" {
@@ -188,6 +191,35 @@ func TestDenyByDefaultForEveryOperation(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("no protected operations found")
 	}
+}
+
+// validQuery holds a valid value for each required query parameter. A new
+// required parameter without one fails TestDenyByDefaultForEveryOperation.
+var validQuery = map[string]string{
+	"confirm_name": "acme-webshop",
+	"q":            "ab",
+}
+
+func requiredQuery(t *testing.T, spec *openapi3.T, method, key string) string {
+	t.Helper()
+	_, path, _ := strings.Cut(key, " ")
+	op := spec.Paths.Find(path).GetOperation(method)
+	q := url.Values{}
+	for _, ref := range op.Parameters {
+		prm := ref.Value
+		if prm.In != openapi3.ParameterInQuery || !prm.Required {
+			continue
+		}
+		v, ok := validQuery[prm.Name]
+		if !ok {
+			t.Fatalf("%s: no valid value for required query parameter %q in validQuery", key, prm.Name)
+		}
+		q.Set(prm.Name, v)
+	}
+	if len(q) == 0 {
+		return ""
+	}
+	return "?" + q.Encode()
 }
 
 func TestRouteWithoutPolicyIsDenied(t *testing.T) {
@@ -415,7 +447,7 @@ func TestChunkedOversizedBodyIs413(t *testing.T) {
 func TestValidationLogsNeverContainThePassword(t *testing.T) {
 	var logs strings.Builder
 	fa := &fakeAuth{loginP: alice}
-	h, err := NewRouter(slog.New(slog.NewJSONHandler(&logs, nil)), NewServer(fa, nil), fa, RouterConfig{})
+	h, err := NewRouter(slog.New(slog.NewJSONHandler(&logs, nil)), NewServer(fa, nil, &fakeProjects{}), fa, RouterConfig{Projects: &fakeProjects{}})
 	if err != nil {
 		t.Fatal(err)
 	}

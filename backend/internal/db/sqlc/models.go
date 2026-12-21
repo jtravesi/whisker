@@ -22,6 +22,27 @@ type AuditLog struct {
 	RequestID    *string
 	ClientIp     *netip.Addr
 	Details      []byte
+	ProjectID    *uuid.UUID
+}
+
+type Project struct {
+	ID             uuid.UUID
+	Name           string
+	Description    string
+	ReportLanguage string
+	CvssVersion    string
+	CreatedBy      uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	ArchivedAt     *time.Time
+}
+
+type ProjectMember struct {
+	ProjectID uuid.UUID
+	UserID    uuid.UUID
+	Role      string
+	AddedAt   time.Time
+	AddedBy   *uuid.UUID
 }
 
 type Session struct {

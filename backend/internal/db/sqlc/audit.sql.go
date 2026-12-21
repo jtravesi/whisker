@@ -46,8 +46,8 @@ func (q *Queries) CountAuditEvents(ctx context.Context, arg CountAuditEventsPara
 }
 
 const insertAuditEvent = `-- name: InsertAuditEvent :exec
-INSERT INTO audit_log (at, actor_user_id, action, target_user_id, outcome, reason, request_id, client_ip, details)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO audit_log (at, actor_user_id, action, target_user_id, project_id, outcome, reason, request_id, client_ip, details)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type InsertAuditEventParams struct {
@@ -55,6 +55,7 @@ type InsertAuditEventParams struct {
 	ActorUserID  *uuid.UUID
 	Action       string
 	TargetUserID *uuid.UUID
+	ProjectID    *uuid.UUID
 	Outcome      string
 	Reason       *string
 	RequestID    *string
@@ -68,6 +69,7 @@ func (q *Queries) InsertAuditEvent(ctx context.Context, arg InsertAuditEventPara
 		arg.ActorUserID,
 		arg.Action,
 		arg.TargetUserID,
+		arg.ProjectID,
 		arg.Outcome,
 		arg.Reason,
 		arg.RequestID,
@@ -78,7 +80,7 @@ func (q *Queries) InsertAuditEvent(ctx context.Context, arg InsertAuditEventPara
 }
 
 const listAuditEvents = `-- name: ListAuditEvents :many
-SELECT id, at, actor_user_id, action, target_user_id, outcome, reason, request_id, client_ip, details FROM audit_log ORDER BY id
+SELECT id, at, actor_user_id, action, target_user_id, outcome, reason, request_id, client_ip, details, project_id FROM audit_log ORDER BY id
 `
 
 func (q *Queries) ListAuditEvents(ctx context.Context) ([]AuditLog, error) {
@@ -101,6 +103,7 @@ func (q *Queries) ListAuditEvents(ctx context.Context) ([]AuditLog, error) {
 			&i.RequestID,
 			&i.ClientIp,
 			&i.Details,
+			&i.ProjectID,
 		); err != nil {
 			return nil, err
 		}
@@ -113,7 +116,7 @@ func (q *Queries) ListAuditEvents(ctx context.Context) ([]AuditLog, error) {
 }
 
 const listAuditEventsForTarget = `-- name: ListAuditEventsForTarget :many
-SELECT id, at, actor_user_id, action, target_user_id, outcome, reason, request_id, client_ip, details FROM audit_log WHERE target_user_id = $1 ORDER BY id
+SELECT id, at, actor_user_id, action, target_user_id, outcome, reason, request_id, client_ip, details, project_id FROM audit_log WHERE target_user_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListAuditEventsForTarget(ctx context.Context, targetUserID *uuid.UUID) ([]AuditLog, error) {
@@ -136,6 +139,7 @@ func (q *Queries) ListAuditEventsForTarget(ctx context.Context, targetUserID *uu
 			&i.RequestID,
 			&i.ClientIp,
 			&i.Details,
+			&i.ProjectID,
 		); err != nil {
 			return nil, err
 		}
@@ -150,10 +154,11 @@ func (q *Queries) ListAuditEventsForTarget(ctx context.Context, targetUserID *uu
 const searchAuditEvents = `-- name: SearchAuditEvents :many
 SELECT a.id, a.at, a.actor_user_id, actor.username AS actor_username, a.action,
        a.target_user_id, target.username AS target_username, a.outcome, a.reason,
-       a.client_ip, a.details
+       a.client_ip, a.details, a.project_id, p.name AS project_name
 FROM audit_log a
 LEFT JOIN users actor ON actor.id = a.actor_user_id
 LEFT JOIN users target ON target.id = a.target_user_id
+LEFT JOIN projects p ON p.id = a.project_id
 WHERE ($1::text IS NULL OR a.action = $1::text)
   AND ($2::uuid IS NULL OR a.actor_user_id = $2::uuid
        OR a.target_user_id = $2::uuid)
@@ -185,6 +190,8 @@ type SearchAuditEventsRow struct {
 	Reason         *string
 	ClientIp       *netip.Addr
 	Details        []byte
+	ProjectID      *uuid.UUID
+	ProjectName    *string
 }
 
 // Newest first, filtered; nullable arguments mean "no filter".
@@ -216,6 +223,8 @@ func (q *Queries) SearchAuditEvents(ctx context.Context, arg SearchAuditEventsPa
 			&i.Reason,
 			&i.ClientIp,
 			&i.Details,
+			&i.ProjectID,
+			&i.ProjectName,
 		); err != nil {
 			return nil, err
 		}

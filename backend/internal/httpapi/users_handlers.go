@@ -248,5 +248,14 @@ func toAuditEvent(r sqlc.SearchAuditEventsRow) AuditEvent {
 		e.ClientIp = &ip
 	}
 	_ = json.Unmarshal(r.Details, &e.Details) // written by audit.Record as a JSON object
+	if r.ProjectID != nil {
+		// The current name, or the name recorded with the event when the
+		// project has been deleted.
+		name, _ := e.Details["project_name"].(string)
+		if r.ProjectName != nil {
+			name = *r.ProjectName
+		}
+		e.Project = &ProjectRef{Id: *r.ProjectID, Name: name}
+	}
 	return e
 }

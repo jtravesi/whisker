@@ -29,14 +29,15 @@ const maxRequestBody = 1 << 20 // 1 MiB
 type Server struct {
 	auth         AuthService
 	audit        AuditReader
+	projects     ProjectService
 	loginLimiter *ipLimiter
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
 // NewServer returns the API handlers.
-func NewServer(authSvc AuthService, auditReader AuditReader) *Server {
-	return &Server{auth: authSvc, audit: auditReader, loginLimiter: newIPLimiter(loginInterval, loginBurst)}
+func NewServer(authSvc AuthService, auditReader AuditReader, projectSvc ProjectService) *Server {
+	return &Server{auth: authSvc, audit: auditReader, projects: projectSvc, loginLimiter: newIPLimiter(loginInterval, loginBurst)}
 }
 
 // GetHealth is a liveness check: it does not touch the database.
@@ -48,6 +49,9 @@ func (s *Server) GetHealth(_ context.Context, _ GetHealthRequestObject) (GetHeal
 type RouterConfig struct {
 	// TrustedProxies are skipped when resolving the client IP (clientIP).
 	TrustedProxies []netip.Prefix
+	// Projects resolves the caller's role for project-scoped operations.
+	// Required: the router refuses to start without it.
+	Projects ProjectAccessResolver
 }
 
 // NewRouter returns the API handler with the middleware stack applied.
@@ -62,7 +66,10 @@ func NewRouter(logger *slog.Logger, srv StrictServerInterface, authn Authenticat
 	if err != nil {
 		return nil, fmt.Errorf("authorization policies: %w", err)
 	}
-	az := &authorizer{policies: policies, authn: authn, trusted: cfg.TrustedProxies, logger: logger}
+	if cfg.Projects == nil {
+		return nil, errors.New("router config: no project access resolver")
+	}
+	az := &authorizer{policies: policies, authn: authn, projects: cfg.Projects, trusted: cfg.TrustedProxies, logger: logger}
 
 	r := chi.NewRouter()
 	r.Use(

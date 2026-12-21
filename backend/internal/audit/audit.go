@@ -37,6 +37,16 @@ const (
 	ActionUserDisabled          Action = "user_disabled"
 	ActionUserEnabled           Action = "user_enabled"
 	ActionAccountUnlocked       Action = "account_unlocked"
+
+	// Projects (docs/specs.md, F-002).
+	ActionProjectCreated    Action = "project_created"
+	ActionProjectUpdated    Action = "project_updated"
+	ActionProjectArchived   Action = "project_archived"
+	ActionProjectRestored   Action = "project_restored"
+	ActionProjectDeleted    Action = "project_deleted"
+	ActionMemberAdded       Action = "member_added"
+	ActionMemberRoleChanged Action = "member_role_changed"
+	ActionMemberRemoved     Action = "member_removed"
 )
 
 // Failure reasons for ActionLogin. Visible only to admins (F-001).
@@ -50,9 +60,12 @@ const (
 
 // Event is one audit log entry.
 type Event struct {
-	Actor     *uuid.UUID
-	Action    Action
-	Target    *uuid.UUID
+	Actor  *uuid.UUID
+	Action Action
+	Target *uuid.UUID
+	// Project is the project the event is about. It is not a foreign key,
+	// so entries about a deleted project stay (F-002).
+	Project   *uuid.UUID
 	Success   bool
 	Reason    string
 	RequestID string
@@ -79,6 +92,7 @@ func Record(ctx context.Context, q *sqlc.Queries, at time.Time, e Event) error {
 		ActorUserID:  e.Actor,
 		Action:       string(e.Action),
 		TargetUserID: e.Target,
+		ProjectID:    e.Project,
 		Outcome:      outcome,
 		Reason:       optional(e.Reason),
 		RequestID:    optional(e.RequestID),

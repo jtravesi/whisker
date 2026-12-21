@@ -301,6 +301,161 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the projects visible to the caller
+         * @description Members see their projects; admins see every project.
+         */
+        get: operations["listProjects"];
+        put?: never;
+        /**
+         * Create a project
+         * @description The caller becomes its first Manager. Only admins may set `first_manager_id` to choose another active user.
+         */
+        post: operations["createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** Get a project */
+        get: operations["getProject"];
+        put?: never;
+        post?: never;
+        /**
+         * Permanently delete an archived project
+         * @description Removes the project, its members and all its data. Audit log entries about the project are kept.
+         */
+        delete: operations["deleteProject"];
+        options?: never;
+        head?: never;
+        /** Change the name, description or settings of an active project */
+        patch: operations["updateProject"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive a project (read-only until restored) */
+        post: operations["archiveProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore an archived project */
+        post: operations["restoreProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** List the members of a project */
+        get: operations["listProjectMembers"];
+        put?: never;
+        /** Add an active user to an active project */
+        post: operations["addProjectMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                userId: components["parameters"]["MemberUserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a member from a project
+         * @description The last Manager cannot be removed.
+         */
+        delete: operations["removeProjectMember"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a member's role
+         * @description The last Manager cannot be given another role.
+         */
+        patch: operations["updateProjectMember"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/member-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Search active users who are not members, to add them
+         * @description Matches username or display name. Returns at most 10 users with only their username and display name, plus how many match in total.
+         */
+        get: operations["searchMemberCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -407,6 +562,7 @@ export interface components {
             actor?: components["schemas"]["UserRef"];
             action: string;
             target?: components["schemas"]["UserRef"];
+            project?: components["schemas"]["ProjectRef"];
             /** @enum {string} */
             outcome: "success" | "failure";
             reason?: string;
@@ -425,8 +581,112 @@ export interface components {
             /** Format: int64 */
             next_before_id?: number;
         };
+        ProjectName: string;
+        /** @enum {string} */
+        ProjectRole: "manager" | "analyst" | "viewer";
+        /**
+         * @description The caller's role; `admin` for an admin who is not a member
+         * @enum {string}
+         */
+        EffectiveProjectRole: "manager" | "analyst" | "viewer" | "admin";
+        /** @enum {string} */
+        ReportLanguage: "en" | "es";
+        /** @enum {string} */
+        CvssVersion: "4.0" | "3.1";
+        Project: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            report_language: components["schemas"]["ReportLanguage"];
+            cvss_version: components["schemas"]["CvssVersion"];
+            /** Format: date-time */
+            created_at: string;
+            created_by: components["schemas"]["UserRef"];
+            /** Format: date-time */
+            archived_at?: string;
+            /** Format: int64 */
+            member_count: number;
+            my_role: components["schemas"]["EffectiveProjectRole"];
+        };
+        ProjectList: {
+            projects: components["schemas"]["Project"][];
+        };
+        CreateProjectRequest: {
+            name: components["schemas"]["ProjectName"];
+            description?: string;
+            report_language?: components["schemas"]["ReportLanguage"];
+            cvss_version?: components["schemas"]["CvssVersion"];
+            /**
+             * Format: uuid
+             * @description Admins only; defaults to the caller
+             */
+            first_manager_id?: string;
+        };
+        UpdateProjectRequest: {
+            name?: components["schemas"]["ProjectName"];
+            description?: string;
+            report_language?: components["schemas"]["ReportLanguage"];
+            cvss_version?: components["schemas"]["CvssVersion"];
+        };
+        ProjectMember: {
+            user: components["schemas"]["MemberUser"];
+            role: components["schemas"]["ProjectRole"];
+            /** @enum {string} */
+            status: "active" | "disabled";
+            /** Format: date-time */
+            added_at: string;
+        };
+        MemberUser: {
+            /** Format: uuid */
+            id: string;
+            username: string;
+            display_name: string;
+        };
+        ProjectMemberList: {
+            members: components["schemas"]["ProjectMember"][];
+        };
+        AddProjectMemberRequest: {
+            /** Format: uuid */
+            user_id: string;
+            role: components["schemas"]["ProjectRole"];
+        };
+        UpdateProjectMemberRequest: {
+            role: components["schemas"]["ProjectRole"];
+        };
+        MemberCandidateList: {
+            users: components["schemas"]["MemberUser"][];
+            /**
+             * Format: int64
+             * @description Users matching the search, of which at most 10 are returned
+             */
+            total: number;
+        };
+        ProjectRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
     };
     responses: {
+        /** @description The project */
+        ProjectResponse: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Project"];
+            };
+        };
+        /** @description The member */
+        ProjectMemberResponse: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ProjectMember"];
+            };
+        };
         /** @description The account after the change */
         UserResponse: {
             headers: {
@@ -445,7 +705,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`. */
+        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`. */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -454,7 +714,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Invalid request */
+        /** @description Invalid request. Codes besides `invalid request`: `invalid_user` (the user does not exist or is disabled), `confirm_mismatch` (the confirmation does not match the project name). */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -502,6 +762,8 @@ export interface components {
     };
     parameters: {
         UserId: string;
+        ProjectId: string;
+        MemberUserId: string;
     };
     requestBodies: never;
     headers: never;
@@ -910,6 +1172,282 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listProjects: {
+        parameters: {
+            query?: {
+                status?: "active" | "archived" | "all";
+                /** @description Exact project name, to resolve a name from a UI URL */
+                name?: components["schemas"]["ProjectName"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Projects, sorted by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["ProjectResponse"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ProjectResponse"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteProject: {
+        parameters: {
+            query: {
+                /** @description Must equal the project name */
+                confirm_name: components["schemas"]["ProjectName"];
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ProjectResponse"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    archiveProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ProjectResponse"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    restoreProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ProjectResponse"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listProjectMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Members, sorted by username */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMemberList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addProjectMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddProjectMemberRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["ProjectMemberResponse"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    removeProjectMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                userId: components["parameters"]["MemberUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Member removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateProjectMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                userId: components["parameters"]["MemberUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectMemberRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ProjectMemberResponse"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    searchMemberCandidates: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching users, sorted by username */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberCandidateList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
 }

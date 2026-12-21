@@ -40,6 +40,48 @@ func (e AuditEventOutcome) Valid() bool {
 	}
 }
 
+// Defines values for CvssVersion.
+const (
+	N31 CvssVersion = "3.1"
+	N40 CvssVersion = "4.0"
+)
+
+// Valid indicates whether the value is a known member of the CvssVersion enum.
+func (e CvssVersion) Valid() bool {
+	switch e {
+	case N31:
+		return true
+	case N40:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EffectiveProjectRole.
+const (
+	EffectiveProjectRoleAdmin   EffectiveProjectRole = "admin"
+	EffectiveProjectRoleAnalyst EffectiveProjectRole = "analyst"
+	EffectiveProjectRoleManager EffectiveProjectRole = "manager"
+	EffectiveProjectRoleViewer  EffectiveProjectRole = "viewer"
+)
+
+// Valid indicates whether the value is a known member of the EffectiveProjectRole enum.
+func (e EffectiveProjectRole) Valid() bool {
+	switch e {
+	case EffectiveProjectRoleAdmin:
+		return true
+	case EffectiveProjectRoleAnalyst:
+		return true
+	case EffectiveProjectRoleManager:
+		return true
+	case EffectiveProjectRoleViewer:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GlobalRole.
 const (
 	GlobalRoleAdmin GlobalRole = "admin"
@@ -76,6 +118,63 @@ func (e LoginErrorError) Valid() bool {
 	}
 }
 
+// Defines values for ProjectMemberStatus.
+const (
+	ProjectMemberStatusActive   ProjectMemberStatus = "active"
+	ProjectMemberStatusDisabled ProjectMemberStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the ProjectMemberStatus enum.
+func (e ProjectMemberStatus) Valid() bool {
+	switch e {
+	case ProjectMemberStatusActive:
+		return true
+	case ProjectMemberStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRole.
+const (
+	ProjectRoleAnalyst ProjectRole = "analyst"
+	ProjectRoleManager ProjectRole = "manager"
+	ProjectRoleViewer  ProjectRole = "viewer"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRole enum.
+func (e ProjectRole) Valid() bool {
+	switch e {
+	case ProjectRoleAnalyst:
+		return true
+	case ProjectRoleManager:
+		return true
+	case ProjectRoleViewer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReportLanguage.
+const (
+	En ReportLanguage = "en"
+	Es ReportLanguage = "es"
+)
+
+// Valid indicates whether the value is a known member of the ReportLanguage enum.
+func (e ReportLanguage) Valid() bool {
+	switch e {
+	case En:
+		return true
+	case Es:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SessionRestriction.
 const (
 	MfaEnrollment  SessionRestriction = "mfa_enrollment"
@@ -96,19 +195,19 @@ func (e SessionRestriction) Valid() bool {
 
 // Defines values for UserStatus.
 const (
-	Active   UserStatus = "active"
-	Disabled UserStatus = "disabled"
-	Locked   UserStatus = "locked"
+	UserStatusActive   UserStatus = "active"
+	UserStatusDisabled UserStatus = "disabled"
+	UserStatusLocked   UserStatus = "locked"
 )
 
 // Valid indicates whether the value is a known member of the UserStatus enum.
 func (e UserStatus) Valid() bool {
 	switch e {
-	case Active:
+	case UserStatusActive:
 		return true
-	case Disabled:
+	case UserStatusDisabled:
 		return true
-	case Locked:
+	case UserStatusLocked:
 		return true
 	default:
 		return false
@@ -130,6 +229,33 @@ func (e GetHealth200JSONResponseBodyStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListProjectsParamsStatus.
+const (
+	ListProjectsParamsStatusActive   ListProjectsParamsStatus = "active"
+	ListProjectsParamsStatusAll      ListProjectsParamsStatus = "all"
+	ListProjectsParamsStatusArchived ListProjectsParamsStatus = "archived"
+)
+
+// Valid indicates whether the value is a known member of the ListProjectsParamsStatus enum.
+func (e ListProjectsParamsStatus) Valid() bool {
+	switch e {
+	case ListProjectsParamsStatusActive:
+		return true
+	case ListProjectsParamsStatusAll:
+		return true
+	case ListProjectsParamsStatusArchived:
+		return true
+	default:
+		return false
+	}
+}
+
+// AddProjectMemberRequest defines model for AddProjectMemberRequest.
+type AddProjectMemberRequest struct {
+	Role   ProjectRole        `json:"role"`
+	UserId openapi_types.UUID `json:"user_id"`
+}
+
 // AuditEvent defines model for AuditEvent.
 type AuditEvent struct {
 	Action   string            `json:"action"`
@@ -139,6 +265,7 @@ type AuditEvent struct {
 	Details  map[string]any    `json:"details"`
 	Id       int64             `json:"id"`
 	Outcome  AuditEventOutcome `json:"outcome"`
+	Project  *ProjectRef       `json:"project,omitempty"`
 	Reason   *string           `json:"reason,omitempty"`
 	Target   *UserRef          `json:"target,omitempty"`
 }
@@ -153,6 +280,17 @@ type AuditEventList struct {
 
 	// Total Events matching the filters, across all pages
 	Total int64 `json:"total"`
+}
+
+// CreateProjectRequest defines model for CreateProjectRequest.
+type CreateProjectRequest struct {
+	CvssVersion *CvssVersion `json:"cvss_version,omitempty"`
+	Description *string      `json:"description,omitempty"`
+
+	// FirstManagerId Admins only; defaults to the caller
+	FirstManagerId *openapi_types.UUID `json:"first_manager_id,omitempty"`
+	Name           ProjectName         `json:"name"`
+	ReportLanguage *ReportLanguage     `json:"report_language,omitempty"`
 }
 
 // CreateUserRequest defines model for CreateUserRequest.
@@ -179,6 +317,12 @@ type CurrentUser struct {
 	Restrictions []SessionRestriction `json:"restrictions"`
 	Username     string               `json:"username"`
 }
+
+// CvssVersion defines model for CvssVersion.
+type CvssVersion string
+
+// EffectiveProjectRole The caller's role; `admin` for an admin who is not a member
+type EffectiveProjectRole string
 
 // Error defines model for Error.
 type Error struct {
@@ -210,6 +354,20 @@ type LoginResponse struct {
 	User CurrentUser `json:"user"`
 }
 
+// MemberCandidateList defines model for MemberCandidateList.
+type MemberCandidateList struct {
+	// Total Users matching the search, of which at most 10 are returned
+	Total int64        `json:"total"`
+	Users []MemberUser `json:"users"`
+}
+
+// MemberUser defines model for MemberUser.
+type MemberUser struct {
+	DisplayName string             `json:"display_name"`
+	Id          openapi_types.UUID `json:"id"`
+	Username    string             `json:"username"`
+}
+
 // MfaConfirmRequest defines model for MfaConfirmRequest.
 type MfaConfirmRequest struct {
 	Code TotpCode `json:"code"`
@@ -236,6 +394,58 @@ type PasswordChangeRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
+// Project defines model for Project.
+type Project struct {
+	ArchivedAt  *time.Time         `json:"archived_at,omitempty"`
+	CreatedAt   time.Time          `json:"created_at"`
+	CreatedBy   UserRef            `json:"created_by"`
+	CvssVersion CvssVersion        `json:"cvss_version"`
+	Description string             `json:"description"`
+	Id          openapi_types.UUID `json:"id"`
+	MemberCount int64              `json:"member_count"`
+
+	// MyRole The caller's role; `admin` for an admin who is not a member
+	MyRole         EffectiveProjectRole `json:"my_role"`
+	Name           string               `json:"name"`
+	ReportLanguage ReportLanguage       `json:"report_language"`
+}
+
+// ProjectList defines model for ProjectList.
+type ProjectList struct {
+	Projects []Project `json:"projects"`
+}
+
+// ProjectMember defines model for ProjectMember.
+type ProjectMember struct {
+	AddedAt time.Time           `json:"added_at"`
+	Role    ProjectRole         `json:"role"`
+	Status  ProjectMemberStatus `json:"status"`
+	User    MemberUser          `json:"user"`
+}
+
+// ProjectMemberStatus defines model for ProjectMember.Status.
+type ProjectMemberStatus string
+
+// ProjectMemberList defines model for ProjectMemberList.
+type ProjectMemberList struct {
+	Members []ProjectMember `json:"members"`
+}
+
+// ProjectName defines model for ProjectName.
+type ProjectName = string
+
+// ProjectRef defines model for ProjectRef.
+type ProjectRef struct {
+	Id   openapi_types.UUID `json:"id"`
+	Name string             `json:"name"`
+}
+
+// ProjectRole defines model for ProjectRole.
+type ProjectRole string
+
+// ReportLanguage defines model for ReportLanguage.
+type ReportLanguage string
+
 // SessionRestriction Present while the session is limited to completing this step (plus logout).
 type SessionRestriction string
 
@@ -246,6 +456,19 @@ type TemporaryPassword struct {
 
 // TotpCode defines model for TotpCode.
 type TotpCode = string
+
+// UpdateProjectMemberRequest defines model for UpdateProjectMemberRequest.
+type UpdateProjectMemberRequest struct {
+	Role ProjectRole `json:"role"`
+}
+
+// UpdateProjectRequest defines model for UpdateProjectRequest.
+type UpdateProjectRequest struct {
+	CvssVersion    *CvssVersion    `json:"cvss_version,omitempty"`
+	Description    *string         `json:"description,omitempty"`
+	Name           *ProjectName    `json:"name,omitempty"`
+	ReportLanguage *ReportLanguage `json:"report_language,omitempty"`
+}
 
 // UpdateUserRequest defines model for UpdateUserRequest.
 type UpdateUserRequest struct {
@@ -280,6 +503,12 @@ type UserRef struct {
 // UserStatus defines model for UserStatus.
 type UserStatus string
 
+// MemberUserId defines model for MemberUserId.
+type MemberUserId = openapi_types.UUID
+
+// ProjectId defines model for ProjectId.
+type ProjectId = openapi_types.UUID
+
 // UserId defines model for UserId.
 type UserId = openapi_types.UUID
 
@@ -294,6 +523,12 @@ type Forbidden = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
+
+// ProjectMemberResponse defines model for ProjectMemberResponse.
+type ProjectMemberResponse = ProjectMember
+
+// ProjectResponse defines model for ProjectResponse.
+type ProjectResponse = Project
 
 // ServiceUnavailable defines model for ServiceUnavailable.
 type ServiceUnavailable = Error
@@ -324,6 +559,28 @@ type ListAuditEventsParams struct {
 // GetHealth200JSONResponseBodyStatus defines model for GetHealth200JSONResponseBody.Status.
 type GetHealth200JSONResponseBodyStatus string
 
+// ListProjectsParams defines parameters for ListProjects.
+type ListProjectsParams struct {
+	Status *ListProjectsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Name Exact project name, to resolve a name from a UI URL
+	Name *ProjectName `form:"name,omitempty" json:"name,omitempty"`
+}
+
+// ListProjectsParamsStatus defines parameters for ListProjects.
+type ListProjectsParamsStatus string
+
+// DeleteProjectParams defines parameters for DeleteProject.
+type DeleteProjectParams struct {
+	// ConfirmName Must equal the project name
+	ConfirmName ProjectName `form:"confirm_name" json:"confirm_name"`
+}
+
+// SearchMemberCandidatesParams defines parameters for SearchMemberCandidates.
+type SearchMemberCandidatesParams struct {
+	Q string `form:"q" json:"q"`
+}
+
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
 
@@ -335,6 +592,18 @@ type DisableMfaJSONRequestBody = MfaDisableRequest
 
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = PasswordChangeRequest
+
+// CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
+type CreateProjectJSONRequestBody = CreateProjectRequest
+
+// UpdateProjectJSONRequestBody defines body for UpdateProject for application/json ContentType.
+type UpdateProjectJSONRequestBody = UpdateProjectRequest
+
+// AddProjectMemberJSONRequestBody defines body for AddProjectMember for application/json ContentType.
+type AddProjectMemberJSONRequestBody = AddProjectMemberRequest
+
+// UpdateProjectMemberJSONRequestBody defines body for UpdateProjectMember for application/json ContentType.
+type UpdateProjectMemberJSONRequestBody = UpdateProjectMemberRequest
 
 // CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
 type CreateUserJSONRequestBody = CreateUserRequest
@@ -371,6 +640,42 @@ type ServerInterface interface {
 	// GetHealth Liveness check
 	// (GET /api/v1/health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
+	// ListProjects List the projects visible to the caller
+	// (GET /api/v1/projects)
+	ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams)
+	// CreateProject Create a project
+	// (POST /api/v1/projects)
+	CreateProject(w http.ResponseWriter, r *http.Request)
+	// DeleteProject Permanently delete an archived project
+	// (DELETE /api/v1/projects/{projectId})
+	DeleteProject(w http.ResponseWriter, r *http.Request, projectId ProjectId, params DeleteProjectParams)
+	// GetProject Get a project
+	// (GET /api/v1/projects/{projectId})
+	GetProject(w http.ResponseWriter, r *http.Request, projectId ProjectId)
+	// UpdateProject Change the name, description or settings of an active project
+	// (PATCH /api/v1/projects/{projectId})
+	UpdateProject(w http.ResponseWriter, r *http.Request, projectId ProjectId)
+	// ArchiveProject Archive a project (read-only until restored)
+	// (POST /api/v1/projects/{projectId}/archive)
+	ArchiveProject(w http.ResponseWriter, r *http.Request, projectId ProjectId)
+	// SearchMemberCandidates Search active users who are not members, to add them
+	// (GET /api/v1/projects/{projectId}/member-candidates)
+	SearchMemberCandidates(w http.ResponseWriter, r *http.Request, projectId ProjectId, params SearchMemberCandidatesParams)
+	// ListProjectMembers List the members of a project
+	// (GET /api/v1/projects/{projectId}/members)
+	ListProjectMembers(w http.ResponseWriter, r *http.Request, projectId ProjectId)
+	// AddProjectMember Add an active user to an active project
+	// (POST /api/v1/projects/{projectId}/members)
+	AddProjectMember(w http.ResponseWriter, r *http.Request, projectId ProjectId)
+	// RemoveProjectMember Remove a member from a project
+	// (DELETE /api/v1/projects/{projectId}/members/{userId})
+	RemoveProjectMember(w http.ResponseWriter, r *http.Request, projectId ProjectId, userId MemberUserId)
+	// UpdateProjectMember Change a member's role
+	// (PATCH /api/v1/projects/{projectId}/members/{userId})
+	UpdateProjectMember(w http.ResponseWriter, r *http.Request, projectId ProjectId, userId MemberUserId)
+	// RestoreProject Restore an archived project
+	// (POST /api/v1/projects/{projectId}/restore)
+	RestoreProject(w http.ResponseWriter, r *http.Request, projectId ProjectId)
 	// ListUsers List every account (Admin)
 	// (GET /api/v1/users)
 	ListUsers(w http.ResponseWriter, r *http.Request)
@@ -451,6 +756,78 @@ func (_ Unimplemented) ChangePassword(w http.ResponseWriter, r *http.Request) {
 // GetHealth Liveness check
 // (GET /api/v1/health)
 func (_ Unimplemented) GetHealth(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjects List the projects visible to the caller
+// (GET /api/v1/projects)
+func (_ Unimplemented) ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateProject Create a project
+// (POST /api/v1/projects)
+func (_ Unimplemented) CreateProject(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteProject Permanently delete an archived project
+// (DELETE /api/v1/projects/{projectId})
+func (_ Unimplemented) DeleteProject(w http.ResponseWriter, r *http.Request, projectId ProjectId, params DeleteProjectParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProject Get a project
+// (GET /api/v1/projects/{projectId})
+func (_ Unimplemented) GetProject(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateProject Change the name, description or settings of an active project
+// (PATCH /api/v1/projects/{projectId})
+func (_ Unimplemented) UpdateProject(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ArchiveProject Archive a project (read-only until restored)
+// (POST /api/v1/projects/{projectId}/archive)
+func (_ Unimplemented) ArchiveProject(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SearchMemberCandidates Search active users who are not members, to add them
+// (GET /api/v1/projects/{projectId}/member-candidates)
+func (_ Unimplemented) SearchMemberCandidates(w http.ResponseWriter, r *http.Request, projectId ProjectId, params SearchMemberCandidatesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjectMembers List the members of a project
+// (GET /api/v1/projects/{projectId}/members)
+func (_ Unimplemented) ListProjectMembers(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AddProjectMember Add an active user to an active project
+// (POST /api/v1/projects/{projectId}/members)
+func (_ Unimplemented) AddProjectMember(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RemoveProjectMember Remove a member from a project
+// (DELETE /api/v1/projects/{projectId}/members/{userId})
+func (_ Unimplemented) RemoveProjectMember(w http.ResponseWriter, r *http.Request, projectId ProjectId, userId MemberUserId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateProjectMember Change a member's role
+// (PATCH /api/v1/projects/{projectId}/members/{userId})
+func (_ Unimplemented) UpdateProjectMember(w http.ResponseWriter, r *http.Request, projectId ProjectId, userId MemberUserId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreProject Restore an archived project
+// (POST /api/v1/projects/{projectId}/restore)
+func (_ Unimplemented) RestoreProject(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -712,6 +1089,376 @@ func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetHealth(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProjects operation middleware
+func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListProjectsParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "name" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "name", r.URL.Query(), &params.Name, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "name"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjects(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateProject operation middleware
+func (siw *ServerInterfaceWrapper) CreateProject(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateProject(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteProject operation middleware
+func (siw *ServerInterfaceWrapper) DeleteProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteProjectParams
+
+	// ------------- Required query parameter "confirm_name" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "confirm_name", r.URL.Query(), &params.ConfirmName, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "confirm_name"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "confirm_name", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteProject(w, r, projectId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProject operation middleware
+func (siw *ServerInterfaceWrapper) GetProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProject(w, r, projectId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateProject operation middleware
+func (siw *ServerInterfaceWrapper) UpdateProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateProject(w, r, projectId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ArchiveProject operation middleware
+func (siw *ServerInterfaceWrapper) ArchiveProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ArchiveProject(w, r, projectId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchMemberCandidates operation middleware
+func (siw *ServerInterfaceWrapper) SearchMemberCandidates(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchMemberCandidatesParams
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchMemberCandidates(w, r, projectId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProjectMembers operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectMembers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectMembers(w, r, projectId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddProjectMember operation middleware
+func (siw *ServerInterfaceWrapper) AddProjectMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddProjectMember(w, r, projectId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveProjectMember operation middleware
+func (siw *ServerInterfaceWrapper) RemoveProjectMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "userId" -------------
+	var userId MemberUserId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "userId", chi.URLParam(r, "userId"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "userId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveProjectMember(w, r, projectId, userId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateProjectMember operation middleware
+func (siw *ServerInterfaceWrapper) UpdateProjectMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "userId" -------------
+	var userId MemberUserId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "userId", chi.URLParam(r, "userId"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "userId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateProjectMember(w, r, projectId, userId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreProject operation middleware
+func (siw *ServerInterfaceWrapper) RestoreProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreProject(w, r, projectId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1070,6 +1817,42 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/audit-events", wrapper.ListAuditEvents)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects", wrapper.ListProjects)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/projects", wrapper.CreateProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/projects/{projectId}", wrapper.DeleteProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{projectId}", wrapper.GetProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/projects/{projectId}", wrapper.UpdateProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/projects/{projectId}/archive", wrapper.ArchiveProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/projects/{projectId}/restore", wrapper.RestoreProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{projectId}/members", wrapper.ListProjectMembers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/projects/{projectId}/members", wrapper.AddProjectMember)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/projects/{projectId}/members/{userId}", wrapper.RemoveProjectMember)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/projects/{projectId}/members/{userId}", wrapper.UpdateProjectMember)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{projectId}/member-candidates", wrapper.SearchMemberCandidates)
+	})
 
 	return r
 }
@@ -1081,6 +1864,10 @@ type ConflictJSONResponse Error
 type ForbiddenJSONResponse Error
 
 type NotFoundJSONResponse Error
+
+type ProjectMemberResponseJSONResponse ProjectMember
+
+type ProjectResponseJSONResponse Project
 
 type ServiceUnavailableJSONResponse Error
 
@@ -1610,6 +2397,955 @@ func (response GetHealth200JSONResponse) VisitGetHealthResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectsRequestObject struct {
+	Params ListProjectsParams
+}
+
+type ListProjectsResponseObject interface {
+	VisitListProjectsResponse(w http.ResponseWriter) error
+}
+
+type ListProjects200JSONResponse ProjectList
+
+func (response ListProjects200JSONResponse) VisitListProjectsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjects400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListProjects400JSONResponse) VisitListProjectsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjects401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListProjects401JSONResponse) VisitListProjectsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjects403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListProjects403JSONResponse) VisitListProjectsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProjectRequestObject struct {
+	Body *CreateProjectJSONRequestBody
+}
+
+type CreateProjectResponseObject interface {
+	VisitCreateProjectResponse(w http.ResponseWriter) error
+}
+
+type CreateProject201JSONResponse struct{ ProjectResponseJSONResponse }
+
+func (response CreateProject201JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProjectResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateProject400JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CreateProject401JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CreateProject403JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreateProject409JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteProjectRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+	Params    DeleteProjectParams
+}
+
+type DeleteProjectResponseObject interface {
+	VisitDeleteProjectResponse(w http.ResponseWriter) error
+}
+
+type DeleteProject204Response struct {
+}
+
+func (response DeleteProject204Response) VisitDeleteProjectResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteProject400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DeleteProject400JSONResponse) VisitDeleteProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteProject401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DeleteProject401JSONResponse) VisitDeleteProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteProject403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DeleteProject403JSONResponse) VisitDeleteProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteProject404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteProject404JSONResponse) VisitDeleteProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteProject409JSONResponse struct{ ConflictJSONResponse }
+
+func (response DeleteProject409JSONResponse) VisitDeleteProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProjectRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+}
+
+type GetProjectResponseObject interface {
+	VisitGetProjectResponse(w http.ResponseWriter) error
+}
+
+type GetProject200JSONResponse struct{ ProjectResponseJSONResponse }
+
+func (response GetProject200JSONResponse) VisitGetProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProjectResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProject401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetProject401JSONResponse) VisitGetProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProject403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetProject403JSONResponse) VisitGetProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProject404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetProject404JSONResponse) VisitGetProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+	Body      *UpdateProjectJSONRequestBody
+}
+
+type UpdateProjectResponseObject interface {
+	VisitUpdateProjectResponse(w http.ResponseWriter) error
+}
+
+type UpdateProject200JSONResponse struct{ ProjectResponseJSONResponse }
+
+func (response UpdateProject200JSONResponse) VisitUpdateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProjectResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProject400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateProject400JSONResponse) VisitUpdateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProject401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateProject401JSONResponse) VisitUpdateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProject403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateProject403JSONResponse) VisitUpdateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProject404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateProject404JSONResponse) VisitUpdateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProject409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateProject409JSONResponse) VisitUpdateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveProjectRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+}
+
+type ArchiveProjectResponseObject interface {
+	VisitArchiveProjectResponse(w http.ResponseWriter) error
+}
+
+type ArchiveProject200JSONResponse struct{ ProjectResponseJSONResponse }
+
+func (response ArchiveProject200JSONResponse) VisitArchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProjectResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveProject401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ArchiveProject401JSONResponse) VisitArchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveProject403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ArchiveProject403JSONResponse) VisitArchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveProject404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ArchiveProject404JSONResponse) VisitArchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveProject409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ArchiveProject409JSONResponse) VisitArchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchMemberCandidatesRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+	Params    SearchMemberCandidatesParams
+}
+
+type SearchMemberCandidatesResponseObject interface {
+	VisitSearchMemberCandidatesResponse(w http.ResponseWriter) error
+}
+
+type SearchMemberCandidates200JSONResponse MemberCandidateList
+
+func (response SearchMemberCandidates200JSONResponse) VisitSearchMemberCandidatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchMemberCandidates400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SearchMemberCandidates400JSONResponse) VisitSearchMemberCandidatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchMemberCandidates401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SearchMemberCandidates401JSONResponse) VisitSearchMemberCandidatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchMemberCandidates403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SearchMemberCandidates403JSONResponse) VisitSearchMemberCandidatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchMemberCandidates404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SearchMemberCandidates404JSONResponse) VisitSearchMemberCandidatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectMembersRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+}
+
+type ListProjectMembersResponseObject interface {
+	VisitListProjectMembersResponse(w http.ResponseWriter) error
+}
+
+type ListProjectMembers200JSONResponse ProjectMemberList
+
+func (response ListProjectMembers200JSONResponse) VisitListProjectMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectMembers401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListProjectMembers401JSONResponse) VisitListProjectMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectMembers403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListProjectMembers403JSONResponse) VisitListProjectMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectMembers404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListProjectMembers404JSONResponse) VisitListProjectMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMemberRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+	Body      *AddProjectMemberJSONRequestBody
+}
+
+type AddProjectMemberResponseObject interface {
+	VisitAddProjectMemberResponse(w http.ResponseWriter) error
+}
+
+type AddProjectMember201JSONResponse struct {
+	ProjectMemberResponseJSONResponse
+}
+
+func (response AddProjectMember201JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProjectMemberResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMember400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddProjectMember400JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMember401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AddProjectMember401JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMember403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response AddProjectMember403JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMember404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response AddProjectMember404JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMember409JSONResponse struct{ ConflictJSONResponse }
+
+func (response AddProjectMember409JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveProjectMemberRequestObject struct {
+	ProjectId ProjectId    `json:"projectId"`
+	UserId    MemberUserId `json:"userId"`
+}
+
+type RemoveProjectMemberResponseObject interface {
+	VisitRemoveProjectMemberResponse(w http.ResponseWriter) error
+}
+
+type RemoveProjectMember204Response struct {
+}
+
+func (response RemoveProjectMember204Response) VisitRemoveProjectMemberResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveProjectMember401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveProjectMember401JSONResponse) VisitRemoveProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveProjectMember403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveProjectMember403JSONResponse) VisitRemoveProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveProjectMember404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveProjectMember404JSONResponse) VisitRemoveProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveProjectMember409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveProjectMember409JSONResponse) VisitRemoveProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectMemberRequestObject struct {
+	ProjectId ProjectId    `json:"projectId"`
+	UserId    MemberUserId `json:"userId"`
+	Body      *UpdateProjectMemberJSONRequestBody
+}
+
+type UpdateProjectMemberResponseObject interface {
+	VisitUpdateProjectMemberResponse(w http.ResponseWriter) error
+}
+
+type UpdateProjectMember200JSONResponse struct {
+	ProjectMemberResponseJSONResponse
+}
+
+func (response UpdateProjectMember200JSONResponse) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProjectMemberResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectMember400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateProjectMember400JSONResponse) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectMember401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateProjectMember401JSONResponse) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectMember403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateProjectMember403JSONResponse) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectMember404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateProjectMember404JSONResponse) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectMember409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateProjectMember409JSONResponse) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreProjectRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+}
+
+type RestoreProjectResponseObject interface {
+	VisitRestoreProjectResponse(w http.ResponseWriter) error
+}
+
+type RestoreProject200JSONResponse struct{ ProjectResponseJSONResponse }
+
+func (response RestoreProject200JSONResponse) VisitRestoreProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProjectResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreProject401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RestoreProject401JSONResponse) VisitRestoreProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreProject403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RestoreProject403JSONResponse) VisitRestoreProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreProject404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RestoreProject404JSONResponse) VisitRestoreProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreProject409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RestoreProject409JSONResponse) VisitRestoreProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2211,6 +3947,42 @@ type StrictServerInterface interface {
 	// GetHealth Liveness check
 	// (GET /api/v1/health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
+	// ListProjects List the projects visible to the caller
+	// (GET /api/v1/projects)
+	ListProjects(ctx context.Context, request ListProjectsRequestObject) (ListProjectsResponseObject, error)
+	// CreateProject Create a project
+	// (POST /api/v1/projects)
+	CreateProject(ctx context.Context, request CreateProjectRequestObject) (CreateProjectResponseObject, error)
+	// DeleteProject Permanently delete an archived project
+	// (DELETE /api/v1/projects/{projectId})
+	DeleteProject(ctx context.Context, request DeleteProjectRequestObject) (DeleteProjectResponseObject, error)
+	// GetProject Get a project
+	// (GET /api/v1/projects/{projectId})
+	GetProject(ctx context.Context, request GetProjectRequestObject) (GetProjectResponseObject, error)
+	// UpdateProject Change the name, description or settings of an active project
+	// (PATCH /api/v1/projects/{projectId})
+	UpdateProject(ctx context.Context, request UpdateProjectRequestObject) (UpdateProjectResponseObject, error)
+	// ArchiveProject Archive a project (read-only until restored)
+	// (POST /api/v1/projects/{projectId}/archive)
+	ArchiveProject(ctx context.Context, request ArchiveProjectRequestObject) (ArchiveProjectResponseObject, error)
+	// SearchMemberCandidates Search active users who are not members, to add them
+	// (GET /api/v1/projects/{projectId}/member-candidates)
+	SearchMemberCandidates(ctx context.Context, request SearchMemberCandidatesRequestObject) (SearchMemberCandidatesResponseObject, error)
+	// ListProjectMembers List the members of a project
+	// (GET /api/v1/projects/{projectId}/members)
+	ListProjectMembers(ctx context.Context, request ListProjectMembersRequestObject) (ListProjectMembersResponseObject, error)
+	// AddProjectMember Add an active user to an active project
+	// (POST /api/v1/projects/{projectId}/members)
+	AddProjectMember(ctx context.Context, request AddProjectMemberRequestObject) (AddProjectMemberResponseObject, error)
+	// RemoveProjectMember Remove a member from a project
+	// (DELETE /api/v1/projects/{projectId}/members/{userId})
+	RemoveProjectMember(ctx context.Context, request RemoveProjectMemberRequestObject) (RemoveProjectMemberResponseObject, error)
+	// UpdateProjectMember Change a member's role
+	// (PATCH /api/v1/projects/{projectId}/members/{userId})
+	UpdateProjectMember(ctx context.Context, request UpdateProjectMemberRequestObject) (UpdateProjectMemberResponseObject, error)
+	// RestoreProject Restore an archived project
+	// (POST /api/v1/projects/{projectId}/restore)
+	RestoreProject(ctx context.Context, request RestoreProjectRequestObject) (RestoreProjectResponseObject, error)
 	// ListUsers List every account (Admin)
 	// (GET /api/v1/users)
 	ListUsers(ctx context.Context, request ListUsersRequestObject) (ListUsersResponseObject, error)
@@ -2525,6 +4297,348 @@ func (sh *strictHandler) GetHealth(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ListProjects operation middleware
+func (sh *strictHandler) ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams) {
+	var request ListProjectsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListProjects(ctx, request.(ListProjectsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProjects")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListProjectsResponseObject); ok {
+		if err := validResponse.VisitListProjectsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateProject operation middleware
+func (sh *strictHandler) CreateProject(w http.ResponseWriter, r *http.Request) {
+	var request CreateProjectRequestObject
+
+	var body CreateProjectJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateProject(ctx, request.(CreateProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateProjectResponseObject); ok {
+		if err := validResponse.VisitCreateProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteProject operation middleware
+func (sh *strictHandler) DeleteProject(w http.ResponseWriter, r *http.Request, projectId ProjectId, params DeleteProjectParams) {
+	var request DeleteProjectRequestObject
+
+	request.ProjectId = projectId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteProject(ctx, request.(DeleteProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteProjectResponseObject); ok {
+		if err := validResponse.VisitDeleteProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetProject operation middleware
+func (sh *strictHandler) GetProject(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	var request GetProjectRequestObject
+
+	request.ProjectId = projectId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetProject(ctx, request.(GetProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetProjectResponseObject); ok {
+		if err := validResponse.VisitGetProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateProject operation middleware
+func (sh *strictHandler) UpdateProject(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	var request UpdateProjectRequestObject
+
+	request.ProjectId = projectId
+
+	var body UpdateProjectJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateProject(ctx, request.(UpdateProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateProjectResponseObject); ok {
+		if err := validResponse.VisitUpdateProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ArchiveProject operation middleware
+func (sh *strictHandler) ArchiveProject(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	var request ArchiveProjectRequestObject
+
+	request.ProjectId = projectId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ArchiveProject(ctx, request.(ArchiveProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ArchiveProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ArchiveProjectResponseObject); ok {
+		if err := validResponse.VisitArchiveProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SearchMemberCandidates operation middleware
+func (sh *strictHandler) SearchMemberCandidates(w http.ResponseWriter, r *http.Request, projectId ProjectId, params SearchMemberCandidatesParams) {
+	var request SearchMemberCandidatesRequestObject
+
+	request.ProjectId = projectId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SearchMemberCandidates(ctx, request.(SearchMemberCandidatesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchMemberCandidates")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchMemberCandidatesResponseObject); ok {
+		if err := validResponse.VisitSearchMemberCandidatesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListProjectMembers operation middleware
+func (sh *strictHandler) ListProjectMembers(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	var request ListProjectMembersRequestObject
+
+	request.ProjectId = projectId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListProjectMembers(ctx, request.(ListProjectMembersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProjectMembers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListProjectMembersResponseObject); ok {
+		if err := validResponse.VisitListProjectMembersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddProjectMember operation middleware
+func (sh *strictHandler) AddProjectMember(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	var request AddProjectMemberRequestObject
+
+	request.ProjectId = projectId
+
+	var body AddProjectMemberJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddProjectMember(ctx, request.(AddProjectMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddProjectMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddProjectMemberResponseObject); ok {
+		if err := validResponse.VisitAddProjectMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveProjectMember operation middleware
+func (sh *strictHandler) RemoveProjectMember(w http.ResponseWriter, r *http.Request, projectId ProjectId, userId MemberUserId) {
+	var request RemoveProjectMemberRequestObject
+
+	request.ProjectId = projectId
+	request.UserId = userId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveProjectMember(ctx, request.(RemoveProjectMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveProjectMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveProjectMemberResponseObject); ok {
+		if err := validResponse.VisitRemoveProjectMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateProjectMember operation middleware
+func (sh *strictHandler) UpdateProjectMember(w http.ResponseWriter, r *http.Request, projectId ProjectId, userId MemberUserId) {
+	var request UpdateProjectMemberRequestObject
+
+	request.ProjectId = projectId
+	request.UserId = userId
+
+	var body UpdateProjectMemberJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateProjectMember(ctx, request.(UpdateProjectMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateProjectMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateProjectMemberResponseObject); ok {
+		if err := validResponse.VisitUpdateProjectMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestoreProject operation middleware
+func (sh *strictHandler) RestoreProject(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	var request RestoreProjectRequestObject
+
+	request.ProjectId = projectId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RestoreProject(ctx, request.(RestoreProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestoreProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestoreProjectResponseObject); ok {
+		if err := validResponse.VisitRestoreProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListUsers operation middleware
 func (sh *strictHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	var request ListUsersRequestObject
@@ -2748,62 +4862,88 @@ func (sh *strictHandler) UnlockUser(w http.ResponseWriter, r *http.Request, id U
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

@@ -1,6 +1,6 @@
 -- name: InsertAuditEvent :exec
-INSERT INTO audit_log (at, actor_user_id, action, target_user_id, outcome, reason, request_id, client_ip, details)
-VALUES (@at, @actor_user_id, @action, @target_user_id, @outcome, @reason, @request_id, @client_ip, @details);
+INSERT INTO audit_log (at, actor_user_id, action, target_user_id, project_id, outcome, reason, request_id, client_ip, details)
+VALUES (@at, @actor_user_id, @action, @target_user_id, @project_id, @outcome, @reason, @request_id, @client_ip, @details);
 
 -- name: ListAuditEventsForTarget :many
 SELECT * FROM audit_log WHERE target_user_id = @target_user_id ORDER BY id;
@@ -12,10 +12,11 @@ SELECT * FROM audit_log ORDER BY id;
 -- name: SearchAuditEvents :many
 SELECT a.id, a.at, a.actor_user_id, actor.username AS actor_username, a.action,
        a.target_user_id, target.username AS target_username, a.outcome, a.reason,
-       a.client_ip, a.details
+       a.client_ip, a.details, a.project_id, p.name AS project_name
 FROM audit_log a
 LEFT JOIN users actor ON actor.id = a.actor_user_id
 LEFT JOIN users target ON target.id = a.target_user_id
+LEFT JOIN projects p ON p.id = a.project_id
 WHERE (sqlc.narg(action)::text IS NULL OR a.action = sqlc.narg(action)::text)
   AND (sqlc.narg(user_id)::uuid IS NULL OR a.actor_user_id = sqlc.narg(user_id)::uuid
        OR a.target_user_id = sqlc.narg(user_id)::uuid)
