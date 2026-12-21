@@ -26,17 +26,26 @@ type AuditLog struct {
 }
 
 type CodeUpload struct {
-	ID             uuid.UUID
-	ProjectID      uuid.UUID
-	FileName       string
-	SizeBytes      int64
-	Sha256         string
-	Format         string
-	Status         string
-	RejectReason   *string
-	UploadedBy     uuid.UUID
-	CreatedAt      time.Time
-	FilesDeletedAt *time.Time
+	ID               uuid.UUID
+	ProjectID        uuid.UUID
+	FileName         string
+	SizeBytes        int64
+	Sha256           string
+	Format           string
+	Status           string
+	RejectReason     *string
+	UploadedBy       uuid.UUID
+	CreatedAt        time.Time
+	FilesDeletedAt   *time.Time
+	ExtractAttempts  int32
+	ExtractAfter     *time.Time
+	ExtractStartedAt *time.Time
+	ExtractedAt      *time.Time
+	ExtractedFiles   *int32
+	ExtractedBytes   *int64
+	SkippedSymlinks  *int32
+	SkippedHardlinks *int32
+	SkippedSpecial   *int32
 }
 
 type Project struct {

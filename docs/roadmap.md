@@ -20,7 +20,7 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [x] Claude Design iteration 1c: projects list states, project page, settings, members and dialogs (F-002, F-016)
 - [x] Projects and per-project roles (F-001, F-002)
 - [x] Archive upload and the hardened extractor (F-003, SEC-13)
-- [ ] Tool job runner via docker-socket-proxy, no-network SAST containers (SEC-10..12); archive extraction is its first sandboxed job (F-003)
+- [x] Tool job runner via docker-socket-proxy, no-network SAST containers (SEC-10..12); archive extraction is its first sandboxed job (F-003)
 - [ ] Opengrep with generic rules (F-004)
 - [ ] Trivy SCA and secrets, offline DB job (F-005, F-006)
 - [ ] Normalised findings with CWE and OWASP Top 10:2025 mapping (F-013 partial)

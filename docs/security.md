@@ -18,7 +18,7 @@ Baseline: **OWASP ASVS 5.0 level 2**. Requirement IDs (`SEC-xx`) are referenced 
 |---|---|
 | SEC-10 | Tool containers are ephemeral, rootless, unprivileged, with read-only root FS, seccomp default profile and CPU/memory/time limits |
 | SEC-11 | SAST containers run with no network. DAST containers can only reach the scope-gateway |
-| SEC-12 | `api` has no access to the Docker socket. `worker` reaches Docker only through a socket proxy with an allow-list |
+| SEC-12 | `api` has no access to the Docker socket. `worker` reaches Docker only through a socket proxy that allow-lists both the API calls and the container settings a job may request (sandbox of SEC-10/11, allowed images, no host mounts) |
 | SEC-13 | Uploaded archives: size and file-count limits, no path traversal (zip slip), symlinks not followed, never executed. Extracted only inside a sandboxed tool container (SEC-10, SEC-11), never in the api |
 | SEC-14 | (Future, when Git cloning is added) no hooks, no submodules, size limits, tokens encrypted per SEC-40 |
 | SEC-15 | All tool output and target responses are untrusted: size limits, XML without external entities, no `eval` or unsafe deserialisation |

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jtravesi/whisker/backend/internal/extraction"
 )
 
 func writeZip(t *testing.T, names ...string) string {
@@ -32,11 +34,11 @@ func writeZip(t *testing.T, names ...string) string {
 	return p
 }
 
-func runExtract(t *testing.T, env map[string]string, args ...string) (int, extractResult, string) {
+func runExtract(t *testing.T, env map[string]string, args ...string) (int, extraction.Output, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	code := extractCommand(context.Background(), args, func(k string) string { return env[k] }, &stdout, &stderr)
-	var res extractResult
+	var res extraction.Output
 	if code == 0 {
 		if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
 			t.Fatalf("stdout is not one JSON result: %q", stdout.String())

@@ -714,7 +714,10 @@ export interface components {
             id: string;
             name: string;
         };
-        /** @enum {string} */
+        /**
+         * @description `uploaded` until the worker extracts the archive in a sandboxed job, `extracting` meanwhile, then `ready` (scans can use it) or `rejected` (with a reason; its files are deleted).
+         * @enum {string}
+         */
         CodeUploadStatus: "uploaded" | "extracting" | "ready" | "rejected";
         /**
          * @description Why the archive was rejected; details go to the server log only (SEC-53)
@@ -743,9 +746,35 @@ export interface components {
             created_at: string;
             /**
              * Format: date-time
-             * @description When the code was deleted (by a Manager or by retention); the record stays
+             * @description When the code was deleted (by a Manager, by retention, or because the upload was rejected); the record stays
              */
             files_deleted_at?: string;
+            extracted?: components["schemas"]["CodeExtraction"];
+        };
+        /** @description What the archive held once extracted. Present when the status is `ready`. */
+        CodeExtraction: {
+            /**
+             * Format: int64
+             * @description Regular files extracted
+             */
+            files: number;
+            /**
+             * Format: int64
+             * @description Total size of the extracted files
+             */
+            bytes: number;
+            /** @description Entries skipped and never created (F-003) */
+            skipped: {
+                /** Format: int64 */
+                symlinks: number;
+                /** Format: int64 */
+                hardlinks: number;
+                /**
+                 * Format: int64
+                 * @description Devices, FIFOs and sockets
+                 */
+                special: number;
+            };
         };
         CodeUploadList: {
             uploads: components["schemas"]["CodeUpload"][];

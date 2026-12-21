@@ -1307,6 +1307,9 @@ components:
 
     CodeUploadStatus:
       type: string
+      description: >-
+        `uploaded` until the worker extracts the archive in a sandboxed job, `extracting` meanwhile, then
+        `ready` (scans can use it) or `rejected` (with a reason; its files are deleted).
       enum: [uploaded, extracting, ready, rejected]
 
     CodeUploadRejectReason:
@@ -1348,7 +1351,38 @@ components:
         files_deleted_at:
           type: string
           format: date-time
-          description: When the code was deleted (by a Manager or by retention); the record stays
+          description: When the code was deleted (by a Manager, by retention, or because the upload was rejected); the record stays
+        extracted:
+          $ref: "#/components/schemas/CodeExtraction"
+
+    CodeExtraction:
+      type: object
+      description: What the archive held once extracted. Present when the status is `ready`.
+      required: [files, bytes, skipped]
+      properties:
+        files:
+          type: integer
+          format: int64
+          description: Regular files extracted
+        bytes:
+          type: integer
+          format: int64
+          description: Total size of the extracted files
+        skipped:
+          type: object
+          description: Entries skipped and never created (F-003)
+          required: [symlinks, hardlinks, special]
+          properties:
+            symlinks:
+              type: integer
+              format: int64
+            hardlinks:
+              type: integer
+              format: int64
+            special:
+              type: integer
+              format: int64
+              description: Devices, FIFOs and sockets
 
     CodeUploadList:
       type: object

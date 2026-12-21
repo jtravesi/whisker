@@ -8,6 +8,11 @@ x-hardening: &hardening
   security_opt: ["no-new-privileges:true"]
   tmpfs: ["/tmp:size=16m"]
 
+# The uploads volume as the Docker daemon names it. Extraction jobs mount
+# one archive of it, so the worker and the docker proxy need the name. Set
+# UPLOADS_VOLUME to run a second stack on the same Docker host.
+x-uploads-volume: &uploads-volume ${UPLOADS_VOLUME:-whisker_uploads}
+
 x-backend-env: &backend-env
   POSTGRES_HOST: postgres
   POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
@@ -100,15 +105,56 @@ services:
     image: whisker-backend:local
     pull_policy: never
     entrypoint: ["/usr/local/bin/worker"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # Sandboxed jobs (SEC-10..12): Docker only through docker-proxy.
+      DOCKER_PROXY_URL: http://docker-proxy:2375
+      UPLOADS_VOLUME: *uploads-volume
+      EXTRACT_IMAGE: whisker-backend:local
+      EXTRACT_TIMEOUT: ${EXTRACT_TIMEOUT:-10m}
+      EXTRACT_MEMORY_MB: ${EXTRACT_MEMORY_MB:-512}
+      EXTRACT_CPUS: ${EXTRACT_CPUS:-1}
+      EXTRACT_CONCURRENCY: ${EXTRACT_CONCURRENCY:-2}
     volumes:
       - uploads:/var/lib/whisker/uploads
-    networks: [backend]
+    networks: [backend, docker]
     depends_on:
       migrate: {condition: service_completed_successfully}
+      # Started, not healthy: without Docker the worker still purges and
+      # sweeps, and extraction waits for the proxy.
+      docker-proxy: {condition: service_started}
     deploy:
       resources:
         limits: {cpus: "1", memory: 256m, pids: 128}
+    restart: unless-stopped
+
+  # The only service with the Docker socket (SEC-12). It forwards the few
+  # Engine API calls the worker's job runner needs, and only sandboxed job
+  # containers: no privileged mode, host mounts or networks. It runs as
+  # root without capabilities, which is enough to open a socket owned by
+  # root (or, with rootless Docker, by the user running it).
+  docker-proxy:
+    <<: *hardening
+    image: whisker-backend:local
+    pull_policy: never
+    entrypoint: ["/usr/local/bin/dockerproxy"]
+    user: "0:0"
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DOCKER_PROXY_IMAGES: whisker-backend:local
+      DOCKER_PROXY_UPLOADS_VOLUME: *uploads-volume
+    volumes:
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    networks: [docker]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/dockerproxy", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits: {cpus: "0.5", memory: 64m, pids: 64}
     restart: unless-stopped
 
   # SPA + reverse proxy to the api. The only published port of the stack.
@@ -141,7 +187,11 @@ networks:
   # Internal only: no route to the outside.
   backend:
     internal: true
+  # worker <-> docker-proxy only.
+  docker:
+    internal: true
 
 volumes:
   pgdata:
   uploads:
+    name: *uploads-volume

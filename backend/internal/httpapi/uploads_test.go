@@ -264,3 +264,35 @@ func TestUploadDeadlinesAreSetOnTheConnection(t *testing.T) {
 		t.Errorf("status %d, read %d bytes, err %v", res.StatusCode, len(w.fu.got), w.fu.readErr)
 	}
 }
+
+func TestCodeUploadExtractedShape(t *testing.T) {
+	u := cannedUpload(uuid.New())
+	b, err := json.Marshal(toCodeUpload(u))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"extracted"`) {
+		t.Fatalf("extracted present on a rejected upload: %s", b)
+	}
+
+	u.Status, u.RejectReason = uploads.StatusReady, nil
+	u.Extracted = &uploads.Extracted{At: time.Now(), Files: 238, Bytes: 2048, Skipped: archive.Skipped{Symlinks: 2, Hardlinks: 1, Special: 3}}
+	b, err = json.Marshal(toCodeUpload(u))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Status    string `json:"status"`
+		Extracted struct {
+			Files, Bytes int64
+			Skipped      map[string]int64
+		} `json:"extracted"`
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "ready" || got.Extracted.Files != 238 || got.Extracted.Bytes != 2048 ||
+		got.Extracted.Skipped["symlinks"] != 2 || got.Extracted.Skipped["hardlinks"] != 1 || got.Extracted.Skipped["special"] != 3 {
+		t.Fatalf("got %s", b)
+	}
+}

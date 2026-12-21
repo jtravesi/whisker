@@ -1,0 +1,205 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Jobs holds how the worker runs sandboxed tool jobs (SEC-10..12).
+type Jobs struct {
+	// ProxyURL is the dockerproxy service: the worker's only way to Docker.
+	ProxyURL string
+	// UploadsVolume is the Docker volume holding stored archives, as the
+	// daemon names it. Extraction jobs mount one archive of it.
+	UploadsVolume string
+	Extract       Extract
+}
+
+// Extract holds the extraction job's image and limits (F-003).
+type Extract struct {
+	// Image is the worker's own image, which holds `worker extract`.
+	Image       string
+	Timeout     time.Duration
+	MemoryBytes int64
+	NanoCPUs    int64
+	Concurrency int
+}
+
+// LoadJobs reads the worker's job settings.
+func LoadJobs(getenv func(string) string) (Jobs, error) {
+	var errs []error
+	get := envGetter(getenv)
+	number := numberParser(get, &errs)
+
+	j := Jobs{
+		ProxyURL:      get("DOCKER_PROXY_URL", "http://docker-proxy:2375"),
+		UploadsVolume: get("UPLOADS_VOLUME", "whisker_uploads"),
+		Extract: Extract{
+			Image: get("EXTRACT_IMAGE", "whisker-backend:local"),
+			// Upper bounds match the proxy's default caps
+			// (DOCKER_PROXY_MAX_MEMORY_MB, DOCKER_PROXY_MAX_CPUS).
+			MemoryBytes: int64(number("EXTRACT_MEMORY_MB", 512, 64, 8192)) * mib,
+			NanoCPUs:    int64(number("EXTRACT_CPUS", 1, 1, 4)) * 1e9,
+			Concurrency: number("EXTRACT_CONCURRENCY", 2, 1, 16),
+		},
+	}
+	d, err := time.ParseDuration(get("EXTRACT_TIMEOUT", "10m"))
+	if err != nil || d < time.Second || d > 2*time.Hour {
+		errs = append(errs, errors.New("EXTRACT_TIMEOUT must be a duration between 1s and 2h"))
+	}
+	j.Extract.Timeout = d
+	if u, err := url.Parse(j.ProxyURL); err != nil || u.Scheme != "http" || u.Host == "" || (u.Path != "" && u.Path != "/") || u.User != nil || u.RawQuery != "" {
+		errs = append(errs, errors.New("DOCKER_PROXY_URL must be http://host:port"))
+	}
+	if !validVolumeName(j.UploadsVolume) {
+		errs = append(errs, errors.New("UPLOADS_VOLUME must be a Docker volume name"))
+	}
+	if !validImageRef(j.Extract.Image) {
+		errs = append(errs, errors.New("EXTRACT_IMAGE must be an image reference"))
+	}
+	if len(errs) > 0 {
+		return Jobs{}, errors.Join(errs...)
+	}
+	return j, nil
+}
+
+// LogValue implements slog.LogValuer.
+func (j Jobs) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("proxy_url", j.ProxyURL),
+		slog.String("uploads_volume", j.UploadsVolume),
+		slog.String("extract_image", j.Extract.Image),
+		slog.Duration("extract_timeout", j.Extract.Timeout),
+		slog.Int64("extract_memory_bytes", j.Extract.MemoryBytes),
+		slog.Int64("extract_nano_cpus", j.Extract.NanoCPUs),
+		slog.Int("extract_concurrency", j.Extract.Concurrency),
+	)
+}
+
+// Proxy holds the dockerproxy service settings (SEC-12).
+type Proxy struct {
+	Listen   string
+	Socket   string
+	LogLevel slog.Level
+	// Images jobs may run, compared exactly.
+	Images        []string
+	UploadsVolume string
+	MaxMemory     int64
+	MaxNanoCPUs   int64
+	MaxPids       int64
+}
+
+// LoadProxy reads the DOCKER_PROXY_* variables.
+func LoadProxy(getenv func(string) string) (Proxy, error) {
+	var errs []error
+	get := envGetter(getenv)
+	number := numberParser(get, &errs)
+
+	p := Proxy{
+		Listen:        get("DOCKER_PROXY_LISTEN", ":2375"),
+		Socket:        get("DOCKER_PROXY_SOCKET", "/var/run/docker.sock"),
+		UploadsVolume: get("DOCKER_PROXY_UPLOADS_VOLUME", "whisker_uploads"),
+		MaxMemory:     int64(number("DOCKER_PROXY_MAX_MEMORY_MB", 8192, 64, 1024*1024)) * mib,
+		MaxNanoCPUs:   int64(number("DOCKER_PROXY_MAX_CPUS", 4, 1, 256)) * 1e9,
+		MaxPids:       int64(number("DOCKER_PROXY_MAX_PIDS", 1024, 16, 65536)),
+	}
+	if err := p.LogLevel.UnmarshalText([]byte(get("LOG_LEVEL", "info"))); err != nil {
+		errs = append(errs, errors.New("LOG_LEVEL must be one of debug, info, warn, error"))
+	}
+	for _, ref := range strings.Split(get("DOCKER_PROXY_IMAGES", ""), ",") {
+		if ref = strings.TrimSpace(ref); ref == "" {
+			continue
+		}
+		if !validImageRef(ref) {
+			errs = append(errs, errors.New("DOCKER_PROXY_IMAGES must be a comma-separated list of image references"))
+			break
+		}
+		p.Images = append(p.Images, ref)
+	}
+	if len(p.Images) == 0 {
+		errs = append(errs, errors.New("DOCKER_PROXY_IMAGES is required"))
+	}
+	if _, err := ProxyHealthURL(p.Listen); err != nil {
+		errs = append(errs, err)
+	}
+	if !strings.HasPrefix(p.Socket, "/") {
+		errs = append(errs, errors.New("DOCKER_PROXY_SOCKET must be an absolute path"))
+	}
+	if !validVolumeName(p.UploadsVolume) {
+		errs = append(errs, errors.New("DOCKER_PROXY_UPLOADS_VOLUME must be a Docker volume name"))
+	}
+	if len(errs) > 0 {
+		return Proxy{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))
+	}
+	return p, nil
+}
+
+// ProxyHealthURL validates the proxy listen address (":port" or a host
+// with a port) and returns the URL its container healthcheck pings.
+func ProxyHealthURL(listen string) (string, error) {
+	invalid := errors.New("DOCKER_PROXY_LISTEN must be :port or host:port")
+	_, portStr, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", invalid
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", invalid
+	}
+	return "http://127.0.0.1:" + strconv.Itoa(port) + "/_ping", nil
+}
+
+func envGetter(getenv func(string) string) func(key, def string) string {
+	return func(key, def string) string {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			return v
+		}
+		return def
+	}
+}
+
+func numberParser(get func(key, def string) string, errs *[]error) func(key string, def, minimum, maximum int) int {
+	return func(key string, def, minimum, maximum int) int {
+		n, err := strconv.Atoi(get(key, strconv.Itoa(def)))
+		if err != nil || n < minimum || n > maximum {
+			*errs = append(*errs, fmt.Errorf("%s must be a whole number between %d and %d", key, minimum, maximum))
+			return 0
+		}
+		return n
+	}
+}
+
+// validVolumeName follows Docker's rule for volume names.
+func validVolumeName(s string) bool {
+	if len(s) < 2 || len(s) > 255 {
+		return false
+	}
+	for i, r := range s {
+		alnum := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+		if !alnum && (i == 0 || !strings.ContainsRune("_.-", r)) {
+			return false
+		}
+	}
+	return true
+}
+
+// validImageRef accepts the characters of an image reference (name, tag,
+// digest). The daemon is the authority on the rest.
+func validImageRef(s string) bool {
+	if s == "" || len(s) > 512 || strings.Contains(s, "..") || strings.HasPrefix(s, "/") || strings.HasSuffix(s, "/") || strings.Contains(s, "//") {
+		return false
+	}
+	for _, r := range s {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._-/:@", r)
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
