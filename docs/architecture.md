@@ -32,7 +32,7 @@ Backend language: **Go**. Single static binary per service (`api`, `worker`), sm
 ## 4. Tool integrations
 | Category | Tool | Licence | Status |
 |---|---|---|---|
-| SAST (code) | Opengrep + project rule packs in `rules/` | LGPL-2.1 | Decided |
+| SAST (code) | Opengrep + project rule packs in `rules/` | LGPL-2.1 (rules: MIT) | Decided |
 | SCA (dependencies) | Trivy (filesystem mode, offline DB) | Apache-2.0 | Decided |
 | Secrets | Trivy secret scanner | Apache-2.0 | Decided |
 | DAST | OWASP ZAP (Automation Framework, authentication helper) | Apache-2.0 | Decided |
@@ -40,7 +40,7 @@ Backend language: **Go**. Single static binary per service (`api`, `worker`), sm
 | Verification | sqlmap, Playwright headless browser, interactsh (OOB) | GPLv2 / Apache-2.0 / MIT | Decided |
 | Import | Generic SARIF | — | Proposed |
 
-Licence note: GPL tools run as separate processes in their own containers and are not linked or vendored, which is compatible with an MIT project. Check every new tool's licence. Trivy had its release pipeline compromised in March 2026 (CVE-2026-33634): its image is pinned by digest to a release outside the affected range, its signature is verified, and upgrades are reviewed manually (security.md SEC-74). Its vulnerability DB is refreshed by a separate job and mounted read-only.
+Licence note: GPL tools run as separate processes in their own containers and are not linked or vendored, which is compatible with an MIT project. Check every new tool's licence. Trivy had its release pipeline compromised in March 2026 (CVE-2026-33634): its image is pinned by digest to a release outside the affected range, its signature is verified, and upgrades are reviewed manually (security.md SEC-74). Its vulnerability DB is refreshed by a separate job and mounted read-only. Opengrep has no official image: `tools/opengrep/` builds one from the release binary, pinned by SHA-256 with its Cosign signature verified at build time, with the project rules baked in. Its rules are the project's own (roadmap A-04).
 
 ### Adapter interface
 Every tool is a plugin with:
