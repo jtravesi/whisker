@@ -824,6 +824,7 @@ paths:
       operationId: deleteProjectCode
       summary: Delete all of a project's uploaded code
       description: >
+        Code that a queued or running scan uses is kept and counted in `in_use`.
         Allowed on archived projects too. The uploads stay listed with `files_deleted_at`
         set. Findings, their code snippets, triage and reports are kept. The worker
         removes the files from storage within minutes.
@@ -865,6 +866,117 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /api/v1/projects/{projectId}/scans:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: launchScan
+      summary: Launch a scan on one of the project's uploads
+      description: >
+        Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). An upload is used
+        by one scan only. A scan launched on an upload that is still being extracted waits
+        for it, and fails with `upload_rejected` if the archive is rejected. Scans on
+        archived projects are refused.
+      security:
+        - sessionCookie: ["project:analyst"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LaunchScanRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/ScanResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    get:
+      operationId: listScans
+      summary: List a project's scans, newest first
+      security:
+        - sessionCookie: ["project:viewer"]
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100000
+            default: 0
+      responses:
+        "200":
+          description: A page of scans
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScanList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/projects/{projectId}/scans/{scanId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ScanId"
+    get:
+      operationId: getScan
+      summary: Get a scan and its tool jobs
+      security:
+        - sessionCookie: ["project:viewer"]
+      responses:
+        "200":
+          $ref: "#/components/responses/ScanResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/projects/{projectId}/scans/{scanId}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ScanId"
+    post:
+      operationId: cancelScan
+      summary: Cancel a queued or running scan
+      description: >
+        Running jobs are stopped. Findings from jobs that had already finished are kept.
+        Allowed on archived projects: it stops work and changes nothing else.
+      security:
+        - sessionCookie: ["project:analyst"]
+      responses:
+        "200":
+          $ref: "#/components/responses/ScanResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
 
 components:
   securitySchemes:
@@ -1398,12 +1510,158 @@ components:
 
     DeletedCode:
       type: object
-      required: [deleted]
+      required: [deleted, in_use]
       properties:
         deleted:
           type: integer
           format: int64
           description: Uploads deleted
+        in_use:
+          type: integer
+          format: int64
+          description: Uploads whose code was kept because a queued or running scan uses it
+
+    ScanTool:
+      type: string
+      description: >-
+        A tool a scan can run. A tool the server does not offer yet is refused with
+        `tool_unavailable`.
+      enum: [opengrep]
+
+    ScanMode:
+      type: string
+      description: Only SAST in 0.1
+      enum: [sast]
+
+    ScanStatus:
+      type: string
+      description: >-
+        `queued` until its first job starts, then `running`. It ends `done` when every job is
+        done, `failed` when its upload was rejected or a job failed, or `cancelled`.
+      enum: [queued, running, done, failed, cancelled]
+
+    ScanFailReason:
+      type: string
+      enum: [upload_rejected, tool_failed]
+
+    ScanJobStatus:
+      type: string
+      description: >-
+        `cancelled` for the jobs of a cancelled scan that had not finished, and for the jobs of
+        a scan whose upload was rejected.
+      enum: [queued, running, done, failed, cancelled]
+
+    ScanJobFailReason:
+      type: string
+      description: Why the job failed; details go to the server log only (SEC-53)
+      enum: [timeout, out_of_memory, tool_error, output_too_large]
+
+    LaunchScanRequest:
+      type: object
+      required: [mode, upload_id, tools]
+      additionalProperties: false
+      properties:
+        mode:
+          $ref: "#/components/schemas/ScanMode"
+        upload_id:
+          type: string
+          format: uuid
+        tools:
+          type: array
+          minItems: 1
+          maxItems: 8
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/ScanTool"
+
+    ScanJob:
+      type: object
+      required: [tool, status]
+      properties:
+        tool:
+          $ref: "#/components/schemas/ScanTool"
+        status:
+          $ref: "#/components/schemas/ScanJobStatus"
+        fail_reason:
+          $ref: "#/components/schemas/ScanJobFailReason"
+        findings:
+          type: integer
+          format: int64
+          description: Findings the job produced, once done
+        started_at:
+          type: string
+          format: date-time
+          description: When the current run started, while running
+        finished_at:
+          type: string
+          format: date-time
+
+    Scan:
+      type: object
+      required: [id, project_id, number, mode, status, upload, tools, launched_by, created_at, jobs]
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        number:
+          type: integer
+          format: int64
+          description: Sequential within the project, from 1
+        mode:
+          $ref: "#/components/schemas/ScanMode"
+        status:
+          $ref: "#/components/schemas/ScanStatus"
+        fail_reason:
+          $ref: "#/components/schemas/ScanFailReason"
+        upload:
+          type: object
+          required: [id, file_name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            file_name:
+              type: string
+            files_deleted_at:
+              type: string
+              format: date-time
+              description: When the scan's code was deleted (by retention or a Manager); findings are kept
+        tools:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScanTool"
+        launched_by:
+          $ref: "#/components/schemas/UserRef"
+        cancelled_by:
+          $ref: "#/components/schemas/UserRef"
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScanJob"
+
+    ScanList:
+      type: object
+      required: [scans, total]
+      properties:
+        scans:
+          type: array
+          items:
+            $ref: "#/components/schemas/Scan"
+        total:
+          type: integer
+          format: int64
 
   parameters:
     UserId:
@@ -1435,8 +1693,21 @@ components:
       schema:
         type: string
         format: uuid
+    ScanId:
+      name: scanId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
 
   responses:
+    ScanResponse:
+      description: The scan
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Scan"
     ProjectResponse:
       description: The project
       content:
@@ -1465,7 +1736,9 @@ components:
       description: >
         The change conflicts with the current state. Codes: `username_taken`,
         `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`,
-        `not_archived`, `last_manager`, `already_member`.
+        `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload
+        was rejected or its code deleted), `upload_used` (another scan uses the upload),
+        `tool_unavailable`, `scan_finished`.
       content:
         application/json:
           schema:
@@ -1475,7 +1748,7 @@ components:
         Invalid request. Codes besides `invalid request`: `invalid_user` (the user does
         not exist or is disabled), `confirm_mismatch` (the confirmation does not match
         the project name), `unsupported_archive` (the upload is neither a zip nor a
-        tar.gz archive).
+        tar.gz archive), `invalid_upload` (no such upload in the project).
       content:
         application/json:
           schema:

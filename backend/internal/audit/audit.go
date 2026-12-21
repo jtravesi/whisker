@@ -52,6 +52,10 @@ const (
 	ActionCodeUploaded   Action = "code_uploaded"
 	ActionUploadRejected Action = "upload_rejected"
 	ActionCodeDeleted    Action = "code_deleted"
+
+	// Scans (docs/specs.md, F-004).
+	ActionScanLaunched  Action = "scan_launched"
+	ActionScanCancelled Action = "scan_cancelled"
 )
 
 // Failure reasons for ActionLogin. Visible only to admins (F-001).

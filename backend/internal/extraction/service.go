@@ -38,6 +38,8 @@ const (
 	// maxLoggedStderr bounds the job's stderr relayed to the worker log.
 	maxLoggedStderr = 4 << 10
 	sweepBatch      = 1000
+	// Kind labels extraction jobs (docker.LabelJob).
+	Kind = "extract"
 )
 
 // Sandbox is what the service needs from the job runner.
@@ -47,7 +49,7 @@ type Sandbox interface {
 	FreshVolume(ctx context.Context, name string, labels map[string]string) error
 	RemoveVolume(ctx context.Context, name string) (inUse bool, err error)
 	Volumes(ctx context.Context) ([]string, error)
-	Cleanup(ctx context.Context, olderThan time.Duration) (int, error)
+	Cleanup(ctx context.Context, kind string, olderThan time.Duration) (int, error)
 }
 
 // Config holds the extraction job's settings.
@@ -166,7 +168,7 @@ func (s *Service) Claim(ctx context.Context) (Claim, bool, error) {
 func (s *Service) spec(id uuid.UUID, volume string) jobs.Spec {
 	lim := s.cfg.Limits
 	return jobs.Spec{
-		Kind:       "extract",
+		Kind:       Kind,
 		Image:      s.cfg.Image,
 		Entrypoint: []string{"/usr/local/bin/worker"},
 		Cmd:        []string{"extract", "--archive", archivePath, "--dest", codePath},
@@ -293,6 +295,17 @@ func (s *Service) reject(ctx context.Context, log *slog.Logger, c Claim, reason 
 			return err
 		}
 		recorded = true
+		// A scan launched on this upload was waiting for it: it fails, and
+		// its jobs never run (F-004).
+		scans, err := q.FailScanForUpload(octx, sqlc.FailScanForUploadParams{UploadID: c.ID, Now: now})
+		if err != nil {
+			return err
+		}
+		for _, id := range scans {
+			if err := q.CancelScanJobs(octx, sqlc.CancelScanJobsParams{ScanID: id, Now: now}); err != nil {
+				return err
+			}
+		}
 		return audit.Record(octx, q, now, audit.Event{
 			Action: audit.ActionUploadRejected, Project: &c.ProjectID, Success: false, Reason: string(reason),
 			Details: map[string]any{
@@ -370,7 +383,7 @@ func (s *Service) requeue(ctx context.Context, log *slog.Logger, c Claim, attemp
 // still in use is kept for the next sweep.
 func (s *Service) Sweep(ctx context.Context) (int, error) {
 	var errs []error
-	removed, err := s.sandbox.Cleanup(ctx, s.cfg.Timeout+leaseMargin)
+	removed, err := s.sandbox.Cleanup(ctx, Kind, s.cfg.Timeout+leaseMargin)
 	if err != nil {
 		errs = append(errs, err)
 	}

@@ -108,6 +108,7 @@ type projectWorld struct {
 	h                     http.Handler
 	fp                    *fakeProjects
 	fu                    *fakeUploads
+	fs                    *fakeScans
 	project, otherProject uuid.UUID
 	byName                map[string]auth.Principal
 }
@@ -120,7 +121,7 @@ func newProjectWorld(t *testing.T) *projectWorld {
 // newProjectWorldWith sets the upload body limit (zero: the default).
 func newProjectWorldWith(t *testing.T, maxUpload int64) *projectWorld {
 	t.Helper()
-	w := &projectWorld{project: uuid.New(), otherProject: uuid.New(), byName: map[string]auth.Principal{}, fu: &fakeUploads{}}
+	w := &projectWorld{project: uuid.New(), otherProject: uuid.New(), byName: map[string]auth.Principal{}, fu: &fakeUploads{}, fs: &fakeScans{}}
 	for _, n := range []string{"viewer", "analyst", "manager", "outsider"} {
 		w.byName[n] = userPrincipal(n, auth.RoleUser)
 	}
@@ -137,7 +138,7 @@ func newProjectWorldWith(t *testing.T, maxUpload int64) *projectWorld {
 	for n, p := range w.byName {
 		fa.sessions["tok-"+n] = p
 	}
-	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, w.fp, w.fu), fa,
+	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, w.fp, w.fu, w.fs), fa,
 		RouterConfig{Projects: w.fp, MaxUploadBytes: maxUpload})
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
@@ -153,20 +154,24 @@ func (w *projectWorld) as(name string) []reqOpt {
 // projectSamples holds a valid request for every project-scoped operation.
 // A new operation without a sample fails TestProjectRoleMatrix.
 var projectSamples = map[string]struct{ query, body string }{
-	"GET /api/v1/projects/{projectId}":                     {},
-	"PATCH /api/v1/projects/{projectId}":                   {body: `{"description":"x"}`},
-	"DELETE /api/v1/projects/{projectId}":                  {query: "?confirm_name=acme-webshop"},
-	"POST /api/v1/projects/{projectId}/archive":            {},
-	"POST /api/v1/projects/{projectId}/restore":            {},
-	"GET /api/v1/projects/{projectId}/members":             {},
-	"POST /api/v1/projects/{projectId}/members":            {body: `{"user_id":"` + uuid.NewString() + `","role":"viewer"}`},
-	"PATCH /api/v1/projects/{projectId}/members/{userId}":  {body: `{"role":"analyst"}`},
-	"DELETE /api/v1/projects/{projectId}/members/{userId}": {},
-	"GET /api/v1/projects/{projectId}/member-candidates":   {query: "?q=la"},
-	"POST /api/v1/projects/{projectId}/uploads":            {query: "?filename=app.zip", body: "PK\x03\x04 archive"},
-	"GET /api/v1/projects/{projectId}/uploads":             {},
-	"DELETE /api/v1/projects/{projectId}/uploads":          {},
-	"GET /api/v1/projects/{projectId}/uploads/{uploadId}":  {},
+	"GET /api/v1/projects/{projectId}":                        {},
+	"PATCH /api/v1/projects/{projectId}":                      {body: `{"description":"x"}`},
+	"DELETE /api/v1/projects/{projectId}":                     {query: "?confirm_name=acme-webshop"},
+	"POST /api/v1/projects/{projectId}/archive":               {},
+	"POST /api/v1/projects/{projectId}/restore":               {},
+	"GET /api/v1/projects/{projectId}/members":                {},
+	"POST /api/v1/projects/{projectId}/members":               {body: `{"user_id":"` + uuid.NewString() + `","role":"viewer"}`},
+	"PATCH /api/v1/projects/{projectId}/members/{userId}":     {body: `{"role":"analyst"}`},
+	"DELETE /api/v1/projects/{projectId}/members/{userId}":    {},
+	"GET /api/v1/projects/{projectId}/member-candidates":      {query: "?q=la"},
+	"POST /api/v1/projects/{projectId}/uploads":               {query: "?filename=app.zip", body: "PK\x03\x04 archive"},
+	"GET /api/v1/projects/{projectId}/uploads":                {},
+	"DELETE /api/v1/projects/{projectId}/uploads":             {},
+	"GET /api/v1/projects/{projectId}/uploads/{uploadId}":     {},
+	"POST /api/v1/projects/{projectId}/scans":                 {body: `{"mode":"sast","upload_id":"` + uuid.NewString() + `","tools":["opengrep"]}`},
+	"GET /api/v1/projects/{projectId}/scans":                  {},
+	"GET /api/v1/projects/{projectId}/scans/{scanId}":         {},
+	"POST /api/v1/projects/{projectId}/scans/{scanId}/cancel": {},
 }
 
 func projectPath(key string, project uuid.UUID) (method, path string) {
@@ -258,7 +263,7 @@ func TestProjectOperationsNeedCSRF(t *testing.T) {
 func TestProjectAccessErrorIsGeneric(t *testing.T) {
 	w := newProjectWorld(t)
 	fa := &fakeAuth{sessions: map[string]auth.Principal{"tok-manager": w.byName["manager"]}}
-	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, w.fp, nil), fa, RouterConfig{Projects: failingAccess{}})
+	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, w.fp, nil, nil), fa, RouterConfig{Projects: failingAccess{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +280,7 @@ func (failingAccess) Access(context.Context, auth.Principal, uuid.UUID) (project
 }
 
 func TestRouterRequiresProjectResolver(t *testing.T) {
-	if _, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(&fakeAuth{}, nil, nil, nil), &fakeAuth{}, RouterConfig{}); err == nil {
+	if _, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(&fakeAuth{}, nil, nil, nil, nil), &fakeAuth{}, RouterConfig{}); err == nil {
 		t.Fatal("NewRouter without a project resolver: expected error")
 	}
 }

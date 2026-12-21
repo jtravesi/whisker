@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jtravesi/whisker/backend/internal/archive"
 	"github.com/jtravesi/whisker/backend/internal/auth"
@@ -30,7 +31,10 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/projects"
 )
 
-const testLimit = 1 << 20
+const (
+	testLimit     = 1 << 20
+	testRetention = 30 * 24 * time.Hour
+)
 
 var testMeta = func() auth.RequestMeta {
 	ip := netip.MustParseAddr("192.0.2.10")
@@ -38,6 +42,7 @@ var testMeta = func() auth.RequestMeta {
 }()
 
 type fixture struct {
+	pool     *pgxpool.Pool
 	svc      *Service
 	projects *projects.Service
 	q        *sqlc.Queries
@@ -56,13 +61,13 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	pool := dbtest.NewMigrated(t)
 	dir := t.TempDir()
-	svc, err := NewService(pool, Config{Dir: dir, MaxArchiveBytes: testLimit, MaxConcurrent: 2})
+	svc, err := NewService(pool, Config{Dir: dir, MaxArchiveBytes: testLimit, MaxConcurrent: 2, CodeRetention: testRetention})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	f := &fixture{
-		svc: svc, projects: projects.NewService(pool), q: sqlc.New(pool), dir: dir,
+		pool: pool, svc: svc, projects: projects.NewService(pool), q: sqlc.New(pool), dir: dir,
 		clock: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC), ctx: context.Background(),
 	}
 	svc.now = func() time.Time { return f.clock }
@@ -479,8 +484,8 @@ func TestDeleteProjectCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	n, err := f.svc.DeleteProjectCode(f.ctx, f.manager, f.project, testMeta)
-	if err != nil || n != 2 {
-		t.Fatalf("delete = %d, %v", n, err)
+	if err != nil || n != (DeletedCode{Deleted: 2}) {
+		t.Fatalf("delete = %+v, %v", n, err)
 	}
 	// The records stay, marked (a scan can say its code was deleted).
 	list, total, err := f.svc.List(f.ctx, f.viewer, f.project, 50, 0)
@@ -508,11 +513,117 @@ func TestDeleteProjectCode(t *testing.T) {
 	}
 	// Nothing to delete: no audit entry.
 	before := len(f.auditFor(t, f.project))
-	if n, err := f.svc.DeleteProjectCode(f.ctx, f.manager, f.project, testMeta); err != nil || n != 0 {
-		t.Errorf("second delete = %d, %v", n, err)
+	if n, err := f.svc.DeleteProjectCode(f.ctx, f.manager, f.project, testMeta); err != nil || n != (DeletedCode{}) {
+		t.Errorf("second delete = %+v, %v", n, err)
 	}
 	if after := len(f.auditFor(t, f.project)); after != before {
 		t.Errorf("audit entry for an empty delete")
+	}
+}
+
+// scan launches a scan on the upload, as scans.Service does, and returns
+// its id.
+func (f *fixture) scan(t *testing.T, upload uuid.UUID, number int32) uuid.UUID {
+	t.Helper()
+	if _, err := f.q.MarkUploadScanned(f.ctx, sqlc.MarkUploadScannedParams{ProjectID: f.project, ID: upload, Now: f.clock}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.q.CreateScan(f.ctx, sqlc.CreateScanParams{
+		ID: uuid.New(), ProjectID: f.project, Number: number, Mode: "sast", UploadID: upload,
+		Tools: []string{"opengrep"}, LaunchedBy: f.analyst.UserID, Now: f.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.ID
+}
+
+// finishScan ends the scan as done at the clock's time.
+func (f *fixture) finishScan(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	if _, err := f.pool.Exec(f.ctx, `UPDATE scans SET status = 'done', started_at = $1, finished_at = $1 WHERE id = $2`, f.clock, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteProjectCodeKeepsCodeInUse(t *testing.T) {
+	f := newFixture(t)
+	used := f.upload(t, f.analyst, zipBytes(t))
+	f.upload(t, f.analyst, zipBytes(t))
+	scan := f.scan(t, used.ID, 1)
+
+	n, err := f.svc.DeleteProjectCode(f.ctx, f.manager, f.project, testMeta)
+	if err != nil || n != (DeletedCode{Deleted: 1, InUse: 1}) {
+		t.Fatalf("delete with a queued scan = %+v, %v", n, err)
+	}
+	if got, _ := f.svc.Get(f.ctx, f.viewer, f.project, used.ID); got.FilesDeletedAt != nil {
+		t.Fatal("code of a queued scan deleted")
+	}
+	// Running too.
+	if _, err := f.pool.Exec(f.ctx, `UPDATE scans SET status = 'running', started_at = $1 WHERE id = $2`, f.clock, scan); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.svc.DeleteProjectCode(f.ctx, f.manager, f.project, testMeta); err != nil || n != (DeletedCode{InUse: 1}) {
+		t.Fatalf("delete with a running scan = %+v, %v", n, err)
+	}
+	// Once the scan finished, its code can go.
+	f.finishScan(t, scan)
+	if n, err := f.svc.DeleteProjectCode(f.ctx, f.manager, f.project, testMeta); err != nil || n != (DeletedCode{Deleted: 1}) {
+		t.Fatalf("delete after the scan = %+v, %v", n, err)
+	}
+	if got, _ := f.svc.Get(f.ctx, f.viewer, f.project, used.ID); got.FilesDeletedAt == nil {
+		t.Fatal("code of a finished scan kept")
+	}
+}
+
+func TestPurgeUnusedSkipsScannedUploads(t *testing.T) {
+	f := newFixture(t)
+	scanned := f.upload(t, f.analyst, zipBytes(t))
+	f.scan(t, scanned.ID, 1)
+	f.clock = f.clock.Add(UnusedAfter + time.Hour)
+	if n, err := f.svc.PurgeUnused(f.ctx); err != nil || n != 0 {
+		t.Fatalf("purge = %d, %v", n, err)
+	}
+	if got, _ := f.svc.Get(f.ctx, f.viewer, f.project, scanned.ID); got.FilesDeletedAt != nil {
+		t.Fatal("upload used by a scan purged as unused")
+	}
+}
+
+func TestPurgeExpired(t *testing.T) {
+	f := newFixture(t)
+	done := f.upload(t, f.analyst, zipBytes(t))
+	running := f.upload(t, f.analyst, zipBytes(t))
+	doneScan := f.scan(t, done.ID, 1)
+	f.scan(t, running.ID, 2)
+	f.finishScan(t, doneScan)
+
+	f.clock = f.clock.Add(testRetention - time.Minute)
+	if n, err := f.svc.PurgeExpired(f.ctx); err != nil || n != 0 {
+		t.Fatalf("before the retention period: %d, %v", n, err)
+	}
+	f.clock = f.clock.Add(2 * time.Minute)
+	if n, err := f.svc.PurgeExpired(f.ctx); err != nil || n != 1 {
+		t.Fatalf("after the retention period: %d, %v", n, err)
+	}
+	if got, _ := f.svc.Get(f.ctx, f.viewer, f.project, done.ID); got.FilesDeletedAt == nil {
+		t.Error("expired code kept")
+	}
+	if got, _ := f.svc.Get(f.ctx, f.viewer, f.project, running.ID); got.FilesDeletedAt != nil {
+		t.Error("code of an unfinished scan deleted")
+	}
+	if n, err := f.svc.PurgeExpired(f.ctx); err != nil || n != 0 {
+		t.Errorf("second purge: %d, %v", n, err)
+	}
+	events := f.auditFor(t, f.project)
+	last := events[len(events)-1]
+	if d := details(t, last); last.Action != "code_deleted" || last.ActorUserID != nil || d["via"] != "retention" || d["uploads"] != float64(1) {
+		t.Errorf("audit = %+v %v", last, d)
+	}
+
+	// Without a retention period the purge refuses to run.
+	f.svc.codeRetention = 0
+	if _, err := f.svc.PurgeExpired(f.ctx); err == nil {
+		t.Error("purge without a retention period")
 	}
 }
 

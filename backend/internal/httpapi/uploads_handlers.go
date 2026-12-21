@@ -20,7 +20,7 @@ type UploadService interface {
 	Create(ctx context.Context, p auth.Principal, projectID uuid.UUID, fileName string, declaredSize int64, body io.Reader, meta auth.RequestMeta) (uploads.Upload, error)
 	List(ctx context.Context, p auth.Principal, projectID uuid.UUID, limit, offset int32) ([]uploads.Upload, int64, error)
 	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (uploads.Upload, error)
-	DeleteProjectCode(ctx context.Context, p auth.Principal, projectID uuid.UUID, meta auth.RequestMeta) (int64, error)
+	DeleteProjectCode(ctx context.Context, p auth.Principal, projectID uuid.UUID, meta auth.RequestMeta) (uploads.DeletedCode, error)
 }
 
 // uploadErrorResponse implements the response interfaces of every upload
@@ -168,5 +168,5 @@ func (s *Server) DeleteProjectCode(ctx context.Context, req DeleteProjectCodeReq
 	if err != nil {
 		return nil, err
 	}
-	return DeleteProjectCode200JSONResponse{Deleted: n}, nil
+	return DeleteProjectCode200JSONResponse{Deleted: n.Deleted, InUse: n.InUse}, nil
 }

@@ -87,6 +87,20 @@ func (q *Queries) CodeUploadFileStates(ctx context.Context, ids []uuid.UUID) ([]
 	return items, nil
 }
 
+const countCodeInUse = `-- name: CountCodeInUse :one
+SELECT count(*) FROM code_uploads c
+JOIN scans s ON s.upload_id = c.id
+WHERE c.project_id = $1 AND c.files_deleted_at IS NULL AND s.status IN ('queued', 'running')
+`
+
+// Uploads whose code DeleteProjectCode keeps because a scan uses it.
+func (q *Queries) CountCodeInUse(ctx context.Context, projectID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countCodeInUse, projectID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countCodeUploads = `-- name: CountCodeUploads :one
 SELECT count(*) FROM code_uploads WHERE project_id = $1
 `
@@ -102,7 +116,7 @@ const createCodeUpload = `-- name: CreateCodeUpload :one
 
 INSERT INTO code_uploads (id, project_id, file_name, size_bytes, sha256, format, uploaded_by, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
-RETURNING id, project_id, file_name, size_bytes, sha256, format, status, reject_reason, uploaded_by, created_at, files_deleted_at, extract_attempts, extract_after, extract_started_at, extracted_at, extracted_files, extracted_bytes, skipped_symlinks, skipped_hardlinks, skipped_special
+RETURNING id, project_id, file_name, size_bytes, sha256, format, status, reject_reason, uploaded_by, created_at, files_deleted_at, extract_attempts, extract_after, extract_started_at, extracted_at, extracted_files, extracted_bytes, skipped_symlinks, skipped_hardlinks, skipped_special, scan_launched_at
 `
 
 type CreateCodeUploadParams struct {
@@ -151,13 +165,62 @@ func (q *Queries) CreateCodeUpload(ctx context.Context, arg CreateCodeUploadPara
 		&i.SkippedSymlinks,
 		&i.SkippedHardlinks,
 		&i.SkippedSpecial,
+		&i.ScanLaunchedAt,
 	)
 	return i, err
 }
 
+const deleteExpiredCode = `-- name: DeleteExpiredCode :many
+WITH deleted AS (
+    UPDATE code_uploads c SET files_deleted_at = $1::timestamptz
+    FROM scans s
+    WHERE s.upload_id = c.id AND s.finished_at < $2::timestamptz
+      AND c.files_deleted_at IS NULL
+    RETURNING c.project_id
+)
+SELECT d.project_id, p.name AS project_name, count(*) AS uploads
+FROM deleted d
+JOIN projects p ON p.id = d.project_id
+GROUP BY d.project_id, p.name
+`
+
+type DeleteExpiredCodeParams struct {
+	Now    time.Time
+	Before time.Time
+}
+
+type DeleteExpiredCodeRow struct {
+	ProjectID   uuid.UUID
+	ProjectName string
+	Uploads     int64
+}
+
+// Marks the code of uploads whose scan finished before the cut-off as
+// deleted (F-003 retention, SEC-43). Counted per project for the audit log.
+func (q *Queries) DeleteExpiredCode(ctx context.Context, arg DeleteExpiredCodeParams) ([]DeleteExpiredCodeRow, error) {
+	rows, err := q.db.Query(ctx, deleteExpiredCode, arg.Now, arg.Before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeleteExpiredCodeRow
+	for rows.Next() {
+		var i DeleteExpiredCodeRow
+		if err := rows.Scan(&i.ProjectID, &i.ProjectName, &i.Uploads); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteProjectCode = `-- name: DeleteProjectCode :execrows
-UPDATE code_uploads SET files_deleted_at = $1::timestamptz
-WHERE project_id = $2 AND files_deleted_at IS NULL
+UPDATE code_uploads c SET files_deleted_at = $1::timestamptz
+WHERE c.project_id = $2 AND c.files_deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM scans s WHERE s.upload_id = c.id AND s.status IN ('queued', 'running'))
 `
 
 type DeleteProjectCodeParams struct {
@@ -165,7 +228,9 @@ type DeleteProjectCodeParams struct {
 	ProjectID uuid.UUID
 }
 
-// Marks the project's code as deleted; the rows stay (F-003).
+// Marks the project's code as deleted; the rows stay (F-003). Code that a
+// queued or running scan uses is kept. Runs under the project lock, which
+// launching a scan also takes.
 func (q *Queries) DeleteProjectCode(ctx context.Context, arg DeleteProjectCodeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteProjectCode, arg.Now, arg.ProjectID)
 	if err != nil {
@@ -178,6 +243,7 @@ const deleteUnusedCode = `-- name: DeleteUnusedCode :many
 WITH deleted AS (
     UPDATE code_uploads SET files_deleted_at = $1::timestamptz
     WHERE created_at < $2::timestamptz AND files_deleted_at IS NULL
+      AND scan_launched_at IS NULL
     RETURNING project_id
 )
 SELECT d.project_id, p.name AS project_name, count(*) AS uploads
@@ -198,8 +264,7 @@ type DeleteUnusedCodeRow struct {
 }
 
 // Marks the code of uploads created before the cut-off, which no scan
-// used (F-003), as deleted. Counted per project for the audit log. Scans
-// do not exist yet: once they do, this also excludes uploads a scan used.
+// used (F-003), as deleted. Counted per project for the audit log.
 func (q *Queries) DeleteUnusedCode(ctx context.Context, arg DeleteUnusedCodeParams) ([]DeleteUnusedCodeRow, error) {
 	rows, err := q.db.Query(ctx, deleteUnusedCode, arg.Now, arg.Before)
 	if err != nil {
@@ -221,7 +286,7 @@ func (q *Queries) DeleteUnusedCode(ctx context.Context, arg DeleteUnusedCodePara
 }
 
 const getCodeUpload = `-- name: GetCodeUpload :one
-SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, c.extract_attempts, c.extract_after, c.extract_started_at, c.extracted_at, c.extracted_files, c.extracted_bytes, c.skipped_symlinks, c.skipped_hardlinks, c.skipped_special, u.username AS uploaded_by_username
+SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, c.extract_attempts, c.extract_after, c.extract_started_at, c.extracted_at, c.extracted_files, c.extracted_bytes, c.skipped_symlinks, c.skipped_hardlinks, c.skipped_special, c.scan_launched_at, u.username AS uploaded_by_username
 FROM code_uploads c
 JOIN users u ON u.id = c.uploaded_by
 WHERE c.project_id = $1 AND c.id = $2
@@ -261,13 +326,14 @@ func (q *Queries) GetCodeUpload(ctx context.Context, arg GetCodeUploadParams) (G
 		&i.CodeUpload.SkippedSymlinks,
 		&i.CodeUpload.SkippedHardlinks,
 		&i.CodeUpload.SkippedSpecial,
+		&i.CodeUpload.ScanLaunchedAt,
 		&i.UploadedByUsername,
 	)
 	return i, err
 }
 
 const listCodeUploads = `-- name: ListCodeUploads :many
-SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, c.extract_attempts, c.extract_after, c.extract_started_at, c.extracted_at, c.extracted_files, c.extracted_bytes, c.skipped_symlinks, c.skipped_hardlinks, c.skipped_special, u.username AS uploaded_by_username
+SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, c.extract_attempts, c.extract_after, c.extract_started_at, c.extracted_at, c.extracted_files, c.extracted_bytes, c.skipped_symlinks, c.skipped_hardlinks, c.skipped_special, c.scan_launched_at, u.username AS uploaded_by_username
 FROM code_uploads c
 JOIN users u ON u.id = c.uploaded_by
 WHERE c.project_id = $1
@@ -317,6 +383,7 @@ func (q *Queries) ListCodeUploads(ctx context.Context, arg ListCodeUploadsParams
 			&i.CodeUpload.SkippedSymlinks,
 			&i.CodeUpload.SkippedHardlinks,
 			&i.CodeUpload.SkippedSpecial,
+			&i.CodeUpload.ScanLaunchedAt,
 			&i.UploadedByUsername,
 		); err != nil {
 			return nil, err

@@ -24,19 +24,43 @@ LIMIT @lim OFFSET @off;
 -- name: CountCodeUploads :one
 SELECT count(*) FROM code_uploads WHERE project_id = @project_id;
 
--- Marks the project's code as deleted; the rows stay (F-003).
+-- Marks the project's code as deleted; the rows stay (F-003). Code that a
+-- queued or running scan uses is kept. Runs under the project lock, which
+-- launching a scan also takes.
 -- name: DeleteProjectCode :execrows
-UPDATE code_uploads SET files_deleted_at = sqlc.arg(now)::timestamptz
-WHERE project_id = @project_id AND files_deleted_at IS NULL;
+UPDATE code_uploads c SET files_deleted_at = sqlc.arg(now)::timestamptz
+WHERE c.project_id = @project_id AND c.files_deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM scans s WHERE s.upload_id = c.id AND s.status IN ('queued', 'running'));
+
+-- Uploads whose code DeleteProjectCode keeps because a scan uses it.
+-- name: CountCodeInUse :one
+SELECT count(*) FROM code_uploads c
+JOIN scans s ON s.upload_id = c.id
+WHERE c.project_id = @project_id AND c.files_deleted_at IS NULL AND s.status IN ('queued', 'running');
 
 -- Marks the code of uploads created before the cut-off, which no scan
--- used (F-003), as deleted. Counted per project for the audit log. Scans
--- do not exist yet: once they do, this also excludes uploads a scan used.
+-- used (F-003), as deleted. Counted per project for the audit log.
 -- name: DeleteUnusedCode :many
 WITH deleted AS (
     UPDATE code_uploads SET files_deleted_at = sqlc.arg(now)::timestamptz
     WHERE created_at < sqlc.arg(before)::timestamptz AND files_deleted_at IS NULL
+      AND scan_launched_at IS NULL
     RETURNING project_id
+)
+SELECT d.project_id, p.name AS project_name, count(*) AS uploads
+FROM deleted d
+JOIN projects p ON p.id = d.project_id
+GROUP BY d.project_id, p.name;
+
+-- Marks the code of uploads whose scan finished before the cut-off as
+-- deleted (F-003 retention, SEC-43). Counted per project for the audit log.
+-- name: DeleteExpiredCode :many
+WITH deleted AS (
+    UPDATE code_uploads c SET files_deleted_at = sqlc.arg(now)::timestamptz
+    FROM scans s
+    WHERE s.upload_id = c.id AND s.finished_at < sqlc.arg(before)::timestamptz
+      AND c.files_deleted_at IS NULL
+    RETURNING c.project_id
 )
 SELECT d.project_id, p.name AS project_name, count(*) AS uploads
 FROM deleted d

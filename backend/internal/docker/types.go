@@ -27,6 +27,8 @@ const (
 	LabelJob = "whisker.job"
 	// LabelUpload holds the code upload a volume or job belongs to.
 	LabelUpload = "whisker.upload"
+	// LabelScanJob holds the scan job a tool container runs.
+	LabelScanJob = "whisker.scan-job"
 	// LabelStack holds the id of the whisker stack that owns an object:
 	// the name of its uploads volume, unique on a Docker host. Two stacks
 	// on one host never see or touch each other's jobs and volumes.

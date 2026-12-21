@@ -183,13 +183,13 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
 - Each scan records a sequential number within its project, the mode, the tools, the upload, who launched it, when it was created, started and finished, and a status: `queued`, `running`, `done`, `failed` or `cancelled`.
 
 **Tool jobs (SEC-10, SEC-11)**
-- Each tool of a scan runs as its own sandboxed job, with a status (`queued`, `running`, `done` or `failed`) and, when it fails, a short reason. Details go to the server log only (SEC-53).
+- Each tool of a scan runs as its own sandboxed job, with a status (`queued`, `running`, `done`, `failed` or `cancelled`) and, when it fails, a short reason: timeout, out of memory, tool error or output too large. Details go to the server log only (SEC-53). Jobs that had not finished when their scan was cancelled, and the jobs of a scan whose upload was rejected, are `cancelled`.
 - Jobs run oldest first, with a configurable number at once. Failures of Docker or of the socket proxy are retried and do not fail the job. A job interrupted by a worker restart is picked up again.
 - A scan is `done` when all its jobs are done. It is `failed` when its upload was rejected or any of its jobs failed; findings from the jobs that finished are kept and shown.
 - A Manager or Analyst cancels a queued or running scan. Its running jobs are stopped and the scan is `cancelled`; findings from jobs that had already finished are kept.
 
 **Retention (SEC-43)**
-- This completes the F-003 rules that depend on scans: an upload used by a scan is not purged as unused, its code is deleted the configured number of days after the scan finishes, and a Manager cannot delete code that a queued or running scan uses.
+- This completes the F-003 rules that depend on scans: an upload used by a scan is not purged as unused, its code is deleted the configured number of days after the scan finishes, and a Manager cannot delete code that a queued or running scan uses: deleting a project's code keeps that code and says how many uploads were kept.
 
 **Opengrep (SEC-10, SEC-11, SEC-15, SEC-70, SEC-74)**
 - Opengrep runs from an image built by the project: the release binary is pinned by version and SHA-256 and its Cosign signature is verified at build time, and the base image is pinned by digest. The project's rules are part of the image, so the rules version follows the whisker version.

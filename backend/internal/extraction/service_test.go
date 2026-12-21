@@ -100,7 +100,7 @@ func (s *fakeSandbox) Volumes(context.Context) ([]string, error) {
 	return out, nil
 }
 
-func (s *fakeSandbox) Cleanup(context.Context, time.Duration) (int, error) {
+func (s *fakeSandbox) Cleanup(context.Context, string, time.Duration) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cleanups++
@@ -374,6 +374,46 @@ func TestProcessRejected(t *testing.T) {
 				t.Fatalf("audit event: %+v %v", e, d)
 			}
 		})
+	}
+}
+
+func TestRejectionFailsWaitingScan(t *testing.T) {
+	f := newFixture(t)
+	id := f.upload(time.Minute)
+	if _, err := f.q.MarkUploadScanned(f.ctx, sqlc.MarkUploadScannedParams{ProjectID: f.project, ID: id, Now: f.clock}); err != nil {
+		t.Fatal(err)
+	}
+	scan, err := f.q.CreateScan(f.ctx, sqlc.CreateScanParams{
+		ID: uuid.New(), ProjectID: f.project, Number: 1, Mode: "sast", UploadID: id,
+		Tools: []string{"opengrep", "trivy-sca"}, LaunchedBy: f.user, Now: f.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range scan.Tools {
+		if err := f.q.CreateScanJob(f.ctx, sqlc.CreateScanJobParams{ScanID: scan.ID, Tool: tool, Now: f.clock}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.returns(jobs.Result{Output: docker.Output{Stdout: []byte(`{"status":"rejected","reason":"unsafe_paths"}` + "\n")}}, nil)
+	f.svc.Process(f.ctx, f.claim())
+
+	got, err := f.q.GetScan(f.ctx, sqlc.GetScanParams{ProjectID: f.project, ID: scan.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := got.Scan
+	if s.Status != "failed" || s.FailReason == nil || *s.FailReason != "upload_rejected" || s.FinishedAt == nil {
+		t.Fatalf("scan: %+v", s)
+	}
+	js, err := f.q.ListScanJobs(f.ctx, []uuid.UUID{scan.ID})
+	if err != nil || len(js) != 2 {
+		t.Fatalf("jobs: %v %v", js, err)
+	}
+	for _, j := range js {
+		if j.Status != "cancelled" || j.FinishedAt == nil {
+			t.Fatalf("job: %+v", j)
+		}
 	}
 }
 
