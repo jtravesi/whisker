@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "./api/client.ts";
 import { adminUser, fakeApi } from "./test/fakeApi.ts";
+import { project } from "./test/projects.ts";
 import { renderApp } from "./test/render.tsx";
 
 afterEach(() => {
@@ -14,6 +15,10 @@ function meReturns(user: typeof adminUser | null) {
   fakeApi({
     "GET /api/v1/auth/me": () =>
       user ? { status: 200, body: user } : { status: 401, body: { error: "unauthorized" } },
+    "GET /api/v1/projects": () => ({
+      status: 200,
+      body: { projects: [project({ name: "acme" })] },
+    }),
     "POST /api/v1/auth/mfa/setup": () => ({
       status: 200,
       body: { secret: "JBSWY3DPEHPK3PXP", otpauth_uri: "otpauth://totp/x" },
@@ -32,14 +37,18 @@ describe("route guards", () => {
       "/setup/password",
     ],
     ["/setup/password", { ...adminUser, restrictions: ["mfa_enrollment"] }, "/setup/mfa"],
-    ["/setup/mfa", adminUser, "/users"],
-    ["/login", adminUser, "/users"],
-    ["/nowhere", adminUser, "/users"],
+    ["/setup/mfa", adminUser, "/projects"],
+    ["/login", adminUser, "/projects"],
+    ["/nowhere", adminUser, "/projects"],
     ["/account", adminUser, "/account"],
     ["/users/audit", adminUser, "/users/audit"],
-    ["/users", { ...adminUser, global_role: "user" }, "/account"],
-    ["/users/audit", { ...adminUser, global_role: "user" }, "/account"],
-    ["/nowhere", { ...adminUser, global_role: "user" }, "/account"],
+    ["/users", { ...adminUser, global_role: "user" }, "/projects"],
+    ["/users/audit", { ...adminUser, global_role: "user" }, "/projects"],
+    ["/nowhere", { ...adminUser, global_role: "user" }, "/projects"],
+    ["/projects", { ...adminUser, global_role: "user" }, "/projects"],
+    ["/projects/acme/settings", null, "/login"],
+    ["/projects/acme", { ...adminUser, restrictions: ["password_change"] }, "/setup/password"],
+    ["/projects/acme", { ...adminUser, global_role: "user" }, "/projects/acme/members"],
     ["/users", { ...adminUser, restrictions: ["mfa_enrollment"] }, "/setup/mfa"],
   ];
   for (const [from, user, to] of cases) {

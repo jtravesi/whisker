@@ -1,10 +1,14 @@
 import type { ReactNode } from "react";
 import { createBrowserRouter, Navigate, type RouteObject } from "react-router";
 
+import { ProjectLayout } from "./features/projects/ProjectLayout.tsx";
 import { AppShell } from "./layout/AppShell.tsx";
 import { AccountPage } from "./pages/AccountPage.tsx";
 import { AuditLogPage } from "./pages/AuditLogPage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
+import { ProjectMembersPage } from "./pages/ProjectMembersPage.tsx";
+import { ProjectSettingsPage } from "./pages/ProjectSettingsPage.tsx";
+import { ProjectsPage } from "./pages/ProjectsPage.tsx";
 import { SetupMfaPage, SetupPasswordPage } from "./pages/SetupPages.tsx";
 import { UsersPage } from "./pages/UsersPage.tsx";
 import { homeFor, useCurrentUser, type CurrentUser } from "./session/session.ts";
@@ -51,6 +55,21 @@ export const routes: RouteObject[] = [
   {
     element: <Guard access="full" render={(u) => <AppShell user={u} />} />,
     children: [
+      {
+        path: "/projects",
+        element: <Guard access="full" render={(u) => <ProjectsPage me={u} />} />,
+      },
+      {
+        // One URL per tab (design: ProjectPage). Members is the landing tab
+        // until Findings exists. The API decides what each role may see.
+        path: "/projects/:name",
+        element: <Guard access="full" render={(u) => <ProjectLayout me={u} />} />,
+        children: [
+          { index: true, element: <Navigate to="members" replace /> },
+          { path: "members", element: <ProjectMembersPage /> },
+          { path: "settings", element: <ProjectSettingsPage /> },
+        ],
+      },
       {
         path: "/account",
         element: <Guard access="full" render={(u) => <AccountPage user={u} />} />,

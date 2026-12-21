@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 
-import { Icon, type IconName } from "../../components/icons.tsx";
-import { cx } from "../../components/ui.tsx";
+import { Icon, type IconName } from "./icons.tsx";
+import { cx } from "./ui.tsx";
 import s from "./RowMenu.module.css";
 
 export interface MenuAction {
@@ -15,7 +15,7 @@ export interface MenuAction {
   separated?: boolean;
 }
 
-/** Per-row actions menu (design: Users, row menu). */
+/** Per-row actions menu (designs: Users and ProjectMembers, row menu). */
 export function RowMenu({ label, actions }: { label: string; actions: MenuAction[] }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);

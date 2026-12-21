@@ -8,7 +8,7 @@ import { Button, Chip, cx, Notice, SrOnly } from "../components/ui.tsx";
 import { AdminHeader } from "../features/users/AdminHeader.tsx";
 import s from "../features/users/admin.module.css";
 import { formatLastLogin, lockTime, type User } from "../features/users/format.ts";
-import { RowMenu, type MenuAction } from "../features/users/RowMenu.tsx";
+import { RowMenu, type MenuAction } from "../components/RowMenu.tsx";
 import {
   resetPassword,
   UserDialogs,

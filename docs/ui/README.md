@@ -93,6 +93,16 @@ Tokens: no new colour roles.
 - The light sources use the same four off-palette values listed for iteration 1b (`#2E3150`, `#C4C6DC`, `#3730A3`, `#F9F9FD`); the existing tokens are kept.
 - Severity counts in the projects table show a letter and the count (C 3, H 11…) with an accessible label, so severity is not conveyed by colour alone. This replaces the colour-only boxes of iteration 1.
 
+Implementation notes for iteration 1c:
+- The project page shows only the tabs whose features exist: **Members** and **Settings**. Members is the landing tab (`/projects/<name>` opens `/projects/<name>/members`) until Findings exists; Findings and Scans, and the New scan and Generate report buttons, arrive with their features (F-004 onwards). The projects list keeps the designed "No scans yet" and "No findings" values until then.
+- The projects list is the home page after sign-in, for every role, until the Dashboard exists. Its footer reads "N active projects" (or archived, or all), without "Click a project name to open its Findings."
+- An archived project's Settings tab shows the read-only values to Managers and admins too, above the danger zone (Restore, Delete): the API refuses edits to archived projects.
+- "Created … by" shows the creator's username: the API returns a user reference without the display name.
+- The Audit log has no project column, so project events name the project in the Action column, following the "Role changed: User → Admin" pattern: "Project created: acme-webshop", "Member added to acme-webshop as Viewer", "Member role changed in acme-webshop: Analyst → Manager". A deleted project keeps the name it had when the event happened.
+- A URL for a project that does not exist, or that the user cannot see, shows the 1b error notice "This project does not exist, or you do not have access to it." (the API answers both the same way).
+- The Change role dialog shows a hint for each role; the design draws the Viewer one, and the Manager and Analyst hints follow the F-001 roles table.
+- Search results (Add member, First Manager) open as a popover over the content below the field.
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.

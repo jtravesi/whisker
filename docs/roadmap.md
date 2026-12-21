@@ -18,7 +18,7 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [x] Claude Design iteration 1b: login states, MFA enrollment, password change, user menu, users admin (F-001, F-016)
 - [x] Local auth, Admin bootstrap, sessions, audit log (F-001)
 - [x] Claude Design iteration 1c: projects list states, project page, settings, members and dialogs (F-002, F-016)
-- [ ] Projects and per-project roles (F-001, F-002)
+- [x] Projects and per-project roles (F-001, F-002)
 - [ ] Archive upload with safe extraction (F-003, SEC-13)
 - [ ] Tool job runner via docker-socket-proxy, no-network SAST containers (SEC-10..12)
 - [ ] Opengrep with generic rules (F-004)

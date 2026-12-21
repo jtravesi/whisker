@@ -7,8 +7,9 @@ import s from "./AppShell.module.css";
 import { UserMenu } from "./UserMenu.tsx";
 
 /**
- * App shell from the designs (Main, Account): sidebar with the brand, the
- * sections that exist so far, and the user badge with its menu.
+ * App shell from the designs (Main, Account, ProjectsStates): sidebar with
+ * the brand, the sections that exist so far, and the user badge with its
+ * menu.
  */
 export function AppShell({ user }: { user: CurrentUser }) {
   return (
@@ -17,9 +18,16 @@ export function AppShell({ user }: { user: CurrentUser }) {
         <div className={s.brand}>
           <Logo />
         </div>
-        {/* Only sections that exist are listed (Projects arrives with
-            F-002, ...): no placeholder entries. As in the design, Users sits
-            in the bottom group, above the user badge. */}
+        {/* Only sections that exist are listed (Dashboard, Scans,
+            Findings and Reports arrive with later features): no placeholder
+            entries. As in the design, Users sits in the bottom group, above
+            the user badge. */}
+        <nav className={s.nav} aria-label="Main">
+          <NavLink to="/projects">
+            <Icon name="folder" size={18} />
+            Projects
+          </NavLink>
+        </nav>
         <div className={s.bottomGroup}>
           {user.global_role === "admin" && (
             <nav className={s.nav} aria-label="Admin">

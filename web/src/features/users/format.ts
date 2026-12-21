@@ -47,17 +47,47 @@ export const ACTION_LABELS: Record<string, string> = {
   role_changed: "Role changed",
   user_disabled: "User disabled",
   user_enabled: "User enabled",
+  project_created: "Project created",
+  project_updated: "Project updated",
+  project_archived: "Project archived",
+  project_restored: "Project restored",
+  project_deleted: "Project deleted",
+  member_added: "Member added",
+  member_role_changed: "Member role changed",
+  member_removed: "Member removed",
 };
 
 const ROLE_LABELS: Record<string, string> = { admin: "Admin", user: "User" };
+const PROJECT_ROLE_LABELS: Record<string, string> = {
+  manager: "Manager",
+  analyst: "Analyst",
+  viewer: "Viewer",
+};
 
-/** Action column text, e.g. "Role changed: User → Admin". */
-export function actionLabel(e: Pick<AuditEvent, "action" | "details">): string {
+/**
+ * Action column text, e.g. "Role changed: User → Admin". The design has no
+ * project column, so project events name the project here, as in
+ * "Project created: acme-webshop", "Member added to acme-webshop as Viewer"
+ * or "Member role changed in acme-webshop: Analyst → Manager".
+ */
+export function actionLabel(e: Pick<AuditEvent, "action" | "details" | "project">): string {
   const base = ACTION_LABELS[e.action] ?? e.action;
   if (e.action === "role_changed") {
     const from = ROLE_LABELS[String(e.details.from)];
     const to = ROLE_LABELS[String(e.details.to)];
     if (from && to) return `${base}: ${from} → ${to}`;
   }
-  return base;
+  const project = e.project?.name;
+  if (!project) return base;
+  if (e.action === "member_role_changed") {
+    const from = PROJECT_ROLE_LABELS[String(e.details.from)];
+    const to = PROJECT_ROLE_LABELS[String(e.details.to)];
+    if (from && to) return `${base} in ${project}: ${from} → ${to}`;
+  }
+  if (e.action === "member_added") {
+    const role = PROJECT_ROLE_LABELS[String(e.details.role)];
+    return role ? `${base} to ${project} as ${role}` : `${base} to ${project}`;
+  }
+  if (e.action === "member_removed") return `${base} from ${project}`;
+  return `${base}: ${project}`;
 }
