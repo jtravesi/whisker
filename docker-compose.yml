@@ -17,6 +17,13 @@ x-backend-env: &backend-env
   SESSION_IDLE_TIMEOUT: ${SESSION_IDLE_TIMEOUT:-30m}
   SESSION_ABSOLUTE_TIMEOUT: ${SESSION_ABSOLUTE_TIMEOUT:-12h}
   TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+  # Code upload limits (F-003, SEC-13). Sizes in MiB.
+  UPLOAD_MAX_ARCHIVE_MB: ${UPLOAD_MAX_ARCHIVE_MB:-500}
+  UPLOAD_MAX_EXTRACTED_MB: ${UPLOAD_MAX_EXTRACTED_MB:-2048}
+  UPLOAD_MAX_FILES: ${UPLOAD_MAX_FILES:-100000}
+  UPLOAD_MAX_PATH_BYTES: ${UPLOAD_MAX_PATH_BYTES:-1024}
+  UPLOAD_MAX_PATH_DEPTH: ${UPLOAD_MAX_PATH_DEPTH:-64}
+  UPLOAD_MAX_CONCURRENT: ${UPLOAD_MAX_CONCURRENT:-4}
 
 services:
   postgres:
@@ -71,6 +78,9 @@ services:
       # Encrypts MFA seeds at rest (SEC-40). Generate with `make secret-key`.
       # The api refuses to start without it; compose stays usable (make down).
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
+    volumes:
+      # Uploaded archives: the api writes them, the worker removes them.
+      - uploads:/var/lib/whisker/uploads
     networks: [backend]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -91,6 +101,8 @@ services:
     pull_policy: never
     entrypoint: ["/usr/local/bin/worker"]
     environment: *backend-env
+    volumes:
+      - uploads:/var/lib/whisker/uploads
     networks: [backend]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -132,3 +144,4 @@ networks:
 
 volumes:
   pgdata:
+  uploads:

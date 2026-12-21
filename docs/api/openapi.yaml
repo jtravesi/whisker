@@ -729,6 +729,143 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/v1/projects/{projectId}/uploads:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: uploadCode
+      summary: Upload source code as a zip or tar.gz archive
+      description: >
+        The body is the archive itself, streamed (not multipart). The format is
+        recognised from the file's first bytes, not from its name or content type. The
+        archive is extracted later, in a sandboxed container, before its first scan
+        (F-003, SEC-13). Uploads to archived projects are refused.
+      security:
+        - sessionCookie: ["project:analyst"]
+      parameters:
+        - name: filename
+          in: query
+          required: true
+          description: >
+            The original file name, kept as metadata only. Besides this pattern, the
+            server refuses names that are not UTF-8 or hold Unicode control or
+            bidirectional formatting characters.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+            pattern: '^[^\x00-\x1f\x7f/\\]+$'
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "201":
+          description: The archive was stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeUpload"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    get:
+      operationId: listCodeUploads
+      summary: List a project's uploads, newest first
+      security:
+        - sessionCookie: ["project:viewer"]
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100000
+            default: 0
+      responses:
+        "200":
+          description: A page of uploads
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeUploadList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteProjectCode
+      summary: Delete all of a project's uploaded code
+      description: >
+        Allowed on archived projects too. The uploads stay listed with `files_deleted_at`
+        set. Findings, their code snippets, triage and reports are kept. The worker
+        removes the files from storage within minutes.
+      security:
+        - sessionCookie: ["project:manager"]
+      responses:
+        "200":
+          description: How many uploads were deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeletedCode"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/projects/{projectId}/uploads/{uploadId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/UploadId"
+    get:
+      operationId: getCodeUpload
+      summary: Get an upload and its status
+      security:
+        - sessionCookie: ["project:viewer"]
+      responses:
+        "200":
+          description: The upload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeUpload"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -1168,6 +1305,72 @@ components:
         name:
           type: string
 
+    CodeUploadStatus:
+      type: string
+      enum: [uploaded, extracting, ready, rejected]
+
+    CodeUploadRejectReason:
+      type: string
+      description: Why the archive was rejected; details go to the server log only (SEC-53)
+      enum: [too_large, too_many_files, unsupported, unsafe_paths]
+
+    CodeUpload:
+      type: object
+      required: [id, project_id, file_name, size, sha256, format, status, uploaded_by, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        file_name:
+          type: string
+        size:
+          type: integer
+          format: int64
+          description: Archive size in bytes
+        sha256:
+          type: string
+          description: SHA-256 of the archive, lowercase hex
+        format:
+          type: string
+          enum: [zip, tar.gz]
+        status:
+          $ref: "#/components/schemas/CodeUploadStatus"
+        reject_reason:
+          $ref: "#/components/schemas/CodeUploadRejectReason"
+        uploaded_by:
+          $ref: "#/components/schemas/UserRef"
+        created_at:
+          type: string
+          format: date-time
+        files_deleted_at:
+          type: string
+          format: date-time
+          description: When the code was deleted (by a Manager or by retention); the record stays
+
+    CodeUploadList:
+      type: object
+      required: [uploads, total]
+      properties:
+        uploads:
+          type: array
+          items:
+            $ref: "#/components/schemas/CodeUpload"
+        total:
+          type: integer
+          format: int64
+
+    DeletedCode:
+      type: object
+      required: [deleted]
+      properties:
+        deleted:
+          type: integer
+          format: int64
+          description: Uploads deleted
+
   parameters:
     UserId:
       name: id
@@ -1186,6 +1389,13 @@ components:
         format: uuid
     MemberUserId:
       name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UploadId:
+      name: uploadId
       in: path
       required: true
       schema:
@@ -1230,7 +1440,8 @@ components:
       description: >
         Invalid request. Codes besides `invalid request`: `invalid_user` (the user does
         not exist or is disabled), `confirm_mismatch` (the confirmation does not match
-        the project name).
+        the project name), `unsupported_archive` (the upload is neither a zip nor a
+        tar.gz archive).
       content:
         application/json:
           schema:
@@ -1247,14 +1458,24 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    PayloadTooLarge:
+      description: The body is over the size limit. Code `too_large` for uploads.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     TooManyRequests:
-      description: Too many attempts from this client; retry later
+      description: >
+        Too many attempts from this client, or (code `busy`) too many uploads at once, or
+        another upload by the same user still in progress; retry later
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     ServiceUnavailable:
-      description: Temporarily unable to process the request; retry later
+      description: >
+        Temporarily unable to process the request; retry later. Code `storage_full` when
+        there is no room for an upload.
       content:
         application/json:
           schema:

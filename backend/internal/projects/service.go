@@ -49,6 +49,12 @@ func (s *Service) Access(ctx context.Context, p auth.Principal, projectID uuid.U
 	return access(ctx, sqlc.New(s.pool), p, projectID)
 }
 
+// CheckAccess is Access on q, for callers outside this package that query
+// within their own transaction.
+func CheckAccess(ctx context.Context, q *sqlc.Queries, p auth.Principal, projectID uuid.UUID) (Access, error) {
+	return access(ctx, q, p, projectID)
+}
+
 func access(ctx context.Context, q *sqlc.Queries, p auth.Principal, projectID uuid.UUID) (Access, error) {
 	row, err := q.GetProjectAccess(ctx, sqlc.GetProjectAccessParams{UserID: p.UserID, ProjectID: projectID, IsAdmin: p.IsAdmin()})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -64,6 +70,13 @@ func access(ctx context.Context, q *sqlc.Queries, p auth.Principal, projectID uu
 // inside it, that p is a manager or an admin (the HTTP layer checked before,
 // but a role may have changed since).
 func lockForChange(ctx context.Context, q *sqlc.Queries, p auth.Principal, projectID uuid.UUID) (Access, error) {
+	return LockFor(ctx, q, p, projectID, RoleManager)
+}
+
+// LockFor locks the project row for the rest of q's transaction and checks
+// again, inside it, that p has at least the role min. Callers outside this
+// package use it for changes that belong to a project (F-003 uploads).
+func LockFor(ctx context.Context, q *sqlc.Queries, p auth.Principal, projectID uuid.UUID, min Role) (Access, error) {
 	row, err := q.GetProjectAccessForUpdate(ctx, sqlc.GetProjectAccessForUpdateParams{UserID: p.UserID, ProjectID: projectID, IsAdmin: p.IsAdmin()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Access{}, ErrNotFound
@@ -72,10 +85,16 @@ func lockForChange(ctx context.Context, q *sqlc.Queries, p auth.Principal, proje
 		return Access{}, err
 	}
 	a := accessFrom(p, row.ID, row.Name, row.ArchivedAt, row.MemberRole)
-	if !a.Allows(RoleManager) {
+	if !a.Allows(min) {
 		return Access{}, ErrForbidden
 	}
 	return a, nil
+}
+
+// AuditEvent builds an audit event by p about project a, with the
+// project's name in its details.
+func AuditEvent(p auth.Principal, a Access, action audit.Action, meta auth.RequestMeta, details map[string]any) audit.Event {
+	return event(p, a, action, meta, details)
 }
 
 // event builds an audit event about project a.

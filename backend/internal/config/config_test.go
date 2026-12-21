@@ -292,3 +292,74 @@ func TestSecretsKey(t *testing.T) {
 		t.Errorf("short key: err = %v", err)
 	}
 }
+
+func TestUploadsDefaults(t *testing.T) {
+	cfg, err := Load(env(validEnv()))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := Uploads{
+		Dir:               "/var/lib/whisker/uploads",
+		MaxArchiveBytes:   500 << 20,
+		MaxExtractedBytes: 2048 << 20,
+		MaxFiles:          100_000,
+		MaxPathBytes:      1024,
+		MaxPathDepth:      64,
+		MaxConcurrent:     4,
+	}
+	if cfg.Uploads != want {
+		t.Errorf("Uploads = %+v, want %+v", cfg.Uploads, want)
+	}
+}
+
+func TestUploadsValues(t *testing.T) {
+	u, err := LoadUploads(env(map[string]string{
+		"UPLOAD_DIR":              "/data/uploads",
+		"UPLOAD_MAX_ARCHIVE_MB":   "10",
+		"UPLOAD_MAX_EXTRACTED_MB": "20",
+		"UPLOAD_MAX_FILES":        "300",
+		"UPLOAD_MAX_PATH_BYTES":   "512",
+		"UPLOAD_MAX_PATH_DEPTH":   "16",
+		"UPLOAD_MAX_CONCURRENT":   "2",
+	}))
+	if err != nil {
+		t.Fatalf("LoadUploads: %v", err)
+	}
+	want := Uploads{Dir: "/data/uploads", MaxArchiveBytes: 10 << 20, MaxExtractedBytes: 20 << 20,
+		MaxFiles: 300, MaxPathBytes: 512, MaxPathDepth: 16, MaxConcurrent: 2}
+	if u != want {
+		t.Errorf("Uploads = %+v, want %+v", u, want)
+	}
+}
+
+func TestUploadsInvalid(t *testing.T) {
+	cases := map[string]string{
+		"UPLOAD_DIR":              "relative/path",
+		"UPLOAD_MAX_ARCHIVE_MB":   "0",
+		"UPLOAD_MAX_EXTRACTED_MB": "lots",
+		"UPLOAD_MAX_FILES":        "-1",
+		"UPLOAD_MAX_PATH_BYTES":   "8",
+		"UPLOAD_MAX_PATH_DEPTH":   "1000",
+		"UPLOAD_MAX_CONCURRENT":   "65",
+	}
+	for key, value := range cases {
+		t.Run(key, func(t *testing.T) {
+			e := validEnv()
+			e[key] = value
+			_, err := Load(env(e))
+			if err == nil {
+				t.Fatalf("%s=%q accepted", key, value)
+			}
+			if !strings.Contains(err.Error(), key) {
+				t.Errorf("error %q does not name %s", err, key)
+			}
+			if strings.Contains(err.Error(), value) {
+				t.Errorf("error %q contains the value", err)
+			}
+		})
+	}
+	// The sandboxed extractor needs no database settings.
+	if _, err := LoadUploads(env(map[string]string{})); err != nil {
+		t.Errorf("LoadUploads with defaults only: %v", err)
+	}
+}

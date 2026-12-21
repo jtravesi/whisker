@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"time"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
@@ -52,6 +54,76 @@ func limitBody(limit int64) func(http.Handler) http.Handler {
 		})
 	}
 }
+
+// Upload streaming (F-003). The server's ReadTimeout and WriteTimeout fit
+// ordinary requests and would cut an upload of hundreds of megabytes, so
+// the upload endpoint gets a read deadline that moves with every read
+// (a stalled client is dropped after uploadIdleTimeout) and an overall
+// cap.
+const (
+	uploadIdleTimeout = 60 * time.Second
+	// MaxUploadDuration is the longest an upload may take.
+	MaxUploadDuration = 2 * time.Hour
+)
+
+// uploadPath is the code upload operation (POST only). Matching the path
+// here, before routing, is safe: the upload handler applies the same limit
+// to what it reads, and any other operation keeps the default limit.
+var uploadPath = regexp.MustCompile(`^/api/v1/projects/[^/]+/uploads$`)
+
+type declaredSizeKey struct{}
+
+// declaredSize returns the upload's Content-Length, or -1 when the client
+// did not send one.
+func declaredSize(ctx context.Context) int64 {
+	if n, ok := ctx.Value(declaredSizeKey{}).(int64); ok {
+		return n
+	}
+	return -1
+}
+
+// bodyLimits caps request bodies: the upload endpoint at maxUpload, with
+// streaming deadlines, and everything else at limit.
+func bodyLimits(limit, maxUpload int64) func(http.Handler) http.Handler {
+	def := limitBody(limit)
+	return func(next http.Handler) http.Handler {
+		capped := def(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || !uploadPath.MatchString(r.URL.Path) {
+				capped.ServeHTTP(w, r)
+				return
+			}
+			// No Content-Length check here: the upload service refuses a
+			// declared size over the limit itself, so it is audited (F-003).
+			rc := http.NewResponseController(w)
+			end := time.Now().Add(MaxUploadDuration)
+			_ = rc.SetWriteDeadline(end.Add(uploadIdleTimeout))
+			r.Body = http.MaxBytesReader(w, &deadlineReader{rc: rc, r: r.Body, end: end}, maxUpload)
+			ctx := context.WithValue(r.Context(), declaredSizeKey{}, r.ContentLength)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// deadlineReader moves the connection's read deadline forward on every
+// read, never past end.
+type deadlineReader struct {
+	rc  *http.ResponseController
+	r   io.ReadCloser
+	end time.Time
+}
+
+func (d *deadlineReader) Read(p []byte) (int, error) {
+	// Unsupported only on writers that are not a real connection (tests).
+	deadline := time.Now().Add(uploadIdleTimeout)
+	if deadline.After(d.end) {
+		deadline = d.end
+	}
+	_ = d.rc.SetReadDeadline(deadline)
+	return d.r.Read(p)
+}
+
+func (d *deadlineReader) Close() error { return d.r.Close() }
 
 // recoverer turns panics into a generic 500 and logs the cause. If the
 // handler already started the response, nothing more is written: mixing a

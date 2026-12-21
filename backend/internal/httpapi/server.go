@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -16,13 +17,14 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	oapimw "github.com/oapi-codegen/nethttp-middleware"
 )
 
-// maxRequestBody is the default request body limit. Endpoints that accept
-// uploads (F-003) get their own, larger limit.
+// maxRequestBody is the default request body limit. The code upload
+// endpoint (F-003) gets its own, larger limit (RouterConfig.MaxUploadBytes).
 const maxRequestBody = 1 << 20 // 1 MiB
 
 // Server implements StrictServerInterface.
@@ -30,14 +32,18 @@ type Server struct {
 	auth         AuthService
 	audit        AuditReader
 	projects     ProjectService
+	uploads      UploadService
 	loginLimiter *ipLimiter
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
 // NewServer returns the API handlers.
-func NewServer(authSvc AuthService, auditReader AuditReader, projectSvc ProjectService) *Server {
-	return &Server{auth: authSvc, audit: auditReader, projects: projectSvc, loginLimiter: newIPLimiter(loginInterval, loginBurst)}
+func NewServer(authSvc AuthService, auditReader AuditReader, projectSvc ProjectService, uploadSvc UploadService) *Server {
+	return &Server{
+		auth: authSvc, audit: auditReader, projects: projectSvc, uploads: uploadSvc,
+		loginLimiter: newIPLimiter(loginInterval, loginBurst),
+	}
 }
 
 // GetHealth is a liveness check: it does not touch the database.
@@ -52,6 +58,9 @@ type RouterConfig struct {
 	// Projects resolves the caller's role for project-scoped operations.
 	// Required: the router refuses to start without it.
 	Projects ProjectAccessResolver
+	// MaxUploadBytes is the body limit of the code upload endpoint. Zero
+	// means the default limit of every other endpoint.
+	MaxUploadBytes int64
 }
 
 // NewRouter returns the API handler with the middleware stack applied.
@@ -77,7 +86,7 @@ func NewRouter(logger *slog.Logger, srv StrictServerInterface, authn Authenticat
 		accessLog(logger),
 		recoverer(logger),
 		securityHeaders,
-		limitBody(maxRequestBody),
+		bodyLimits(maxRequestBody, max(cfg.MaxUploadBytes, maxRequestBody)),
 	)
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
@@ -86,6 +95,10 @@ func NewRouter(logger *slog.Logger, srv StrictServerInterface, authn Authenticat
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
 
+	validator, err := requestValidator(spec, logger)
+	if err != nil {
+		return nil, err
+	}
 	strict := NewStrictHandlerWithOptions(srv, nil, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  requestErrorHandler(logger),
 		ResponseErrorHandlerFunc: responseErrorHandler(logger),
@@ -95,31 +108,81 @@ func NewRouter(logger *slog.Logger, srv StrictServerInterface, authn Authenticat
 	return HandlerWithOptions(strict, ChiServerOptions{
 		BaseRouter:       r,
 		ErrorHandlerFunc: requestErrorHandler(logger),
-		Middlewares:      []MiddlewareFunc{requestValidator(spec, logger), az.middleware},
+		Middlewares:      []MiddlewareFunc{validator, az.middleware},
 	}), nil
 }
 
 // requestValidator checks every request against the OpenAPI schema
 // (SEC-51). Authentication is enforced by the authorizer, not here.
-func requestValidator(spec *openapi3.T, logger *slog.Logger) MiddlewareFunc {
+//
+// Operations whose body is a raw binary stream (the code upload) have
+// their parameters validated but not their body: there is no schema to
+// check it against, and kin-openapi reads the body whole into memory, for
+// the body check and for the security check alike. Their validator sees
+// an empty body; the real one is put back for the handler. Which operation
+// a request is for comes from the spec's routes, never from the client's
+// Content-Type, so a JSON body sent as octet-stream is still validated.
+func requestValidator(spec *openapi3.T, logger *slog.Logger) (MiddlewareFunc, error) {
 	spec.Servers = nil
-	return oapimw.OapiRequestValidatorWithOptions(spec, &oapimw.Options{
-		Options: openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc},
-		ErrorHandlerWithOpts: func(ctx context.Context, err error, w http.ResponseWriter, _ *http.Request, opts oapimw.ErrorHandlerOpts) {
-			logger.InfoContext(ctx, "request rejected by schema validation",
-				"request_id", chimw.GetReqID(ctx), "reason", validationReason(err))
-			if opts.StatusCode == http.StatusNotFound {
-				writeError(w, http.StatusNotFound, "not found")
+	router, err := gorillamux.NewRouter(spec)
+	if err != nil {
+		return nil, fmt.Errorf("route the spec: %w", err)
+	}
+	binaryBody := func(r *http.Request) bool {
+		route, _, err := router.FindRoute(r)
+		if err != nil || route.Operation == nil || route.Operation.RequestBody == nil || route.Operation.RequestBody.Value == nil {
+			return false
+		}
+		content := route.Operation.RequestBody.Value.Content
+		return len(content) == 1 && content.Get("application/octet-stream") != nil
+	}
+	options := func(excludeBody bool, skip func(*http.Request) bool) *oapimw.Options {
+		return &oapimw.Options{
+			Options: openapi3filter.Options{
+				AuthenticationFunc: openapi3filter.NoopAuthenticationFunc,
+				ExcludeRequestBody: excludeBody,
+			},
+			Skipper:              func(r *http.Request) bool { return skip(r) },
+			ErrorHandlerWithOpts: validationError(logger),
+		}
+	}
+	full := oapimw.OapiRequestValidatorWithOptions(spec, options(false, binaryBody))
+	paramsOnly := oapimw.OapiRequestValidatorWithOptions(spec, options(true, func(*http.Request) bool { return false }))
+	return func(next http.Handler) http.Handler {
+		validateParams := paramsOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Body = r.Context().Value(heldBodyKey{}).(io.ReadCloser)
+			next.ServeHTTP(w, r)
+		}))
+		return full(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !binaryBody(r) {
+				next.ServeHTTP(w, r)
 				return
 			}
-			// Bodies without Content-Length hit limitBody while validated.
-			if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
-				writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
-				return
-			}
-			writeError(w, http.StatusBadRequest, "invalid request")
-		},
-	})
+			r = r.WithContext(context.WithValue(r.Context(), heldBodyKey{}, r.Body))
+			r.Body = http.NoBody
+			validateParams.ServeHTTP(w, r)
+		}))
+	}, nil
+}
+
+// heldBodyKey holds a binary body while its parameters are validated.
+type heldBodyKey struct{}
+
+func validationError(logger *slog.Logger) oapimw.ErrorHandlerWithOpts {
+	return func(ctx context.Context, err error, w http.ResponseWriter, _ *http.Request, opts oapimw.ErrorHandlerOpts) {
+		logger.InfoContext(ctx, "request rejected by schema validation",
+			"request_id", chimw.GetReqID(ctx), "reason", validationReason(err))
+		if opts.StatusCode == http.StatusNotFound {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		// Bodies without Content-Length hit limitBody while validated.
+		if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid request")
+	}
 }
 
 // validationReason describes a validation failure without the offending
