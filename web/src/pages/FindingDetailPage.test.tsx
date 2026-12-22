@@ -6,7 +6,7 @@ import { setSession } from "../api/client.ts";
 import type { Finding } from "../features/findings/format.ts";
 import type { Project } from "../features/projects/format.ts";
 import { fakeApi } from "../test/fakeApi.ts";
-import { finding, FINDING_ID } from "../test/findings.ts";
+import { dependencyFinding, finding, FINDING_ID, secretFinding } from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
 import { scan, SCAN_ID } from "../test/scans.ts";
@@ -120,6 +120,57 @@ describe("FindingDetailPage", () => {
         .getAllByRole("listitem")
         .map((l) => l.textContent),
     ).toEqual(["CWE-78", "CWE-77"]);
+  });
+
+  const fields = (panel: { getAllByRole: typeof screen.getAllByRole }) =>
+    Object.fromEntries(
+      panel.getAllByRole("term").map((t) => [t.textContent, t.nextElementSibling?.textContent]),
+    );
+
+  it("shows a dependency: versions, vulnerability, manifest and the estimated score", async () => {
+    setup(project(), dependencyFinding({ id: FINDING_ID }));
+    const panel = within(await screen.findByRole("region", { name: "Location · dependency" }));
+    expect(fields(panel)).toEqual({
+      Package: "lodash",
+      "Installed → fixed": "4.17.15→4.17.19",
+      Ecosystem: "npm",
+      CVE: "CVE-2020-8203",
+      Manifest: "package-lock.json",
+      Path: "apps/shop/package-lock.json",
+    });
+    expect(document.querySelector("pre")).toBeNull();
+    expect(card("CVSS").getByText("4.0 estimated from 3.1")).toBeTruthy();
+    expect(card("CVSS").queryByText("est.")).toBeNull();
+  });
+
+  it("says when nothing fixes a dependency and its scores come from the severity", async () => {
+    const f = dependencyFinding({ id: FINDING_ID, rule_id: "NSWG-ECO-516" });
+    f.cvss.v3_1.estimated = true;
+    f.location = {
+      file: "yarn.lock",
+      dependency: { package: "a", installed_version: "1", ecosystem: "npm" },
+    };
+    setup(project(), f);
+    const panel = within(await screen.findByRole("region", { name: "Location · dependency" }));
+    expect(fields(panel)).toMatchObject({
+      "Installed → fixed": "1→No fixed version yet",
+      Advisory: "NSWG-ECO-516",
+      Manifest: "yarn.lock",
+    });
+    expect(card("CVSS").getByText("4.0 estimated from severity")).toBeTruthy();
+    expect(card("CVSS").getByText("est.")).toBeTruthy();
+  });
+
+  it("shows where a secret is behind a fixed mask", async () => {
+    setup(project(), secretFinding({ id: FINDING_ID }));
+    const panel = within(await screen.findByRole("region", { name: "Location · secret" }));
+    expect(fields(panel)).toEqual({
+      File: "config/storage/aws.js:7",
+      "Secret type": "GitHub Personal Access Token",
+      Match: "••••••••••••••••Hidden",
+    });
+    expect(panel.getByText("Stored redacted. The full value is never kept.")).toBeTruthy();
+    expect(document.querySelector("pre")).toBeNull();
   });
 
   it("copies the path", async () => {

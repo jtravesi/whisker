@@ -7,10 +7,10 @@ import type { Finding } from "../features/findings/format.ts";
 import type { Project } from "../features/projects/format.ts";
 import type { Scan } from "../features/scans/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
-import { finding } from "../test/findings.ts";
+import { dependencyFinding, finding, secretFinding } from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
-import { job, scan, SCAN_ID } from "../test/scans.ts";
+import { job, scaJob, scan, SCAN_ID, secretsJob } from "../test/scans.ts";
 
 afterEach(() => {
   setSession(null);
@@ -119,6 +119,26 @@ describe("FindingsPage", () => {
     expect(
       screen.getByText("Showing 1–2 of 2 findings · scan #13 · 19 Dec 2026, 18:01"),
     ).toBeTruthy();
+  });
+
+  it("shows dependencies and secrets with their category and location", async () => {
+    setup(project(), [scan()], { [SCAN_ID]: [secretFinding(), dependencyFinding()] });
+    const table = within(await screen.findByRole("table"));
+    const [, secret, sca] = table.getAllByRole("row").map((r) => within(r));
+    expect(secret?.getByText("Secrets · Trivy")).toBeTruthy();
+    expect(secret?.getByTitle("config/storage/aws.js:7")).toBeTruthy();
+    expect(secret?.queryByText("est.")).toBeNull();
+    expect(sca?.getByText("SCA · Trivy")).toBeTruthy();
+    expect(sca?.getByTitle("lodash@4.17.15")).toBeTruthy();
+    expect(sca?.getByText("8.3")).toBeTruthy();
+    expect(sca?.getByText("est.").title).toBe("Estimated: derived from the other CVSS version");
+  });
+
+  it("marks a score as estimated only in the version that is", async () => {
+    setup(project({ cvss_version: "3.1" }), [scan()], { [SCAN_ID]: [dependencyFinding()] });
+    const table = within(await screen.findByRole("table"));
+    expect(table.getByText("7.4")).toBeTruthy();
+    expect(table.queryByText("est.")).toBeNull();
   });
 
   it("shows scores in the project's CVSS version", async () => {
@@ -278,6 +298,20 @@ describe("FindingsPage", () => {
       screen.getByText("Opengrep scanned 4,180 files and found nothing. 31 files were skipped."),
     ).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("counts only the files of the tools that report them", async () => {
+    const all = scan({ jobs: [job(), scaJob(), secretsJob()] });
+    const { unmount } = setup(project(), [all], { [SCAN_ID]: [] });
+    expect(
+      await screen.findByText(
+        "Opengrep and Trivy scanned 4,180 files and found nothing. 31 files were skipped.",
+      ),
+    ).toBeTruthy();
+    unmount();
+    vi.unstubAllGlobals();
+    setup(project(), [scan({ jobs: [scaJob(), secretsJob()] })], { [SCAN_ID]: [] });
+    expect(await screen.findByText("Trivy found nothing.")).toBeTruthy();
   });
 
   it("explains a failed scan's partial findings", async () => {

@@ -50,3 +50,59 @@ export function finding(overrides: Overrides<Finding> = {}): Finding {
     overrides,
   );
 }
+
+/** A dependency finding whose 4.0 score is estimated. */
+export function dependencyFinding(overrides: Overrides<Finding> = {}): Finding {
+  return finding({
+    category: "sca",
+    tool: "trivy-sca",
+    tool_version: "0.77.0",
+    rule_id: "CVE-2020-8203",
+    title: "Prototype pollution in lodash",
+    description: "Prototype pollution in zipObjectDeep.",
+    cwe: [1321],
+    owasp: { id: "A03:2025", name: "Software Supply Chain Failures" },
+    cvss: {
+      v3_1: {
+        vector: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:H",
+        score: 7.4,
+        estimated: false,
+      },
+      v4_0: {
+        vector: "CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:N/VC:N/VI:H/VA:H/SC:N/SI:N/SA:N",
+        score: 8.3,
+        estimated: true,
+      },
+    },
+    severity: "high",
+    location: {
+      file: "apps/shop/package-lock.json",
+      dependency: {
+        package: "lodash",
+        installed_version: "4.17.15",
+        fixed_version: "4.17.19",
+        ecosystem: "npm",
+      },
+    },
+    ...overrides,
+  });
+}
+
+export function secretFinding(overrides: Overrides<Finding> = {}): Finding {
+  return finding({
+    category: "secrets",
+    tool: "trivy-secrets",
+    tool_version: "0.77.0",
+    rule_id: "github-pat",
+    title: "Hard-coded secret: GitHub Personal Access Token",
+    cwe: [798],
+    owasp: { id: "A07:2025", name: "Authentication Failures" },
+    location: {
+      file: "config/storage/aws.js",
+      start_line: 7,
+      end_line: 7,
+      secret: { type: "GitHub Personal Access Token" },
+    },
+    ...overrides,
+  });
+}

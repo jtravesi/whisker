@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { Icon } from "../../components/icons.tsx";
-import { cx, SrOnly } from "../../components/ui.tsx";
+import { cx, Notice, SrOnly } from "../../components/ui.tsx";
 import s from "./findings.module.css";
 import {
   COUNTED,
   SEVERITY_LABELS,
   snippetLines,
   type Finding,
+  type ShownScore,
   type OpenFindings,
   type Severity,
 } from "./format.ts";
@@ -26,6 +27,23 @@ export function SeverityChip({ severity, large = false }: { severity: Severity; 
     <span className={cx(s.severity, large && s.severityLarge, SEVERITY_CLASS[severity])}>
       <span aria-hidden="true" className={s.dot} />
       {SEVERITY_LABELS[severity]}
+    </span>
+  );
+}
+
+/** "est." next to a score its source did not publish (design: Findings, CVSS column). */
+export function EstimatedTag({ score }: { score: ShownScore }) {
+  if (!score.estimated) return null;
+  return (
+    <span
+      className={s.estimated}
+      title={
+        score.basis === "severity"
+          ? "Estimated: derived from the severity, no CVSS vector is published"
+          : "Estimated: derived from the other CVSS version"
+      }
+    >
+      est.
     </span>
   );
 }
@@ -66,6 +84,84 @@ export function CodePanel({ location }: { location: Finding["location"] }) {
         </div>
       ))}
     </pre>
+  );
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className={s.field}>
+      <dt className={s.fieldLabel}>{label}</dt>
+      <dd className={s.fieldValue}>{children}</dd>
+    </div>
+  );
+}
+
+/** The vulnerable package (design: FindingDetail, Dependency · SCA). */
+export function DependencyPanel({
+  id,
+  file,
+  dependency: d,
+}: {
+  id: string;
+  file: string;
+  dependency: NonNullable<Finding["location"]["dependency"]>;
+}) {
+  return (
+    <dl className={cx(s.fields, s.fields3)}>
+      <Field label="Package">
+        <span className={s.mono}>{d.package}</span>
+      </Field>
+      <Field label="Installed → fixed">
+        <span className={s.versions}>
+          <span className={s.mono}>{d.installed_version}</span>→
+          {d.fixed_version ? (
+            <span className={cx(s.mono, s.fixed)}>{d.fixed_version}</span>
+          ) : (
+            <span>No fixed version yet</span>
+          )}
+        </span>
+      </Field>
+      <Field label="Ecosystem">{d.ecosystem}</Field>
+      <Field label={id.startsWith("CVE-") ? "CVE" : "Advisory"}>
+        <span className={s.mono}>{id}</span>
+      </Field>
+      <Field label="Manifest">
+        <span className={s.mono}>{file.split("/").at(-1)}</span>
+      </Field>
+      <Field label="Path">
+        <span className={s.mono}>
+          <bdi>{file}</bdi>
+        </span>
+      </Field>
+    </dl>
+  );
+}
+
+/** Always the same: whisker keeps no part of a secret (SEC-42). */
+const MASK = "•".repeat(16);
+
+/** Where a secret is, never what it is (design: FindingDetail, Secret). */
+export function SecretPanel({ place, type }: { place: string; type: string }) {
+  return (
+    <>
+      <dl className={cx(s.fields, s.fields2)}>
+        <Field label="File">
+          <span className={s.mono}>
+            <bdi>{place}</bdi>
+          </span>
+        </Field>
+        <Field label="Secret type">{type}</Field>
+        <Field label="Match">
+          <span className={s.mask}>
+            <span aria-hidden="true">{MASK}</span>
+            <SrOnly>Hidden</SrOnly>
+          </span>
+        </Field>
+      </dl>
+      <Notice tone="info" icon="lock">
+        Stored redacted. The full value is never kept.
+      </Notice>
+    </>
   );
 }
 

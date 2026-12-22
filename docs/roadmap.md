@@ -23,8 +23,8 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [x] Archive upload and the hardened extractor (F-003, SEC-13)
 - [x] Tool job runner via docker-socket-proxy, no-network SAST containers (SEC-10..12); archive extraction is its first sandboxed job (F-003)
 - [x] Scan lifecycle (launch, tool jobs, cancel, history API) and Opengrep with the generic rule pack (F-004, F-011 partial)
-- [ ] Trivy SCA and secrets, offline DB job (F-005, F-006)
-- [ ] Normalised findings with CWE and OWASP Top 10:2025 mapping (F-013 partial)
+- [x] Trivy SCA and secrets, offline DB job (F-005, F-006)
+- [x] Normalised findings with CWE and OWASP Top 10:2025 mapping (F-013 partial)
 - [x] Implement the iteration 1 screens in React
 
 ### 0.2 · Triage, scoring and dashboard

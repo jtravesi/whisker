@@ -4,6 +4,8 @@
 //	trivycheck prepare <dir>  writes sample code, a small vulnerability
 //	                          database and each job's command line
 //	trivycheck verify <dir>   reads the jobs' output through the adapters
+//	trivycheck database <dir> writes the database alone, as the trivy-db
+//	                          service publishes it (make e2e)
 //
 // The database is made here so the check needs no download, and the fake
 // secrets so that none is in the repository.
@@ -34,10 +36,10 @@ var published = time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC)
 
 func main() {
 	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: trivycheck prepare|verify <dir>")
+		fmt.Fprintln(os.Stderr, "usage: trivycheck prepare|verify|database <dir>")
 		os.Exit(2)
 	}
-	run := map[string]func(string) error{"prepare": prepare, "verify": verify}[os.Args[1]]
+	run := map[string]func(string) error{"prepare": prepare, "verify": verify, "database": publish}[os.Args[1]]
 	if run == nil {
 		fmt.Fprintln(os.Stderr, "unknown command")
 		os.Exit(2)
@@ -170,6 +172,11 @@ func database(dir string) error {
 		)
 	})
 	return errors.Join(err, db.Close())
+}
+
+func publish(dir string) error {
+	name, _ := docker.TrivyDBVersion(published)
+	return database(filepath.Join(dir, name, "db"))
 }
 
 func verify(dir string) error {
