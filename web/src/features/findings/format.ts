@@ -11,14 +11,15 @@ export type Vulnerability = components["schemas"]["Vulnerability"];
 export type VulnerabilityDetail = components["schemas"]["VulnerabilityDetail"];
 export type VulnerabilityStatus = components["schemas"]["VulnerabilityStatus"];
 export type Advisory = components["schemas"]["Advisory"];
+export type SeverityCounts = components["schemas"]["SeverityCounts"];
 export type FindingLocation = components["schemas"]["FindingLocation"];
 export type Severity = components["schemas"]["Severity"];
 export type Confidence = components["schemas"]["Confidence"];
 export type OpenFindings = components["schemas"]["ProjectOpenFindings"];
 
-/** Router state of a finding's page: the scan its list was for, null for any. */
+/** Router state of a finding's page: the query string of the list it was opened from. */
 export interface FromList {
-  scanId: string | null;
+  search: string;
 }
 
 export const PAGE_SIZE = 50;
@@ -54,6 +55,28 @@ export const CATEGORY_LABELS: Record<Vulnerability["category"], string> = {
   sast: "SAST",
   sca: "SCA",
   secrets: "Secrets",
+};
+
+/** OWASP Top 10:2025. */
+export const OWASP_NAMES: Record<components["schemas"]["OWASPCode"], string> = {
+  A01: "Broken Access Control",
+  A02: "Security Misconfiguration",
+  A03: "Software Supply Chain Failures",
+  A04: "Cryptographic Failures",
+  A05: "Injection",
+  A06: "Insecure Design",
+  A07: "Authentication Failures",
+  A08: "Software or Data Integrity Failures",
+  A09: "Security Logging and Alerting Failures",
+  A10: "Mishandling of Exceptional Conditions",
+};
+
+/** The score ranges of the CVSS filter. */
+export const CVSS_LABELS: Record<components["schemas"]["CVSSRange"], string> = {
+  "9.0-10": "9.0–10",
+  "7.0-8.9": "7.0–8.9",
+  "4.0-6.9": "4.0–6.9",
+  "0.1-3.9": "0.1–3.9",
 };
 
 /** "SAST · Opengrep": the finding's category and tool. */

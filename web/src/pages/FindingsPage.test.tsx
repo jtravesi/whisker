@@ -7,7 +7,12 @@ import type { Vulnerability } from "../features/findings/format.ts";
 import type { Project } from "../features/projects/format.ts";
 import type { Scan } from "../features/scans/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
-import { dependencyVulnerability, secretVulnerability, vulnerability } from "../test/findings.ts";
+import {
+  dependencyVulnerability,
+  secretVulnerability,
+  vulnerability,
+  vulnerabilityList,
+} from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
 import { job, scaJob, scan, SCAN_ID, secretsJob } from "../test/scans.ts";
@@ -46,10 +51,7 @@ function setup(
     const query = new URL(req.url).searchParams;
     const all = found[query.get("scan_id") ?? ""] ?? found[SCAN_ID] ?? [];
     const offset = Number(query.get("offset") ?? 0);
-    return {
-      status: 200,
-      body: { vulnerabilities: all.slice(offset, offset + 50), total: all.length },
-    };
+    return { status: 200, body: vulnerabilityList(all, offset) };
   };
   const api = fakeApi({ ...routes, ...extra });
   const app = renderApp(path);
@@ -133,7 +135,7 @@ describe("FindingsPage", () => {
 
     const select = screen.getByRole("combobox", { name: "Scan" }) as HTMLSelectElement;
     expect(select.selectedOptions[0]?.textContent).toBe("Any");
-    expect(optionTexts()).toEqual(["Any", "Scan #13 · 19 Dec 2026, 18:01 · Done"]);
+    expect(optionTexts()).toEqual(["Any", "#13"]);
     expect(screen.queryByRole("link", { name: "Scan details" })).toBeNull();
     expect(screen.getByText(`Showing 1–2 of 2 vulnerabilities · ${OPEN}`)).toBeTruthy();
     expect(listCalls(api)).toEqual([[null, 0]]);
@@ -198,7 +200,7 @@ describe("FindingsPage", () => {
       `/projects/acme-webshop/scans/${id(14)}`,
     );
     // The running scan is not offered: it has no findings yet.
-    expect(optionTexts()).toEqual(["Any", "Scan #13 · 19 Dec 2026, 18:01 · Done"]);
+    expect(optionTexts()).toEqual(["Any", "#13"]);
     expect(listCalls(api)).toEqual([[null, 0]]);
   });
 
@@ -270,7 +272,7 @@ describe("FindingsPage", () => {
             if (answer) await new Promise<void>((resolve) => (answer = resolve));
             const first = new URL(req.url).searchParams.get("offset") === "0";
             const rows = first ? [vulnerability({ title: "Of billing" })] : [];
-            return { status: 200, body: { vulnerabilities: rows, total: 1 } };
+            return { status: 200, body: { ...vulnerabilityList(rows), total: 1 } };
           },
         },
       },
@@ -337,11 +339,7 @@ describe("FindingsPage", () => {
       },
     );
     expect(await screen.findByRole("link", { name: "Old finding" })).toBeTruthy();
-    expect(optionTexts()).toEqual([
-      "Any",
-      "Scan #3 · 02 Nov 2026, 09:00 · Done",
-      "Scan #13 · 19 Dec 2026, 18:01 · Done",
-    ]);
+    expect(optionTexts()).toEqual(["Any", "#3", "#13"]);
   });
 
   it("does not show another scan when the linked one is missing", async () => {
@@ -511,5 +509,132 @@ describe("FindingsPage", () => {
     expect(await outcome(/was cancelled/)).toBe(
       "Scan #13 was cancelled. Showing findings from the tools that finished.",
     );
+  });
+
+  const queries = (api: ReturnType<typeof fakeApi>) =>
+    api.calls
+      .filter((c) => c.path.endsWith("/vulnerabilities"))
+      .map((c) => {
+        const { limit, ...rest } = Object.fromEntries(new URLSearchParams(c.search));
+        expect(limit).toBe("50");
+        return rest;
+      });
+
+  it("counts each severity above the table", async () => {
+    setup(project(), [scan()], {
+      "": [vulnerability(), secretVulnerability({ severity: "none" })],
+    });
+    const summary = within(await screen.findByLabelText("Vulnerabilities by severity"));
+    expect(
+      summary.getAllByRole("term").map((x) => [x.textContent, x.nextElementSibling?.textContent]),
+    ).toEqual([
+      ["Critical", "1"],
+      ["High", "0"],
+      ["Medium", "0"],
+      ["Low", "0"],
+      ["None", "1"],
+    ]);
+  });
+
+  it("filters, keeps the filters in the URL and goes back to the first page", async () => {
+    const many = Array.from({ length: 74 }, () => vulnerability());
+    const { api, router, user } = setup(project(), [scan()], { "": many });
+    const pick = (name: string, option: string) =>
+      user.selectOptions(screen.getByRole("combobox", { name }), option);
+    await screen.findByRole("table");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(router.state.location.search).toBe("?page=2");
+    await pick("Severity", "Critical");
+    expect(router.state.location.search).toBe("?severity=critical");
+    await pick("Status", "All");
+    await pick("Category", "SAST");
+    await pick("Tool", "Trivy (secrets)");
+    await pick("CWE", "CWE-89");
+    await pick("OWASP", "A05 Injection");
+    await pick("CVSS", "7.0–8.9");
+    await pick("Scan", "#13");
+    await user.click(screen.getByRole("checkbox", { name: "New in latest scan" }));
+    await waitFor(() =>
+      expect(queries(api).at(-1)).toEqual({
+        offset: "0",
+        severity: "critical",
+        status: "all",
+        category: "sast",
+        tool: "trivy-secrets",
+        cwe: "89",
+        owasp: "A05",
+        cvss: "7.0-8.9",
+        scan_id: SCAN_ID,
+        new: "true",
+      }),
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Severity" }), "All");
+    expect(router.state.location.search).not.toContain("severity");
+  });
+
+  it("opens a filtered list from its URL and ignores values that are not valid", async () => {
+    const { api } = setup(
+      project(),
+      [scan()],
+      { "": [vulnerability()] },
+      {
+        path:
+          "/projects/acme-webshop/findings?q=%20sql%00%20&status=fixed&cwe=79&severity=info&tool=zap" +
+          "&cvss=1&owasp=A11&category=toString&new=1&page=-2",
+      },
+    );
+    await screen.findByRole("table");
+    expect(queries(api)).toEqual([{ offset: "0", q: "sql", status: "fixed", cwe: "79" }]);
+    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("sql");
+    // Offered although no vulnerability has it now.
+    const cwe = screen.getByRole("combobox", { name: "CWE" }) as HTMLSelectElement;
+    expect([...cwe.options].map((o) => o.textContent)).toEqual(["All", "CWE-79", "CWE-89"]);
+    expect(
+      screen.getByText("Showing 1–1 of 1 vulnerabilities · Fixed · most severe first"),
+    ).toBeTruthy();
+  });
+
+  it("shows the last page when the list has fewer than the URL says", async () => {
+    const many = Array.from({ length: 74 }, (_, i) => vulnerability({ title: `Finding ${i + 1}` }));
+    const { router } = setup(
+      project(),
+      [scan()],
+      { "": many },
+      { path: "/projects/acme-webshop/findings?severity=critical&page=9" },
+    );
+    expect(await screen.findByRole("link", { name: "Finding 74" })).toBeTruthy();
+    expect(router.state.location.search).toBe("?severity=critical&page=2");
+    expect(screen.getByText(/^Showing 51–74 of 74 /)).toBeTruthy();
+  });
+
+  it("searches when typing stops, without filling the history", async () => {
+    const { api, router, user } = setup(project(), [scan()], { "": [vulnerability()] });
+    await screen.findByRole("table");
+    const box = screen.getByRole("searchbox", { name: /Search title/ }) as HTMLInputElement;
+    await user.type(box, "50% a&b ");
+    await waitFor(() => expect(queries(api)).toHaveLength(2));
+    expect(queries(api)[1]).toEqual({ offset: "0", q: "50% a&b" });
+    expect(box.value).toBe("50% a&b ");
+    expect(router.state.historyAction).toBe("REPLACE");
+    // Choosing a filter while a search waits keeps both.
+    await user.type(box, "c");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Severity" }), "High");
+    await waitFor(() =>
+      expect(queries(api).at(-1)).toEqual({ offset: "0", q: "50% a&b c", severity: "high" }),
+    );
+  });
+
+  it("offers to clear the filters when nothing matches", async () => {
+    const { router, user } = setup(
+      project(),
+      [scan()],
+      { "": [] },
+      { path: "/projects/acme-webshop/findings?q=nothing&severity=low" },
+    );
+    expect(await screen.findByText("No vulnerabilities match these filters")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(router.state.location.search).toBe("");
+    await waitFor(() => expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe(""));
+    expect(await screen.findByText("No open findings")).toBeTruthy();
   });
 });

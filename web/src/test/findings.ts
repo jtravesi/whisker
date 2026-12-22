@@ -1,4 +1,5 @@
 // Vulnerability fixtures for component tests (shapes from docs/api/openapi.yaml).
+import type { VulnerabilityList } from "../features/findings/api.ts";
 import type { Vulnerability, VulnerabilityDetail } from "../features/findings/format.ts";
 import { merge, SCAN_ID, type Overrides } from "./scans.ts";
 
@@ -140,4 +141,16 @@ export function detail(
     },
     overrides,
   );
+}
+
+/** A page of the list, with the counts and CWE IDs of all. */
+export function vulnerabilityList(all: Vulnerability[], offset = 0): VulnerabilityList {
+  const severities = { critical: 0, high: 0, medium: 0, low: 0, none: 0 };
+  for (const v of all) severities[v.severity] += 1;
+  return {
+    vulnerabilities: all.slice(offset, offset + 50),
+    total: all.length,
+    severities,
+    cwes: [...new Set(all.flatMap((v) => v.cwe))].sort((a, b) => a - b),
+  };
 }

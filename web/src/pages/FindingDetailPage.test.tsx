@@ -13,6 +13,7 @@ import {
   FIRST_SCAN_ID,
   secretVulnerability,
   vulnerability,
+  vulnerabilityList,
 } from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
@@ -44,7 +45,8 @@ function setup(
     [`GET ${base}/scans`]: () => ({ status: 200, body: { scans: [scan()], total: 1 } }),
     [`GET ${base}/vulnerabilities`]: () => ({
       status: 200,
-      body: { vulnerabilities: v ? [{ ...v, id: FINDING_ID }] : [], total: v ? 1 : 0 },
+      // Two pages, so that a list can be left on the second.
+      body: { ...vulnerabilityList(v ? [{ ...v, id: FINDING_ID }] : []), total: 60 },
     }),
   });
   const app = renderApp(path);
@@ -208,6 +210,7 @@ describe("FindingDetailPage", () => {
   it.each([
     ["open findings", ""],
     ["scan's findings", `?scan=${SCAN_ID}`],
+    ["filtered findings", "?q=sql+injection&severity=critical&page=2"],
   ])("goes back to the %s it was opened from", async (_, search) => {
     const list = `/projects/acme-webshop/findings${search}`;
     const { router, user } = setup(project(), vulnerability(), {}, list);

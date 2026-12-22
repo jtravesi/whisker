@@ -15,6 +15,7 @@ import (
 
 	"github.com/jtravesi/whisker/backend/internal/audit"
 	"github.com/jtravesi/whisker/backend/internal/auth"
+	"github.com/jtravesi/whisker/backend/internal/db"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 )
 
@@ -629,7 +630,7 @@ func (s *Service) Candidates(ctx context.Context, p auth.Principal, id uuid.UUID
 	if !a.Allows(RoleManager) {
 		return nil, 0, ErrForbidden
 	}
-	pattern := "%" + escapeLike(text) + "%"
+	pattern := db.Contains(text)
 	rows, err := q.SearchMemberCandidates(ctx, sqlc.SearchMemberCandidatesParams{ProjectID: id, Pattern: pattern, MaxRows: MaxCandidates})
 	if err != nil {
 		return nil, 0, err
@@ -643,12 +644,6 @@ func (s *Service) Candidates(ctx context.Context, p auth.Principal, id uuid.UUID
 		out = append(out, Candidate{UserID: r.ID, Username: r.Username, DisplayName: r.DisplayName})
 	}
 	return out, total, nil
-}
-
-// escapeLike makes the user's text match literally in an ILIKE pattern with
-// ESCAPE '\'.
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 func isUniqueViolation(err error) bool {

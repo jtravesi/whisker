@@ -28,25 +28,6 @@ func (q *Queries) CountOccurrences(ctx context.Context, arg CountOccurrencesPara
 	return count, err
 }
 
-const countVulnerabilities = `-- name: CountVulnerabilities :one
-SELECT count(*) FROM vulnerabilities v
-WHERE v.project_id = $1
-  AND CASE WHEN $2::uuid IS NULL THEN v.status = 'open'
-      ELSE v.fingerprint IN (SELECT x.fingerprint FROM findings x WHERE x.project_id = $1 AND x.scan_id = $2::uuid) END
-`
-
-type CountVulnerabilitiesParams struct {
-	ProjectID uuid.UUID
-	ScanID    *uuid.UUID
-}
-
-func (q *Queries) CountVulnerabilities(ctx context.Context, arg CountVulnerabilitiesParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countVulnerabilities, arg.ProjectID, arg.ScanID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const fixVulnerabilities = `-- name: FixVulnerabilities :execrows
 WITH fixed AS (
     UPDATE vulnerabilities v SET status = 'fixed', updated_at = $2::timestamptz
@@ -337,20 +318,14 @@ FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN $1::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
 JOIN scans a ON a.id = v.first_scan_id
 JOIN scans b ON b.id = v.last_scan_id
-WHERE v.project_id = $2
-  AND CASE WHEN $3::uuid IS NULL THEN v.status = 'open'
-      ELSE v.fingerprint IN (SELECT x.fingerprint FROM findings x WHERE x.project_id = $2 AND x.scan_id = $3::uuid) END
-ORDER BY CASE WHEN $1::bool THEN v.cvss31_score ELSE v.cvss40_score END DESC,
-    f.file_path, f.start_line, f.start_col, f.package, f.rule_id, v.id
-LIMIT $5::int OFFSET $4::int
+WHERE v.project_id = $2 AND v.id = ANY($3::uuid[])
+ORDER BY array_position($3::uuid[], v.id)
 `
 
 type ListVulnerabilitiesParams struct {
 	ByCvss31  bool
 	ProjectID uuid.UUID
-	ScanID    *uuid.UUID
-	Off       int32
-	Lim       int32
+	Ids       []uuid.UUID
 }
 
 type ListVulnerabilitiesRow struct {
@@ -363,16 +338,9 @@ type ListVulnerabilitiesRow struct {
 	Finding         Finding
 }
 
-// A page of the open vulnerabilities or, with scan_id, of those the scan
-// found, most severe first in the displayed CVSS version, then by location.
+// The vulnerabilities of a page, in the order of ids.
 func (q *Queries) ListVulnerabilities(ctx context.Context, arg ListVulnerabilitiesParams) ([]ListVulnerabilitiesRow, error) {
-	rows, err := q.db.Query(ctx, listVulnerabilities,
-		arg.ByCvss31,
-		arg.ProjectID,
-		arg.ScanID,
-		arg.Off,
-		arg.Lim,
-	)
+	rows, err := q.db.Query(ctx, listVulnerabilities, arg.ByCvss31, arg.ProjectID, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
@@ -423,6 +391,35 @@ func (q *Queries) ListVulnerabilities(ctx context.Context, arg ListVulnerabiliti
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVulnerabilityCWEs = `-- name: ListVulnerabilityCWEs :many
+SELECT DISTINCT unnest(f.cwe)::int AS cwe
+FROM vulnerabilities v
+JOIN findings f ON f.project_id = v.project_id AND f.fingerprint = v.fingerprint AND f.scan_id = v.last_scan_id
+WHERE v.project_id = $1
+ORDER BY cwe
+`
+
+// The CWE IDs of all the project's vulnerabilities, for the filter.
+func (q *Queries) ListVulnerabilityCWEs(ctx context.Context, projectID uuid.UUID) ([]int32, error) {
+	rows, err := q.db.Query(ctx, listVulnerabilityCWEs, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var cwe int32
+		if err := rows.Scan(&cwe); err != nil {
+			return nil, err
+		}
+		items = append(items, cwe)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -510,6 +507,117 @@ func (q *Queries) ReopenVulnerabilities(ctx context.Context, arg ReopenVulnerabi
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const searchVulnerabilities = `-- name: SearchVulnerabilities :one
+WITH matched AS MATERIALIZED (
+    SELECT v.id, f.file_path, f.start_line, f.start_col, f.package, f.rule_id,
+        CASE WHEN $3::bool THEN v.cvss31_score ELSE v.cvss40_score END AS score
+    FROM vulnerabilities v
+    JOIN findings f ON f.id = CASE WHEN $3::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
+    WHERE v.project_id = $4
+      AND ($5::text IS NULL OR v.status = $5::text)
+      AND ($6::uuid IS NULL OR v.fingerprint IN (
+          SELECT x.fingerprint FROM findings x WHERE x.project_id = $4 AND x.scan_id = $6::uuid))
+      AND (NOT $7::bool OR v.first_scan_id = $8::uuid)
+      AND ($9::text IS NULL OR v.category = $9::text)
+      AND ($10::text IS NULL OR v.tool = $10::text)
+      AND ($11::text IS NULL OR f.owasp = $11::text)
+      AND CASE WHEN $3::bool THEN v.cvss31_score ELSE v.cvss40_score END
+          BETWEEN $12::float8 AND $13::float8
+      AND ($14::int IS NULL OR EXISTS (
+          SELECT 1 FROM findings x
+          WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id
+            AND $14::int = ANY(x.cwe)))
+      AND ($15::text IS NULL
+          OR f.title ILIKE $15::text OR f.file_path ILIKE $15::text
+          OR f.package ILIKE $15::text
+          OR EXISTS (
+              SELECT 1 FROM findings x
+              WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id
+                AND x.rule_id ILIKE $15::text))
+), page AS (
+    SELECT id, row_number() OVER (ORDER BY score DESC, file_path, start_line, start_col, package, rule_id, id) AS n
+    FROM matched
+    WHERE score BETWEEN $1::float8 AND $2::float8
+    ORDER BY n
+    LIMIT $17::int OFFSET $16::int
+)
+SELECT ARRAY(SELECT id FROM page ORDER BY n)::uuid[] AS ids,
+    count(*) FILTER (WHERE score BETWEEN $1::float8 AND $2::float8) AS total,
+    count(*) FILTER (WHERE score >= 9.0) AS critical,
+    count(*) FILTER (WHERE score >= 7.0 AND score < 9.0) AS high,
+    count(*) FILTER (WHERE score >= 4.0 AND score < 7.0) AS medium,
+    count(*) FILTER (WHERE score > 0 AND score < 4.0) AS low,
+    count(*) FILTER (WHERE score = 0) AS none
+FROM matched
+`
+
+type SearchVulnerabilitiesParams struct {
+	MinSeverity  float64
+	MaxSeverity  float64
+	ByCvss31     bool
+	ProjectID    uuid.UUID
+	Status       *string
+	ScanID       *uuid.UUID
+	OnlyNew      bool
+	NewestScanID *uuid.UUID
+	Category     *string
+	Tool         *string
+	Owasp        *string
+	MinScore     float64
+	MaxScore     float64
+	Cwe          *int32
+	Pattern      *string
+	Off          int32
+	Lim          int32
+}
+
+type SearchVulnerabilitiesRow struct {
+	Ids      []uuid.UUID
+	Total    int64
+	Critical int64
+	High     int64
+	Medium   int64
+	Low      int64
+	None     int64
+}
+
+// The vulnerabilities that match the filters: a page of their IDs, most
+// severe first in the displayed CVSS version, then by location, and how many
+// there are. The severity bounds apply to the page and the total, not to the
+// count of each severity (thresholds of findings.Rating).
+func (q *Queries) SearchVulnerabilities(ctx context.Context, arg SearchVulnerabilitiesParams) (SearchVulnerabilitiesRow, error) {
+	row := q.db.QueryRow(ctx, searchVulnerabilities,
+		arg.MinSeverity,
+		arg.MaxSeverity,
+		arg.ByCvss31,
+		arg.ProjectID,
+		arg.Status,
+		arg.ScanID,
+		arg.OnlyNew,
+		arg.NewestScanID,
+		arg.Category,
+		arg.Tool,
+		arg.Owasp,
+		arg.MinScore,
+		arg.MaxScore,
+		arg.Cwe,
+		arg.Pattern,
+		arg.Off,
+		arg.Lim,
+	)
+	var i SearchVulnerabilitiesRow
+	err := row.Scan(
+		&i.Ids,
+		&i.Total,
+		&i.Critical,
+		&i.High,
+		&i.Medium,
+		&i.Low,
+		&i.None,
+	)
+	return i, err
 }
 
 const upsertVulnerabilities = `-- name: UpsertVulnerabilities :execrows
