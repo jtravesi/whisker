@@ -42,7 +42,7 @@ Everything in the repo is written in **English**: code, comments, docs, commits,
 5. Conventional Commits (`feat(correlation): ...`). Small PRs, one feature or one slice of a feature. **No AI attribution**: commit messages and PR descriptions must not include `Co-Authored-By` trailers, "Generated with" lines or any other attribution to Claude or AI tools.
 6. Before opening a PR: `make check` green, run `/code-review` and `/security-review`.
 7. Fill in the PR template, including the security section. Squash merge after review.
-8. Update `docs/` in the same PR when behaviour, data model, architecture or security requirements change. Tick the feature in `docs/roadmap.md` when done.
+8. Add a line under "Unreleased" in `CHANGELOG.md` when a PR changes something users notice. Update `docs/` in the same PR when behaviour, data model, architecture or security requirements change. Tick the feature in `docs/roadmap.md` when done.
 
 ## Commands
 Defined in v0.1 (backend in Go, frontend in React + TypeScript). Everything runs in Docker:
