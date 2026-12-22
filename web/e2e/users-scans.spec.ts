@@ -50,21 +50,33 @@ const TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
 
 // The .js files hold one pattern of the generic rule pack each
 // (rules/generic); the others are for Trivy.
+const FILES_JS =
+  "const cp = require('child_process');\n" +
+  "function list(req) {\n  cp.exec('ls ' + req.query.dir);\n}\n";
+const CI_ENV = `# CI\nGITHUB_TOKEN=${TOKEN}\n`;
+const LOCKFILE = JSON.stringify({
+  name: "shop",
+  version: "1.0.0",
+  lockfileVersion: 3,
+  packages: {
+    "": { name: "shop", version: "1.0.0", dependencies: { lodash: "4.17.15" } },
+    "node_modules/lodash": { version: "4.17.15" },
+  },
+});
 const SOURCE = tarGz({
   "shop/src/calc.js": "function handler(req) {\n  return eval(req.body.expr);\n}\n",
-  "shop/src/files.js":
-    "const cp = require('child_process');\n" +
-    "function list(req) {\n  cp.exec('ls ' + req.query.dir);\n}\n",
-  "shop/ci.env": `# CI\nGITHUB_TOKEN=${TOKEN}\n`,
-  "shop/package-lock.json": JSON.stringify({
-    name: "shop",
-    version: "1.0.0",
-    lockfileVersion: 3,
-    packages: {
-      "": { name: "shop", version: "1.0.0", dependencies: { lodash: "4.17.15" } },
-      "node_modules/lodash": { version: "4.17.15" },
-    },
-  }),
+  "shop/src/files.js": FILES_JS,
+  "shop/ci.env": CI_ENV,
+  "shop/package-lock.json": LOCKFILE,
+});
+// The next version, in another folder: calc.js is fixed, the command in
+// files.js moved down, and report.js has a new eval.
+const NEXT_SOURCE = tarGz({
+  "shop-1.1/src/calc.js": "function handler(req) {\n  return Number(req.body.expr);\n}\n",
+  "shop-1.1/src/files.js": "// Lists a folder.\n\n" + FILES_JS,
+  "shop-1.1/src/report.js": "function report(req) {\n  return eval(req.body.total);\n}\n",
+  "shop-1.1/ci.env": CI_ENV,
+  "shop-1.1/package-lock.json": LOCKFILE,
 });
 
 test.beforeAll(async ({ browser }) => {
@@ -135,7 +147,7 @@ test("an archive is uploaded, extracted and scanned with the three tools", async
   await expect(opengrep.getByText(/^\d files scanned · 0 skipped · 0 with errors$/)).toBeVisible();
   await expect(opengrep.getByText("2 findings")).toBeVisible();
   const sca = sara.getByRole("region", { name: "Trivy (dependencies)" });
-  await expect(sca.getByText("1 finding")).toBeVisible({ timeout: 120_000 });
+  await expect(sca.getByText("2 findings")).toBeVisible({ timeout: 120_000 });
   await expect(sca.getByText("From 1 lockfile")).toBeVisible();
   const secrets = sara.getByRole("region", { name: "Trivy (secrets)" });
   await expect(secrets.getByText("1 finding")).toBeVisible({ timeout: 120_000 });
@@ -147,12 +159,19 @@ test("the project opens on the findings of the scan", async () => {
   await sara.getByRole("button", { name: "View findings" }).click();
   await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings\?scan=[0-9a-f-]{36}$/);
   await expect(sara.getByRole("combobox", { name: "Scan" })).toHaveValue(/[0-9a-f-]{36}/);
-  await expect(sara.getByText(/^Showing 1–4 of 4 findings · scan #1 · /)).toBeVisible();
+  await expect(
+    sara.getByText(/^Showing 1–4 of 4 vulnerabilities · scan #1 · .* · most severe first$/),
+  ).toBeVisible();
 
-  // The landing tab picks the same scan: the newest finished one.
+  // The landing tab lists what is open in the project.
   await sara.getByRole("navigation", { name: "Breadcrumb" }).getByText("scan-demo").click();
   await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings$/);
+  await expect(sara.getByRole("combobox", { name: "Scan" })).toHaveValue("");
+  await expect(
+    sara.getByText("Showing 1–4 of 4 vulnerabilities · Open · most severe first"),
+  ).toBeVisible();
   const table = sara.getByRole("table");
+  await expect(table.getByText("New", { exact: true })).toHaveCount(0);
   await expect(table.getByRole("columnheader", { name: "CVSS 4.0" })).toBeVisible();
   const evalRow = table
     .getByRole("row")
@@ -162,7 +181,7 @@ test("the project opens on the findings of the scan", async () => {
   await expect(evalRow.getByText("CWE-95")).toBeVisible();
   await expect(evalRow.getByText("A05 Injection")).toBeVisible();
   await expect(evalRow.getByText("9.3")).toBeVisible();
-  await expect(evalRow.getByText("Medium")).toBeVisible();
+  await expect(evalRow.getByText("Open", { exact: true })).toBeVisible();
   await expect(
     table.getByRole("link", { name: "OS command run through a shell with a variable" }),
   ).toBeVisible();
@@ -175,7 +194,8 @@ test("the project opens on the findings of the scan", async () => {
   );
   await expect(sara.getByRole("heading", { name: "Code evaluated from a variable" })).toBeVisible();
   await expect(sara.getByText("js-code-injection-eval")).toBeVisible();
-  await expect(sara.getByRole("link", { name: "#1" })).toBeVisible();
+  await expect(sara.getByText("First seen in scan #1 · last seen in scan #1")).toBeVisible();
+  await expect(sara.getByRole("region", { name: "Occurrences · 1" })).toBeVisible();
   const cvss = sara.getByRole("region", { name: "CVSS" });
   await expect(cvss.getByText("CVSS · shown version 4.0")).toBeVisible();
   await expect(cvss.getByText("CVSS 3.1 9.8")).toBeVisible();
@@ -189,7 +209,7 @@ test("the project opens on the findings of the scan", async () => {
   await shot(sara, "finding-detail");
 
   await sara.getByRole("link", { name: "← Back to findings" }).click();
-  await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings\?scan=[0-9a-f-]{36}$/);
+  await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings$/);
   await expect(sara.getByRole("table")).toBeVisible();
 
   await sara.getByRole("link", { name: "Projects", exact: true }).first().click();
@@ -216,8 +236,12 @@ test("dependency and secret findings show their own location", async () => {
   await expect(row.getByText("A03 Software Supply Chain Failures")).toBeVisible();
   await row.getByRole("link").click();
   const dependency = sara.getByRole("region", { name: "Location · dependency" });
-  await expect(dependency.getByText("CVE-2020-8203")).toBeVisible();
-  await expect(dependency.getByText("4.17.19")).toBeVisible();
+  await expect(dependency.getByText("CVEs · 2")).toBeVisible();
+  await expect(dependency.getByRole("listitem")).toHaveText([
+    /^CVE-2020-8203.*→4\.17\.19$/,
+    /^CVE-2020-28500.*→4\.17\.21$/,
+  ]);
+  await expect(sara.getByRole("region", { name: "CWE" })).toHaveText("CWECWE-1321CWE-1333");
   await expect(dependency.getByText("shop/package-lock.json")).toBeVisible();
   await expect(sara.getByText("4.0 estimated from 3.1")).toBeVisible();
   await shot(sara, "finding-dependency");
@@ -225,7 +249,7 @@ test("dependency and secret findings show their own location", async () => {
   row = await open("Hard-coded secret: GitHub Personal Access Token");
   await expect(row.getByText("Secrets · Trivy")).toBeVisible();
   await expect(row.getByText("shop/ci.env:2")).toBeVisible();
-  const answer = sara.waitForResponse(/\/findings\/[0-9a-f-]{36}$/);
+  const answer = sara.waitForResponse(/\/vulnerabilities\/[0-9a-f-]{36}$/);
   await row.getByRole("link").click();
   const secret = sara.getByRole("region", { name: "Location · secret" });
   await expect(secret.getByText("Stored redacted. The full value is never kept.")).toBeVisible();
@@ -248,20 +272,73 @@ test("dependency and secret findings show their own location", async () => {
   await expect(sara.getByRole("table")).toBeVisible();
 });
 
-test("the Scans tab lists the scan, and a Manager deletes the uploaded code", async () => {
+test("a second scan marks what is new and what was fixed", async () => {
+  await sara.getByRole("button", { name: "New scan" }).click();
+  await sara.getByLabel("Source archive").setInputFiles({
+    name: "shop-src-1.1.tar.gz",
+    mimeType: "application/gzip",
+    buffer: NEXT_SOURCE,
+  });
+  await expect(sara.getByText("Ready", { exact: true })).toBeVisible({ timeout: 120_000 });
+  await sara.getByRole("button", { name: "Launch scan" }).click();
+  await expect(sara.getByRole("heading", { name: "Scan #2" })).toBeVisible();
+  await expect(sara.getByRole("button", { name: "Cancel scan" })).toHaveCount(0, {
+    timeout: 240_000,
+  });
+
+  await sara.getByRole("navigation", { name: "Breadcrumb" }).getByText("scan-demo").click();
+  await expect(
+    sara.getByText("Showing 1–4 of 4 vulnerabilities · Open · most severe first"),
+  ).toBeVisible();
+  const row = (text: string) => sara.getByRole("row").filter({ hasText: text });
+  await expect(row("src/report.js:2").getByText("New", { exact: true })).toBeVisible();
+  await expect(sara.getByRole("table").getByText("New", { exact: true })).toHaveCount(1);
+  await expect(row("src/calc.js")).toHaveCount(0);
+  await shot(sara, "findings-second-scan-light");
+
+  // The command moved within its file: it is still the same one.
+  await row("src/files.js:5").getByRole("link").click();
+  await expect(sara.getByText("First seen in scan #1 · last seen in scan #2")).toBeVisible();
+  const cells = sara.getByRole("region", { name: "Occurrences · 2" }).getByRole("cell");
+  await expect(cells).toHaveText([
+    ...["Opengrep", "#2", "shop-1.1/src/files.js:5", ""],
+    ...["Opengrep", "#1", "shop/src/files.js:3", ""],
+  ]);
+  await shot(sara, "finding-occurrences-light");
+
+  // The first scan's list keeps the one that is now fixed.
+  await sara.getByRole("link", { name: "← Back to findings" }).click();
+  const select = sara.getByRole("combobox", { name: "Scan" });
+  await select.selectOption({ index: 2 });
+  await expect(sara.getByText(/^Showing 1–4 of 4 vulnerabilities · scan #1 · /)).toBeVisible();
+  await expect(row("src/calc.js:2").getByText("Fixed")).toBeVisible();
+  await expect(row("src/report.js")).toHaveCount(0);
+  await sara.getByRole("button", { name: /Sara Molina/ }).click();
+  await sara.getByRole("button", { name: "Dark" }).click();
+  await sara.keyboard.press("Escape");
+  await shot(sara, "findings-first-scan");
+  await row("src/calc.js:2").getByRole("link").click();
+  await expect(sara.getByText("Fixed", { exact: true })).toBeVisible();
+  await shot(sara, "finding-fixed");
+  await sara.getByRole("link", { name: "← Back to findings" }).click();
+  await expect(sara).toHaveURL(/\/findings\?scan=[0-9a-f-]{36}$/);
+});
+
+test("the Scans tab lists the scans, and a Manager deletes the uploaded code", async () => {
   await sara.getByRole("navigation", { name: "Project sections" }).getByText("Scans").click();
   const row = sara.getByRole("row").filter({ has: sara.getByRole("link", { name: "#1" }) });
   await expect(row.getByText("Done")).toBeVisible();
   await expect(row.getByText("shop-src.tar.gz")).toBeVisible();
-  await expect(row.getByRole("cell").last()).toHaveText("4");
-  await expect(sara.getByText("Showing 1–1 of 1 scans · newest first")).toBeVisible();
-  await expect(sara.getByText(/^Uploaded code: 1 archive · /)).toBeVisible();
+  // A scan counts findings as its tools reported them: two for lodash.
+  await expect(row.getByRole("cell").last()).toHaveText("5");
+  await expect(sara.getByText("Showing 1–2 of 2 scans · newest first")).toBeVisible();
+  await expect(sara.getByText(/^Uploaded code: 2 archives · /)).toBeVisible();
   await shot(sara, "scans-list");
 
   await sara.getByRole("button", { name: "Delete uploaded code…" }).click();
   const dialog = sara.getByRole("dialog", { name: "Delete uploaded code?" });
   await dialog.getByRole("button", { name: "Delete code" }).click();
-  await expect(sara.getByText("Deleted the code of 1 upload.")).toBeVisible();
+  await expect(sara.getByText("Deleted the code of 2 uploads.")).toBeVisible();
   await expect(sara.getByText("No uploaded code")).toBeVisible();
 
   await row.getByRole("link", { name: "#1" }).click();

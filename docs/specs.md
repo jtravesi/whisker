@@ -104,7 +104,7 @@ An open source **aggregator of security tools** for web applications. It runs SA
 - Users see only the projects they are members of. Admins see every project, members or not.
 - A project the caller cannot see answers 404, the same as a project that does not exist.
 - The projects list shows each project's name, description, member count and the caller's role (Admin for an admin who is not a member). A search box filters the list by name or description.
-- **Last scan** is the project's newest scan, whatever its status, with its date and mode; "No scans yet" when it has none. **Open findings** counts the Critical, High, Medium and Low findings of the newest finished scan (done, failed or cancelled), rated in the project's CVSS version; findings rated None are not counted, and every finding is open until triage arrives (0.2). It shows "No findings" until a scan has finished. The API returns both with each project, computed only for projects the caller may see (F-004).
+- **Last scan** is the project's newest scan, whatever its status, with its date and mode; "No scans yet" when it has none. **Open findings** counts the project's open vulnerabilities (F-011) rated Critical, High, Medium or Low in its CVSS version; those rated None are not counted. It shows "No findings" until a scan has finished. The API returns both with each project, computed only for projects the caller may see (F-004).
 
 **Members**
 - A Manager adds any active user as Manager, Analyst or Viewer, changes a member's role and removes members. Each user has one role per project. Membership never changes a user's global role.
@@ -223,12 +223,12 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
 - Audited events: scan launched (scan ID and number, mode, tools, upload ID) and scan cancelled. Each entry records the project ID and who did it.
 
 **Findings screens**
-- The project opens on its **Findings** tab: the findings of one scan, most severe first, 50 per page. By default it shows the newest finished scan (done, failed or cancelled); a scan selector picks another, and the URL keeps the choice (`?scan=<id>`). A newer scan still running is announced above the table; a failed or cancelled scan says that the findings come from the tools that finished.
-- A finding's page shows its severity, confidence, tool and rule, the scan it was found in, both CVSS versions (the project's first), its CWE IDs and OWASP category, the location with the stored snippet, and the tool's description as plain text.
+- The project opens on its **Findings** tab, which lists its open vulnerabilities, most severe first, 50 per page. A scan selector shows what one scan found instead, and the URL keeps the choice (`?scan=<id>`) (0.2, F-011; in 0.1 the tab listed the findings of one scan). A newer scan still running is announced above the table. A failed or cancelled scan says where the findings of the tools that did not finish come from.
+- A finding's page shows its severity, status, confidence, tool and rule, the scans it was first and last seen in, both CVSS versions (the project's first), its CWE IDs and OWASP category, the location with the stored snippet, its occurrences, and the tool's description as plain text.
 
 **API**
 - Scans: launch, list a project's scans (newest first), get a scan with its jobs and each job's finding count, and cancel. Project-scoped: `analyst` to launch and cancel, `viewer` to read (SEC-30, SEC-31).
-- Findings: list a scan's findings (most severe first, paginated) and get one finding, for `viewer` and above.
+- Findings: they are read as vulnerabilities, see F-011. They replace the 0.1 endpoints that listed a scan's findings and returned one.
 
 **Out of scope for 0.1:** user rule packs; stack-specific rule packs and route extraction (0.5, 0.9); fingerprints, deduplication and triage (0.2); search and filters on findings (0.2); CAPEC (0.2); scheduled scans and scan comparison (F-011).
 

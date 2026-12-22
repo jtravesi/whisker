@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jtravesi/whisker/backend/internal/auth"
@@ -197,11 +198,21 @@ func sqlGetUploadScanState(project, upload uuid.UUID) sqlc.GetUploadScanStatePar
 }
 
 // countFindings counts the findings stored for a scan.
-func (f *fixture) countFindings(scan uuid.UUID) int64 {
+func (f *fixture) countFindings(scan uuid.UUID) int {
 	f.t.Helper()
-	n, err := f.q.CountScanFindings(f.ctx, sqlc.CountScanFindingsParams{ProjectID: f.project, ScanID: scan})
+	return len(f.findings(scan))
+}
+
+// findings returns the findings stored for a scan, by file.
+func (f *fixture) findings(scan uuid.UUID) []sqlc.Finding {
+	f.t.Helper()
+	rows, err := f.pool.Query(f.ctx, `SELECT * FROM findings WHERE scan_id = $1 ORDER BY file_path, id`, scan)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return n
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[sqlc.Finding])
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return out
 }

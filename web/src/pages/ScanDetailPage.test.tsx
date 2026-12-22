@@ -112,9 +112,9 @@ describe("ScanDetailPage", () => {
     const { router, user } = setup(project({ my_role: "viewer" }), scan(), {
       extra: {
         [`GET ${base}/scans`]: () => ({ status: 200, body: { scans: [scan()], total: 1 } }),
-        [`GET ${base}/scans/${SCAN_ID}/findings`]: () => ({
+        [`GET ${base}/vulnerabilities`]: () => ({
           status: 200,
-          body: { findings: [], total: 0 },
+          body: { vulnerabilities: [], total: 0 },
         }),
       },
     });

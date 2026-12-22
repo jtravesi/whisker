@@ -5,13 +5,19 @@ import { cx, Notice, SrOnly } from "../../components/ui.tsx";
 import s from "./findings.module.css";
 import {
   COUNTED,
+  formatScore,
+  scores,
   SEVERITY_LABELS,
   snippetLines,
-  type Finding,
+  STATUS_LABELS,
+  type Advisory,
+  type FindingLocation,
   type ShownScore,
   type OpenFindings,
   type Severity,
+  type VulnerabilityStatus,
 } from "./format.ts";
+import type { CvssVersion } from "../projects/format.ts";
 
 const SEVERITY_CLASS: Record<Severity, string | undefined> = {
   critical: s.critical,
@@ -27,6 +33,16 @@ export function SeverityChip({ severity, large = false }: { severity: Severity; 
     <span className={cx(s.severity, large && s.severityLarge, SEVERITY_CLASS[severity])}>
       <span aria-hidden="true" className={s.dot} />
       {SEVERITY_LABELS[severity]}
+    </span>
+  );
+}
+
+/** Status chip (designs: Findings, FindingDetail). Fixed has no icon, as designed. */
+export function StatusChip({ status }: { status: VulnerabilityStatus }) {
+  return (
+    <span className={cx(s.status, status === "open" ? s.statusOpen : s.statusFixed)}>
+      {status === "open" && <Icon name="info" size={13} />}
+      {STATUS_LABELS[status]}
     </span>
   );
 }
@@ -67,7 +83,7 @@ export function SeverityCounts({ counts }: { counts: OpenFindings }) {
  * The stored snippet with line numbers. The snippet holds the lines the tool
  * matched, so every line is highlighted. Plain text only (SEC-16).
  */
-export function CodePanel({ location }: { location: Finding["location"] }) {
+export function CodePanel({ location }: { location: FindingLocation }) {
   const lines = snippetLines(location);
   const { start_line: first = 0, end_line: last = 0 } = location;
   if (lines.length === 0) {
@@ -87,44 +103,72 @@ export function CodePanel({ location }: { location: Finding["location"] }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({
+  label,
+  wide = false,
+  children,
+}: {
+  label: string;
+  wide?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className={s.field}>
+    <div className={cx(s.field, wide && s.fieldWide)}>
       <dt className={s.fieldLabel}>{label}</dt>
       <dd className={s.fieldValue}>{children}</dd>
     </div>
   );
 }
 
-/** The vulnerable package (design: FindingDetail, Dependency · SCA). */
+function FixedVersion({ version }: { version: string | undefined }) {
+  return version ? (
+    <span className={cx(s.mono, s.fixed)}>{version}</span>
+  ) : (
+    <span>No fixed version yet</span>
+  );
+}
+
+/**
+ * The vulnerable package and its CVEs or advisories, highest score first
+ * (design: FindingDetail, Dependency · SCA). Several are listed each with
+ * its score and fixed version.
+ */
 export function DependencyPanel({
-  id,
   file,
   dependency: d,
+  advisories,
+  version,
 }: {
-  id: string;
   file: string;
-  dependency: NonNullable<Finding["location"]["dependency"]>;
+  dependency: NonNullable<FindingLocation["dependency"]>;
+  advisories: Advisory[];
+  version: CvssVersion;
 }) {
+  const cve = advisories.every((x) => x.id.startsWith("CVE-"));
+  const only = advisories.length === 1 ? advisories[0] : undefined;
   return (
     <dl className={cx(s.fields, s.fields3)}>
       <Field label="Package">
         <span className={s.mono}>{d.package}</span>
       </Field>
-      <Field label="Installed → fixed">
-        <span className={s.versions}>
-          <span className={s.mono}>{d.installed_version}</span>→
-          {d.fixed_version ? (
-            <span className={cx(s.mono, s.fixed)}>{d.fixed_version}</span>
-          ) : (
-            <span>No fixed version yet</span>
-          )}
-        </span>
-      </Field>
+      {only ? (
+        <Field label="Installed → fixed">
+          <span className={s.versions}>
+            <span className={s.mono}>{d.installed_version}</span>→
+            <FixedVersion version={only.fixed_version} />
+          </span>
+        </Field>
+      ) : (
+        <Field label="Installed">
+          <span className={s.mono}>{d.installed_version}</span>
+        </Field>
+      )}
       <Field label="Ecosystem">{d.ecosystem}</Field>
-      <Field label={id.startsWith("CVE-") ? "CVE" : "Advisory"}>
-        <span className={s.mono}>{id}</span>
-      </Field>
+      {only && (
+        <Field label={cve ? "CVE" : "Advisory"}>
+          <span className={s.mono}>{only.id}</span>
+        </Field>
+      )}
       <Field label="Manifest">
         <span className={s.mono}>{file.split("/").at(-1)}</span>
       </Field>
@@ -133,6 +177,23 @@ export function DependencyPanel({
           <bdi>{file}</bdi>
         </span>
       </Field>
+      {!only && (
+        <Field label={`${cve ? "CVEs" : "Advisories"} · ${advisories.length}`} wide>
+          <ul className={s.advisories}>
+            {advisories.map((x) => {
+              const { shown } = scores(x, version);
+              return (
+                <li key={x.id} className={s.versions}>
+                  <span className={s.mono}>{x.id}</span>
+                  <span className={s.score}>{formatScore(shown.score)}</span>
+                  <EstimatedTag score={shown} />→
+                  <FixedVersion version={x.fixed_version} />
+                </li>
+              );
+            })}
+          </ul>
+        </Field>
+      )}
     </dl>
   );
 }

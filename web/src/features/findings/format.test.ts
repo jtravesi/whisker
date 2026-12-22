@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { finding } from "../../test/findings.ts";
+import { vulnerability } from "../../test/findings.ts";
 import {
   formatScore,
   linesText,
@@ -31,21 +31,21 @@ describe("finding formatting", () => {
   });
 
   it("picks the project's CVSS version and keeps the other", () => {
-    const f = finding();
+    const f = vulnerability();
     expect(scores(f, "4.0").shown).toMatchObject({ version: "4.0", score: 9.3 });
     expect(scores(f, "4.0").other).toMatchObject({ version: "3.1", score: 9.8 });
     expect(scores(f, "3.1").shown).toMatchObject({ version: "3.1", score: 9.8 });
   });
 
   it("names the tool, the OWASP category and the location", () => {
-    const f = finding();
+    const f = vulnerability();
     expect(toolLine(f)).toBe("SAST · Opengrep");
     expect(owaspShort({ id: "A05:2025", name: "Injection" })).toBe("A05 Injection");
     expect(locationText(f)).toBe("src/routes/products.js:42");
   });
 
   it("describes lines and columns", () => {
-    const l = finding().location;
+    const l = vulnerability().location;
     expect(linesText(l)).toBe("line 42 · columns 15–72");
     expect(linesText({ ...l, end_column: 15 })).toBe("line 42 · column 15");
     expect(linesText({ ...l, end_line: 45 })).toBe("lines 42–45");
@@ -58,7 +58,7 @@ describe("finding formatting", () => {
   });
 
   it("numbers snippet lines from the first line, without the final newline", () => {
-    const l = { ...finding().location, start_line: 7, snippet: "a\r\nb\n\nc\n" };
+    const l = { ...vulnerability().location, start_line: 7, snippet: "a\r\nb\n\nc\n" };
     expect(snippetLines(l)).toEqual([
       { n: 7, text: "a" },
       { n: 8, text: "b" },

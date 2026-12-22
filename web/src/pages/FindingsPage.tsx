@@ -2,11 +2,10 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { Icon } from "../components/icons.tsx";
-import { Button, Notice } from "../components/ui.tsx";
-import { useScanFindings } from "../features/findings/api.ts";
+import { Button, Chip, Notice } from "../components/ui.tsx";
+import { useVulnerabilities } from "../features/findings/api.ts";
 import s from "../features/findings/findings.module.css";
 import {
-  CONFIDENCE_LABELS,
   cweLabel,
   formatScore,
   locationText,
@@ -14,9 +13,10 @@ import {
   PAGE_SIZE,
   scores,
   toolLine,
-  type Finding,
+  type FromList,
+  type Vulnerability,
 } from "../features/findings/format.ts";
-import { EstimatedTag, SeverityChip } from "../features/findings/parts.tsx";
+import { EstimatedTag, SeverityChip, StatusChip } from "../features/findings/parts.tsx";
 import { canAnalyse, isArchived, type Project } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import p from "../features/projects/projects.module.css";
@@ -35,9 +35,9 @@ import {
 import a from "../features/users/admin.module.css";
 
 /**
- * Findings tab, the project's landing tab (design: Findings, 0.1 frame and
- * states): the findings of one scan, most severe first. The newest finished
- * scan is shown unless ?scan= names another (docs/specs.md, F-004).
+ * Findings tab, the project's landing tab (design: Findings): the project's
+ * open vulnerabilities, or all those one scan found when ?scan= names it,
+ * most severe first (docs/specs.md, F-011).
  */
 export function FindingsPage() {
   const { project, me } = useProjectContext();
@@ -75,22 +75,28 @@ export function FindingsPage() {
         {older.isError
           ? "The scan could not be loaded. Reload the page to try again."
           : "This scan does not exist, or you do not have access to it."}{" "}
-        <Link to={`${base}/findings`}>Show the latest scan</Link>
+        <Link to={`${base}/findings`}>Show all open findings</Link>
       </Notice>
     );
   }
   const finished = list.filter((x) => !isActive(x.status));
-  const selected = listed ?? older.data ?? finished[0] ?? null;
+  const latest = finished[0] ?? null;
+  // Null: any scan, that is, what is open now.
+  const selected = listed ?? older.data ?? null;
   // Active scans are listed newest first.
   const newestActive = list.find((x) => isActive(x.status)) ?? null;
 
-  if (!selected) {
+  if (!selected && !latest) {
     // Only queued or running scans so far (described, not drawn).
     return newestActive && <ActiveNotice scan={newestActive} base={base} first />;
   }
 
-  const options = finished.some((x) => x.id === selected.id) ? finished : [selected, ...finished];
-  const newer = newestActive && newestActive.number > selected.number ? newestActive : null;
+  const options =
+    !selected || finished.some((x) => x.id === selected.id) ? finished : [selected, ...finished];
+  const shown = selected ?? latest;
+  // An older scan can finish last: what is open now depends on it too.
+  const pending =
+    newestActive && (!selected || newestActive.number > selected.number) ? newestActive : null;
 
   return (
     <>
@@ -99,30 +105,46 @@ export function FindingsPage() {
           label="Scan"
           fieldClassName={s.scanField}
           width={330}
-          value={selected.id}
-          onChange={(e) => setParams({ scan: e.target.value })}
+          value={selected?.id ?? ""}
+          onChange={(e) => setParams(e.target.value ? { scan: e.target.value } : {})}
         >
+          <option value="">Any</option>
           {options.map((x) => (
             <option key={x.id} value={x.id}>
               {scanOption(x)}
             </option>
           ))}
         </Select>
-        <Link to={`${base}/scans/${selected.id}`} className={s.link}>
-          Scan details
-        </Link>
+        {selected && (
+          <Link to={`${base}/scans/${selected.id}`} className={s.link}>
+            Scan details
+          </Link>
+        )}
       </div>
-      {isActive(selected.status) ? (
+      {selected && isActive(selected.status) ? (
         <ActiveNotice scan={selected} base={base} first />
       ) : (
         <>
-          {newer && <ActiveNotice scan={newer} base={base} showing={selected} />}
-          <SelectedNotice scan={selected} />
-          <ScanFindings key={selected.id} project={project} scan={selected} />
+          {pending && <ActiveNotice scan={pending} base={base} showing={selected} />}
+          {shown && <OutcomeNotice scan={shown} selected={selected !== null} />}
+          <VulnerabilityTable
+            key={`${project.id} ${selected?.id ?? ""}`}
+            project={project}
+            scan={selected}
+            latest={latest}
+            progress={scanProgress(list)}
+          />
         </>
       )}
     </>
   );
+}
+
+/** Changes whenever a listed scan or one of its jobs finishes. */
+function scanProgress(scans: Scan[]): string {
+  const finished = scans.filter((x) => !isActive(x.status));
+  const jobs = scans.flatMap((x) => x.jobs).filter((j) => !isActive(j.status));
+  return `${finished[0]?.id ?? ""} ${finished.length} ${jobs.length}`;
 }
 
 /** "Scan #13 · 19 Dec 2026, 18:02 · Done" (design: Findings, 0.1 frame). */
@@ -130,9 +152,20 @@ function scanOption(scan: Scan): string {
   return `Scan #${scan.number} · ${formatAbsolute(scan.created_at)} · ${STATUS_LABELS[scan.status]}`;
 }
 
-function ScanFindings({ project, scan }: { project: Project; scan: Scan }) {
+/** The open vulnerabilities, or those of a scan. latest is the newest finished scan. */
+function VulnerabilityTable({
+  project,
+  scan,
+  latest,
+  progress,
+}: {
+  project: Project;
+  scan: Scan | null;
+  latest: Scan | null;
+  progress: string;
+}) {
   const [page, setPage] = useState(0);
-  const findings = useScanFindings(project.id, scan.id, page);
+  const findings = useVulnerabilities(project.id, scan?.id ?? null, progress, page);
   const base = `/projects/${project.name}`;
 
   if (findings.isPending) return null;
@@ -143,12 +176,18 @@ function ScanFindings({ project, scan }: { project: Project; scan: Scan }) {
       </Notice>
     );
   }
-  const { findings: rows, total } = findings.data;
-  if (total === 0 && page === 0) return <NoFindings scan={scan} base={base} />;
+  const { vulnerabilities: rows, total } = findings.data;
+  const empty = scan ?? latest;
+  if (total === 0 && page === 0 && empty) {
+    // The newest finished scan did find some: a later job has fixed them.
+    if (!scan && empty.jobs.some((j) => (j.findings ?? 0) > 0)) return <NothingOpen />;
+    return <NoFindings scan={empty} base={base} />;
+  }
 
   const first = rows.length ? page * PAGE_SIZE + 1 : 0;
   const last = page * PAGE_SIZE + rows.length;
-  const where = `scan #${scan.number} · ${formatAbsolute(scan.created_at)}`;
+  const which = scan ? `scan #${scan.number} · ${formatAbsolute(scan.created_at)}` : "Open";
+  const count = rows.length ? `${first}–${last}` : "0";
   return (
     <>
       <div className={a.tableWrap}>
@@ -160,16 +199,17 @@ function ScanFindings({ project, scan }: { project: Project; scan: Scan }) {
               <th scope="col">Location</th>
               <th scope="col">CWE / OWASP</th>
               <th scope="col">CVSS {project.cvss_version}</th>
-              <th scope="col">Confidence</th>
+              <th scope="col">Status</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((f) => (
-              <FindingRow
+              <VulnerabilityRow
                 key={f.id}
-                finding={f}
+                vulnerability={f}
                 project={project}
                 href={`${base}/findings/${f.id}`}
+                scanId={scan?.id ?? null}
               />
             ))}
           </tbody>
@@ -177,9 +217,7 @@ function ScanFindings({ project, scan }: { project: Project; scan: Scan }) {
       </div>
       <div className={a.pager}>
         <p className={a.footer} aria-live="polite">
-          {rows.length
-            ? `Showing ${first}–${last} of ${formatCount(total)} findings · ${where}`
-            : `Showing 0 of ${formatCount(total)} findings · ${where}`}
+          Showing {count} of {formatCount(total)} vulnerabilities · {which} · most severe first
         </p>
         <div className={a.pagerButtons}>
           <Button
@@ -204,14 +242,16 @@ function ScanFindings({ project, scan }: { project: Project; scan: Scan }) {
   );
 }
 
-function FindingRow({
-  finding: f,
+function VulnerabilityRow({
+  vulnerability: f,
   project,
   href,
+  scanId,
 }: {
-  finding: Finding;
+  vulnerability: Vulnerability;
   project: Project;
   href: string;
+  scanId: string | null;
 }) {
   const location = locationText(f);
   const { shown } = scores(f, project.cvss_version);
@@ -222,9 +262,13 @@ function FindingRow({
       </td>
       <td className={s.findingCell}>
         <div className={s.findingText}>
-          <Link to={href} className={s.findingLink}>
-            {f.title}
-          </Link>
+          <span className={s.findingTitle}>
+            {/* The scan lets the page's back link return to this list. */}
+            <Link to={href} state={{ scanId } satisfies FromList} className={s.findingLink}>
+              {f.title}
+            </Link>
+            {f.new && <Chip tone="accent">New</Chip>}
+          </span>
           <span className={s.toolLine}>{toolLine(f)}</span>
         </div>
       </td>
@@ -247,7 +291,9 @@ function FindingRow({
           <EstimatedTag score={shown} />
         </div>
       </td>
-      <td>{CONFIDENCE_LABELS[f.confidence]}</td>
+      <td>
+        <StatusChip status={f.status} />
+      </td>
     </tr>
   );
 }
@@ -259,12 +305,21 @@ const FAILURE_PHRASES: Record<NonNullable<ScanJob["fail_reason"]>, string> = {
   output_too_large: "produced too much output",
 };
 
-/** Failed or cancelled selected scan (design: Findings, Failed scan with partial findings). */
-function SelectedNotice({ scan }: { scan: Scan }) {
+/**
+ * Why the selected scan, or the newest finished one when none is selected,
+ * is incomplete (design: Findings, Failed scan with partial findings).
+ */
+function OutcomeNotice({ scan, selected }: { scan: Scan; selected: boolean }) {
+  // Without a selection, earlier scans fill in for the tools that failed.
+  const rest =
+    selected || scan.number === 1
+      ? "Showing findings from the tools that finished."
+      : "Findings of the tools that did not finish are from earlier scans.";
   if (scan.status === "failed" && scan.fail_reason === "upload_rejected") {
     return (
       <Notice tone="warning" icon="alert">
         <strong>Scan #{scan.number} failed: the upload was rejected.</strong> No tool ran.
+        {!selected && scan.number > 1 && " Showing findings from earlier scans."}
       </Notice>
     );
   }
@@ -280,15 +335,14 @@ function SelectedNotice({ scan }: { scan: Scan }) {
         <strong>
           Scan #{scan.number} failed{failures.length ? `: ${listNames(failures)}` : ""}.
         </strong>{" "}
-        Showing findings from the tools that finished.
+        {rest}
       </Notice>
     );
   }
   if (scan.status === "cancelled") {
     return (
       <Notice tone="info" icon="ban">
-        <strong>Scan #{scan.number} was cancelled.</strong> Showing findings from the tools that
-        finished.
+        <strong>Scan #{scan.number} was cancelled.</strong> {rest}
       </Notice>
     );
   }
@@ -304,7 +358,7 @@ function ActiveNotice({
 }: {
   scan: Scan;
   base: string;
-  showing?: Scan;
+  showing?: Scan | null;
   first?: boolean;
 }) {
   const state = scan.status === "queued" ? "queued" : "running";
@@ -351,6 +405,19 @@ function nothingFound(scan: Scan): string | null {
     text += ` ${formatCount(skipped)} ${skipped === 1 ? "file was" : "files were"} skipped.`;
   }
   return text;
+}
+
+/** Everything found so far is fixed (not drawn). */
+function NothingOpen() {
+  return (
+    <div className={p.empty}>
+      <span className={p.emptyIcon}>
+        <Icon name="check" size={20} />
+      </span>
+      <span className={p.emptyTitle}>No open findings</span>
+      <span className={p.emptyText}>Everything found in this project is fixed.</span>
+    </div>
+  );
 }
 
 /** Done with no findings: the file count shows the scan worked (design: Findings). */

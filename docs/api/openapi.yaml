@@ -1017,20 +1017,26 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
-  /api/v1/projects/{projectId}/scans/{scanId}/findings:
+  /api/v1/projects/{projectId}/vulnerabilities:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/ScanId"
     get:
-      operationId: listScanFindings
-      summary: List a scan's findings, most severe first
+      operationId: listVulnerabilities
+      summary: List a project's vulnerabilities, most severe first
       description: >
-        Ordered by the CVSS score in the version the project displays (F-002 setting), then
-        by location. Findings are kept when a scan fails or is cancelled. Snippets are code
-        from the scanned project: plain text, escaped when displayed (SEC-16).
+        The open ones or, with `scan_id`, every one that scan found, whatever its status
+        (F-011). Ordered by the CVSS score in the version the project displays (F-002
+        setting), then by location. Snippets are code from the scanned project: plain
+        text, escaped when displayed (SEC-16).
       security:
         - sessionCookie: ["project:viewer"]
       parameters:
+        - name: scan_id
+          in: query
+          description: A scan of the project
+          schema:
+            type: string
+            format: uuid
         - name: limit
           in: query
           schema:
@@ -1047,11 +1053,11 @@ paths:
             default: 0
       responses:
         "200":
-          description: A page of findings
+          description: A page of vulnerabilities
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FindingList"
+                $ref: "#/components/schemas/VulnerabilityList"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1061,22 +1067,22 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /api/v1/projects/{projectId}/findings/{findingId}:
+  /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/FindingId"
+      - $ref: "#/components/parameters/VulnerabilityId"
     get:
-      operationId: getFinding
-      summary: Get one finding
+      operationId: getVulnerability
+      summary: Get one vulnerability with its occurrences
       security:
         - sessionCookie: ["project:viewer"]
       responses:
         "200":
-          description: The finding
+          description: The vulnerability
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Finding"
+                $ref: "#/components/schemas/VulnerabilityDetail"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1428,17 +1434,11 @@ components:
     ProjectOpenFindings:
       type: object
       description: >-
-        Findings of the project's newest finished scan (done, failed or cancelled) by severity,
-        rated in the project's CVSS version. Findings rated None are not counted. Every finding
-        is open until triage arrives. Absent when the project has no finished scan.
-      required: [scan_id, scan_number, critical, high, medium, low]
+        The project's open vulnerabilities by severity, rated in the project's CVSS version
+        (F-011). Those rated None are not counted. Absent when the project has no finished
+        scan.
+      required: [critical, high, medium, low]
       properties:
-        scan_id:
-          type: string
-          format: uuid
-        scan_number:
-          type: integer
-          format: int64
         critical:
           type: integer
           format: int64
@@ -1924,16 +1924,45 @@ components:
       enum: [sast, sca, secrets]
       description: Code analysis, vulnerable dependency or hard-coded secret
 
-    Finding:
+    VulnerabilityStatus:
+      type: string
+      enum: [open, fixed]
+      description: >-
+        `fixed` is set when a newer scan no longer finds it. The statuses users set arrive
+        with triage (F-012).
+
+    ScanRef:
       type: object
-      required: [id, scan_id, category, tool, tool_version, rule_id, title, description, cwe, cvss, severity, confidence, location, created_at]
+      required: [id, number]
       properties:
         id:
           type: string
           format: uuid
-        scan_id:
+        number:
+          type: integer
+          format: int64
+
+    Vulnerability:
+      type: object
+      description: >-
+        One issue of a project: the findings with the same fingerprint, across scans (F-011).
+        Its data comes from the last scan that found it. When that scan has several findings
+        for it (the CVEs of one package), the one with the highest score in the project's CVSS
+        version gives everything but `cwe`.
+      required: [id, status, new, first_scan, last_scan, category, tool, tool_version, rule_id, title, description, cwe, cvss, severity, confidence, location]
+      properties:
+        id:
           type: string
           format: uuid
+        status:
+          $ref: "#/components/schemas/VulnerabilityStatus"
+        new:
+          type: boolean
+          description: The newest finished scan is the first that found it. Never true for a project's first scan.
+        first_scan:
+          $ref: "#/components/schemas/ScanRef"
+        last_scan:
+          $ref: "#/components/schemas/ScanRef"
         category:
           $ref: "#/components/schemas/FindingCategory"
         tool:
@@ -1949,7 +1978,7 @@ components:
           type: string
         cwe:
           type: array
-          description: CWE IDs, e.g. 89 for CWE-89
+          description: CWE IDs of all its findings, e.g. 89 for CWE-89; those of the highest score first
           items:
             type: integer
             format: int64
@@ -1964,76 +1993,130 @@ components:
             name:
               type: string
         cvss:
-          type: object
-          required: [v3_1, v4_0]
-          properties:
-            v3_1:
-              $ref: "#/components/schemas/CVSSScore"
-            v4_0:
-              $ref: "#/components/schemas/CVSSScore"
+          $ref: "#/components/schemas/CVSSScores"
         severity:
           $ref: "#/components/schemas/Severity"
         confidence:
           $ref: "#/components/schemas/Confidence"
         location:
-          type: object
-          description: >-
-            Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or
-            manifest and `dependency`; `secrets` the lines and `secret`.
-          required: [file]
-          properties:
-            file:
-              type: string
-              description: Path relative to the code root
-            start_line:
-              type: integer
-              format: int64
-            start_column:
-              type: integer
-              format: int64
-            end_line:
-              type: integer
-              format: int64
-            end_column:
-              type: integer
-              format: int64
-            snippet:
-              type: string
-              description: Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed.
-            dependency:
-              type: object
-              required: [package, installed_version, ecosystem]
-              properties:
-                package:
-                  type: string
-                installed_version:
-                  type: string
-                fixed_version:
-                  type: string
-                  description: Versions that fix it, comma-separated; absent when there is none yet
-                ecosystem:
-                  type: string
-                  example: npm
-            secret:
-              type: object
-              description: The secret itself is never stored (SEC-42)
-              required: [type]
-              properties:
-                type:
-                  type: string
-                  example: AWS Access Key ID
-        created_at:
-          type: string
-          format: date-time
+          $ref: "#/components/schemas/FindingLocation"
 
-    FindingList:
+    CVSSScores:
       type: object
-      required: [findings, total]
+      required: [v3_1, v4_0]
       properties:
-        findings:
+        v3_1:
+          $ref: "#/components/schemas/CVSSScore"
+        v4_0:
+          $ref: "#/components/schemas/CVSSScore"
+
+    FindingLocation:
+      type: object
+      description: >-
+        Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or
+        manifest and `dependency`; `secrets` the lines and `secret`.
+      required: [file]
+      properties:
+        file:
+          type: string
+          description: Path relative to the code root
+        start_line:
+          type: integer
+          format: int64
+        start_column:
+          type: integer
+          format: int64
+        end_line:
+          type: integer
+          format: int64
+        end_column:
+          type: integer
+          format: int64
+        snippet:
+          type: string
+          description: Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed.
+        dependency:
+          type: object
+          required: [package, installed_version, ecosystem]
+          properties:
+            package:
+              type: string
+            installed_version:
+              type: string
+            fixed_version:
+              type: string
+              description: Versions that fix it, comma-separated; absent when there is none yet
+            ecosystem:
+              type: string
+              example: npm
+        secret:
+          type: object
+          description: The secret itself is never stored (SEC-42)
+          required: [type]
+          properties:
+            type:
+              type: string
+              example: AWS Access Key ID
+
+    Advisory:
+      type: object
+      description: One CVE or advisory of a vulnerable dependency
+      required: [id, cvss, severity]
+      properties:
+        id:
+          type: string
+          example: CVE-2020-8203
+        cvss:
+          $ref: "#/components/schemas/CVSSScores"
+        severity:
+          $ref: "#/components/schemas/Severity"
+        fixed_version:
+          type: string
+          description: Versions that fix it, comma-separated; absent when there is none yet
+
+    Occurrence:
+      type: object
+      description: One scan that found the vulnerability
+      required: [scan, tool, new, location]
+      properties:
+        scan:
+          $ref: "#/components/schemas/ScanRef"
+        tool:
+          $ref: "#/components/schemas/ScanTool"
+        new:
+          type: boolean
+          description: The vulnerability is new and this is the scan that found it
+        location:
+          $ref: "#/components/schemas/FindingLocation"
+
+    VulnerabilityDetail:
+      allOf:
+        - $ref: "#/components/schemas/Vulnerability"
+        - type: object
+          required: [advisories, occurrences, occurrences_total]
+          properties:
+            advisories:
+              type: array
+              description: For dependencies, every CVE or advisory in the last scan, highest score first. Empty for the rest.
+              items:
+                $ref: "#/components/schemas/Advisory"
+            occurrences:
+              type: array
+              description: The scans that found it, newest first, at most 100
+              items:
+                $ref: "#/components/schemas/Occurrence"
+            occurrences_total:
+              type: integer
+              format: int64
+
+    VulnerabilityList:
+      type: object
+      required: [vulnerabilities, total]
+      properties:
+        vulnerabilities:
           type: array
           items:
-            $ref: "#/components/schemas/Finding"
+            $ref: "#/components/schemas/Vulnerability"
         total:
           type: integer
           format: int64
@@ -2076,8 +2159,8 @@ components:
         type: string
         format: uuid
 
-    FindingId:
-      name: findingId
+    VulnerabilityId:
+      name: vulnerabilityId
       in: path
       required: true
       schema:

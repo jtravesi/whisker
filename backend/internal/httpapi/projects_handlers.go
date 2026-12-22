@@ -126,7 +126,6 @@ func toProject(v projects.View) Project {
 	}
 	if o := v.OpenFindings; o != nil {
 		p.OpenFindings = &ProjectOpenFindings{
-			ScanId: o.ScanID, ScanNumber: o.ScanNumber,
 			Critical: o.Critical, High: o.High, Medium: o.Medium, Low: o.Low,
 		}
 	}

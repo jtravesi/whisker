@@ -1,13 +1,13 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client.ts";
-import type { Finding } from "../features/findings/format.ts";
+import type { Vulnerability } from "../features/findings/format.ts";
 import type { Project } from "../features/projects/format.ts";
 import type { Scan } from "../features/scans/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
-import { dependencyFinding, finding, secretFinding } from "../test/findings.ts";
+import { dependencyVulnerability, secretVulnerability, vulnerability } from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
 import { job, scaJob, scan, SCAN_ID, secretsJob } from "../test/scans.ts";
@@ -23,11 +23,11 @@ const id = (n: number) => `5c1c2b1e-0000-4000-8000-${String(n).padStart(12, "0")
 function setup(
   p: Project,
   scans: Scan[],
-  findings: Record<string, Finding[]> = {},
-  { me = regularUser, path = `/projects/${p.name}`, total, extra = {} } = {} as {
+  // By scan ID; "" for the open ones, those of the fixture scan unless given.
+  found: Record<string, Vulnerability[]> = {},
+  { me = regularUser, path = `/projects/${p.name}`, extra = {} } = {} as {
     me?: typeof adminUser;
     path?: string;
-    total?: number;
     extra?: Parameters<typeof fakeApi>[0];
   },
 ) {
@@ -41,30 +41,48 @@ function setup(
   };
   for (const s of scans) {
     routes[`GET ${base}/scans/${s.id}`] = () => ({ status: 200, body: s });
-    routes[`GET ${base}/scans/${s.id}/findings`] = (req) => {
-      const all = findings[s.id] ?? [];
-      const offset = Number(new URL(req.url).searchParams.get("offset") ?? 0);
-      return {
-        status: 200,
-        body: { findings: all.slice(offset, offset + 50), total: total ?? all.length },
-      };
-    };
   }
+  routes[`GET ${base}/vulnerabilities`] = (req) => {
+    const query = new URL(req.url).searchParams;
+    const all = found[query.get("scan_id") ?? ""] ?? found[SCAN_ID] ?? [];
+    const offset = Number(query.get("offset") ?? 0);
+    return {
+      status: 200,
+      body: { vulnerabilities: all.slice(offset, offset + 50), total: all.length },
+    };
+  };
   const api = fakeApi({ ...routes, ...extra });
   const app = renderApp(path);
   return { api, ...app, user: userEvent.setup() };
 }
 
-const findingCalls = (api: ReturnType<typeof fakeApi>) =>
-  api.calls.filter((c) => c.path.endsWith("/findings")).map((c) => c.path.split("/")[6]);
+/** The scan and offset of each list request; null is the open vulnerabilities. */
+const listCalls = (api: ReturnType<typeof fakeApi>) =>
+  api.calls
+    .filter((c) => c.path.endsWith("/vulnerabilities"))
+    .map((c) => {
+      const query = new URLSearchParams(c.search);
+      return [query.get("scan_id"), Number(query.get("offset"))];
+    });
+
+const optionTexts = () =>
+  within(screen.getByRole("combobox", { name: "Scan" }))
+    .getAllByRole("option")
+    .map((o) => o.textContent);
+
+const outcome = async (text: RegExp) =>
+  (await screen.findByText(text)).closest("[role=status]")?.textContent;
+
+const OPEN = "Open · most severe first";
+const SCAN_13 = "scan #13 · 19 Dec 2026, 18:01 · most severe first";
 
 describe("FindingsPage", () => {
-  it("is the landing tab and lists the newest finished scan's findings", async () => {
-    const sqli = finding();
-    const xss = finding({
+  it("is the landing tab and lists the project's open vulnerabilities", async () => {
+    const sqli = vulnerability();
+    const xss = vulnerability({
       title: "Reflected XSS in search",
       severity: "medium",
-      confidence: "medium",
+      new: true,
       cwe: [79, 80],
       owasp: undefined,
       cvss: {
@@ -73,7 +91,7 @@ describe("FindingsPage", () => {
       },
       location: { ...sqli.location, file: "src/views/search/results.js", start_line: 7 },
     });
-    const { router } = setup(project(), [scan()], { [SCAN_ID]: [sqli, xss] });
+    const { api, router } = setup(project(), [scan()], { "": [sqli, xss] });
 
     const table = within(await screen.findByRole("table"));
     expect(router.state.location.pathname).toBe("/projects/acme-webshop/findings");
@@ -90,7 +108,7 @@ describe("FindingsPage", () => {
       "Location",
       "CWE / OWASP",
       "CVSS 4.0",
-      "Confidence",
+      "Status",
     ]);
     const [, first, second] = table.getAllByRole("row").map((r) => within(r));
     expect(first?.getByText("Critical")).toBeTruthy();
@@ -106,23 +124,39 @@ describe("FindingsPage", () => {
     expect(first?.getByText("CWE-89")).toBeTruthy();
     expect(first?.getByText("A05 Injection")).toBeTruthy();
     expect(first?.getByText("9.3")).toBeTruthy();
-    expect(first?.getByText("High")).toBeTruthy();
+    expect(first?.getByText("Open")).toBeTruthy();
+    expect(first?.queryByText("New")).toBeNull();
+    expect(second?.getByText("New")).toBeTruthy();
     expect(second?.getByText("CWE-79, CWE-80")).toBeTruthy();
     expect(second?.getByText("Not mapped")).toBeTruthy();
     expect(second?.getByText("5.0")).toBeTruthy();
 
     const select = screen.getByRole("combobox", { name: "Scan" }) as HTMLSelectElement;
-    expect(select.selectedOptions[0]?.textContent).toBe("Scan #13 · 19 Dec 2026, 18:01 · Done");
+    expect(select.selectedOptions[0]?.textContent).toBe("Any");
+    expect(optionTexts()).toEqual(["Any", "Scan #13 · 19 Dec 2026, 18:01 · Done"]);
+    expect(screen.queryByRole("link", { name: "Scan details" })).toBeNull();
+    expect(screen.getByText(`Showing 1–2 of 2 vulnerabilities · ${OPEN}`)).toBeTruthy();
+    expect(listCalls(api)).toEqual([[null, 0]]);
+  });
+
+  it("lists what a scan found, fixed ones too", async () => {
+    const { api } = setup(
+      project(),
+      [scan()],
+      { [SCAN_ID]: [vulnerability({ status: "fixed" })] },
+      { path: `/projects/acme-webshop/findings?scan=${SCAN_ID}` },
+    );
+    const table = within(await screen.findByRole("table"));
+    expect(table.getByText("Fixed")).toBeTruthy();
+    expect(screen.getByText(`Showing 1–1 of 1 vulnerabilities · ${SCAN_13}`)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Scan details" }).getAttribute("href")).toBe(
       `/projects/acme-webshop/scans/${SCAN_ID}`,
     );
-    expect(
-      screen.getByText("Showing 1–2 of 2 findings · scan #13 · 19 Dec 2026, 18:01"),
-    ).toBeTruthy();
+    expect(listCalls(api)).toEqual([[SCAN_ID, 0]]);
   });
 
   it("shows dependencies and secrets with their category and location", async () => {
-    setup(project(), [scan()], { [SCAN_ID]: [secretFinding(), dependencyFinding()] });
+    setup(project(), [scan()], { [SCAN_ID]: [secretVulnerability(), dependencyVulnerability()] });
     const table = within(await screen.findByRole("table"));
     const [, secret, sca] = table.getAllByRole("row").map((r) => within(r));
     expect(secret?.getByText("Secrets · Trivy")).toBeTruthy();
@@ -135,20 +169,20 @@ describe("FindingsPage", () => {
   });
 
   it("marks a score as estimated only in the version that is", async () => {
-    setup(project({ cvss_version: "3.1" }), [scan()], { [SCAN_ID]: [dependencyFinding()] });
+    setup(project({ cvss_version: "3.1" }), [scan()], { [SCAN_ID]: [dependencyVulnerability()] });
     const table = within(await screen.findByRole("table"));
     expect(table.getByText("7.4")).toBeTruthy();
     expect(table.queryByText("est.")).toBeNull();
   });
 
   it("shows scores in the project's CVSS version", async () => {
-    setup(project({ cvss_version: "3.1" }), [scan()], { [SCAN_ID]: [finding()] });
+    setup(project({ cvss_version: "3.1" }), [scan()], { [SCAN_ID]: [vulnerability()] });
     const table = within(await screen.findByRole("table"));
     expect(table.getByRole("columnheader", { name: "CVSS 3.1" })).toBeTruthy();
     expect(table.getByText("9.8")).toBeTruthy();
   });
 
-  it("skips running scans by default and says a newer one is running", async () => {
+  it("says that a newer scan is running", async () => {
     const running = scan({
       id: id(14),
       number: 14,
@@ -156,17 +190,113 @@ describe("FindingsPage", () => {
       finished_at: undefined,
       jobs: [job({ status: "running", findings: undefined, files: undefined })],
     });
-    const { api } = setup(project(), [running, scan()], { [SCAN_ID]: [finding()] });
+    const { api } = setup(project(), [running, scan()], { [SCAN_ID]: [vulnerability()] });
     await screen.findByRole("table");
     const notice = screen.getByText(/Scan #14 is running/).closest("[role=status]") as HTMLElement;
-    expect(notice.textContent).toBe("Scan #14 is running. Showing scan #13. View progress");
+    expect(notice.textContent).toBe("Scan #14 is running. View progress");
     expect(within(notice).getByRole("link", { name: "View progress" }).getAttribute("href")).toBe(
       `/projects/acme-webshop/scans/${id(14)}`,
     );
     // The running scan is not offered: it has no findings yet.
-    const options = within(screen.getByRole("combobox", { name: "Scan" })).getAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["Scan #13 · 19 Dec 2026, 18:01 · Done"]);
-    expect(findingCalls(api)).toEqual([SCAN_ID]);
+    expect(optionTexts()).toEqual(["Any", "Scan #13 · 19 Dec 2026, 18:01 · Done"]);
+    expect(listCalls(api)).toEqual([[null, 0]]);
+  });
+
+  it("names the selected scan when a newer one is running", async () => {
+    const queued = scan({ id: id(14), number: 14, status: "queued", finished_at: undefined });
+    setup(
+      project(),
+      [queued, scan()],
+      { [SCAN_ID]: [vulnerability()] },
+      { path: `/projects/acme-webshop/findings?scan=${SCAN_ID}` },
+    );
+    const notice = (await screen.findByText(/Scan #14 is queued/)).closest("[role=status]");
+    expect(notice?.textContent).toBe("Scan #14 is queued. Showing scan #13. View progress");
+  });
+
+  it("lists again when a scan finishes", async () => {
+    const running = scan({ id: id(14), number: 14, status: "running", finished_at: undefined });
+    const scans = [running, scan()];
+    const found = { "": [vulnerability()] };
+    const { api, qc } = setup(project(), scans, found);
+    await screen.findByRole("table");
+    scans[0] = scan({ id: id(14), number: 14 });
+    found[""] = [vulnerability({ title: "Found by scan 14", new: true })];
+    await qc.invalidateQueries({ queryKey: ["scans"] });
+    expect(await screen.findByRole("link", { name: "Found by scan 14" })).toBeTruthy();
+    expect(listCalls(api)).toEqual([
+      [null, 0],
+      [null, 0],
+    ]);
+  });
+
+  it("lists again when an older scan finishes last", async () => {
+    const running = scan({ id: id(12), number: 12, status: "running", finished_at: undefined });
+    running.jobs = [job({ status: "running", findings: undefined, files: undefined })];
+    const scans = [scan(), running];
+    const found = { "": [vulnerability()] };
+    const { qc } = setup(project(), scans, found);
+    await screen.findByRole("table");
+    expect(await outcome(/Scan #12 is running/)).toBe("Scan #12 is running. View progress");
+    scans[1] = scan({ id: id(12), number: 12 });
+    found[""] = [vulnerability({ title: "Found by scan 12" })];
+    await qc.invalidateQueries({ queryKey: ["scans"] });
+    expect(await screen.findByRole("link", { name: "Found by scan 12" })).toBeTruthy();
+    expect(screen.queryByText(/Scan #12 is running/)).toBeNull();
+  });
+
+  it("never shows one project's rows in another", async () => {
+    const other = project({ id: id(2), name: "billing-api" });
+    let answer: (() => void) | undefined;
+    const many = Array.from({ length: 74 }, (_, i) => vulnerability({ title: `Finding ${i + 1}` }));
+    const { router, user, qc } = setup(
+      project(),
+      [scan()],
+      { "": many },
+      {
+        extra: {
+          "GET /api/v1/projects": (req) => {
+            const name = new URL(req.url).searchParams.get("name");
+            return {
+              status: 200,
+              body: { projects: [project(), other].filter((x) => x.name === name) },
+            };
+          },
+          [`GET /api/v1/projects/${other.id}/scans`]: () => ({
+            status: 200,
+            body: { scans: [scan()], total: 1 },
+          }),
+          [`GET /api/v1/projects/${other.id}/vulnerabilities`]: async (req) => {
+            if (answer) await new Promise<void>((resolve) => (answer = resolve));
+            const first = new URL(req.url).searchParams.get("offset") === "0";
+            const rows = first ? [vulnerability({ title: "Of billing" })] : [];
+            return { status: 200, body: { vulnerabilities: rows, total: 1 } };
+          },
+        },
+      },
+    );
+    await screen.findByRole("table");
+    // Its project and scans are cached, so the page does not go blank.
+    await router.navigate("/projects/billing-api/findings");
+    await screen.findByRole("link", { name: "Of billing" });
+    await router.navigate("/projects/acme-webshop/findings");
+    await screen.findByRole("link", { name: "Finding 1" });
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByRole("link", { name: "Finding 51" });
+    qc.removeQueries({ queryKey: ["findings", other.id] });
+    answer = () => {};
+    await router.navigate("/projects/billing-api/findings");
+    await waitFor(() => expect(screen.getByText("billing-api", { selector: "h1" })).toBeTruthy());
+    expect(screen.queryByRole("link", { name: /^Finding \d/ })).toBeNull();
+    answer();
+    expect(await screen.findByRole("link", { name: "Of billing" })).toBeTruthy();
+  });
+
+  it("says that nothing is open when a running scan has fixed it all", async () => {
+    const running = scan({ id: id(14), number: 14, status: "running", finished_at: undefined });
+    setup(project(), [running, scan()], { "": [] });
+    expect(await screen.findByText("No open findings")).toBeTruthy();
+    expect(screen.queryByText(/found nothing/)).toBeNull();
   });
 
   it("follows ?scan= and the selector", async () => {
@@ -174,7 +304,7 @@ describe("FindingsPage", () => {
     const { api, router, user } = setup(
       project(),
       [scan(), older],
-      { [SCAN_ID]: [finding()], [id(12)]: [finding({ title: "Older finding", scan_id: id(12) })] },
+      { [SCAN_ID]: [vulnerability()], [id(12)]: [vulnerability({ title: "Older finding" })] },
       { path: `/projects/acme-webshop/findings?scan=${id(12)}` },
     );
     expect(await screen.findByRole("link", { name: "Older finding" })).toBeTruthy();
@@ -184,7 +314,13 @@ describe("FindingsPage", () => {
     ).toBeTruthy();
     expect(router.state.location.search).toBe(`?scan=${SCAN_ID}`);
     expect(screen.queryByRole("link", { name: "Older finding" })).toBeNull();
-    expect(findingCalls(api)).toEqual([id(12), SCAN_ID]);
+    expect(listCalls(api)).toEqual([
+      [id(12), 0],
+      [SCAN_ID, 0],
+    ]);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Scan" }), "Any");
+    expect(await screen.findByText(`Showing 1–1 of 1 vulnerabilities · ${OPEN}`)).toBeTruthy();
+    expect(router.state.location.search).toBe("");
   });
 
   it("loads a linked scan older than the newest page", async () => {
@@ -192,21 +328,17 @@ describe("FindingsPage", () => {
     setup(
       project(),
       [scan()],
-      { [SCAN_ID]: [finding()] },
+      { [id(3)]: [vulnerability({ title: "Old finding" })] },
       {
         path: `/projects/acme-webshop/findings?scan=${id(3)}`,
         extra: {
           [`GET ${base}/scans/${id(3)}`]: () => ({ status: 200, body: old }),
-          [`GET ${base}/scans/${id(3)}/findings`]: () => ({
-            status: 200,
-            body: { findings: [finding({ title: "Old finding", scan_id: id(3) })], total: 1 },
-          }),
         },
       },
     );
     expect(await screen.findByRole("link", { name: "Old finding" })).toBeTruthy();
-    const options = within(screen.getByRole("combobox", { name: "Scan" })).getAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual([
+    expect(optionTexts()).toEqual([
+      "Any",
       "Scan #3 · 02 Nov 2026, 09:00 · Done",
       "Scan #13 · 19 Dec 2026, 18:01 · Done",
     ]);
@@ -216,7 +348,7 @@ describe("FindingsPage", () => {
     const { api, router, user } = setup(
       project(),
       [scan()],
-      { [SCAN_ID]: [finding()] },
+      { [SCAN_ID]: [vulnerability()] },
       {
         path: `/projects/acme-webshop/findings?scan=${id(99)}`,
       },
@@ -225,26 +357,25 @@ describe("FindingsPage", () => {
       await screen.findByText(/This scan does not exist, or you do not have access to it./),
     ).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
-    expect(findingCalls(api)).toEqual([]);
-    await user.click(screen.getByRole("link", { name: "Show the latest scan" }));
+    expect(listCalls(api)).toEqual([]);
+    await user.click(screen.getByRole("link", { name: "Show all open findings" }));
     expect(router.state.location.search).toBe("");
     expect(await screen.findByRole("table")).toBeTruthy();
   });
 
   it("pages through 50 findings at a time", async () => {
-    const many = Array.from({ length: 74 }, (_, i) => finding({ title: `Finding ${i + 1}` }));
+    const many = Array.from({ length: 74 }, (_, i) => vulnerability({ title: `Finding ${i + 1}` }));
     const { api, user } = setup(project(), [scan()], { [SCAN_ID]: many });
-    expect(
-      await screen.findByText("Showing 1–50 of 74 findings · scan #13 · 19 Dec 2026, 18:01"),
-    ).toBeTruthy();
+    expect(await screen.findByText(`Showing 1–50 of 74 vulnerabilities · ${OPEN}`)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Previous" }).hasAttribute("disabled")).toBe(true);
     await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(
-      await screen.findByText("Showing 51–74 of 74 findings · scan #13 · 19 Dec 2026, 18:01"),
-    ).toBeTruthy();
+    expect(await screen.findByText(`Showing 51–74 of 74 vulnerabilities · ${OPEN}`)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Finding 51" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(true);
-    expect(findingCalls(api)).toEqual([SCAN_ID, SCAN_ID]);
+    expect(listCalls(api)).toEqual([
+      [null, 0],
+      [null, 50],
+    ]);
   });
 
   it("offers New scan when the project has no scans", async () => {
@@ -288,11 +419,11 @@ describe("FindingsPage", () => {
       "Scan #1 is queued. Its findings appear here when it finishes. View progress",
     );
     expect(screen.queryByRole("table")).toBeNull();
-    expect(findingCalls(api)).toEqual([]);
+    expect(listCalls(api)).toEqual([]);
   });
 
   it("says what a finished scan without findings scanned", async () => {
-    setup(project(), [scan()], { [SCAN_ID]: [] });
+    setup(project(), [scan({ jobs: [job({ findings: 0 })] })], { [SCAN_ID]: [] });
     expect(await screen.findByText("No findings in scan #13")).toBeTruthy();
     expect(
       screen.getByText("Opengrep scanned 4,180 files and found nothing. 31 files were skipped."),
@@ -301,7 +432,9 @@ describe("FindingsPage", () => {
   });
 
   it("counts only the files of the tools that report them", async () => {
-    const all = scan({ jobs: [job(), scaJob(), secretsJob()] });
+    const all = scan({
+      jobs: [job({ findings: 0 }), scaJob({ findings: 0 }), secretsJob({ findings: 0 })],
+    });
     const { unmount } = setup(project(), [all], { [SCAN_ID]: [] });
     expect(
       await screen.findByText(
@@ -310,7 +443,9 @@ describe("FindingsPage", () => {
     ).toBeTruthy();
     unmount();
     vi.unstubAllGlobals();
-    setup(project(), [scan({ jobs: [scaJob(), secretsJob()] })], { [SCAN_ID]: [] });
+    setup(project(), [scan({ jobs: [scaJob({ findings: 0 }), secretsJob({ findings: 0 })] })], {
+      [SCAN_ID]: [],
+    });
     expect(await screen.findByText("Trivy found nothing.")).toBeTruthy();
   });
 
@@ -322,12 +457,31 @@ describe("FindingsPage", () => {
         job({ status: "failed", fail_reason: "timeout", findings: undefined, files: undefined }),
       ],
     });
-    setup(project(), [failed], { [SCAN_ID]: [] });
-    const notice = await screen.findByText(/Scan #13 failed/);
-    expect(notice.closest("[role=status]")?.textContent).toBe(
+    const { unmount } = setup(
+      project(),
+      [failed],
+      { [SCAN_ID]: [] },
+      { path: `/projects/acme-webshop/findings?scan=${SCAN_ID}` },
+    );
+    expect(await outcome(/Scan #13 failed/)).toBe(
       "Scan #13 failed: Opengrep timed out. Showing findings from the tools that finished.",
     );
     expect(await screen.findByText("No findings in scan #13")).toBeTruthy();
+    unmount();
+    vi.unstubAllGlobals();
+
+    // The project's list keeps what earlier scans found with that tool.
+    const { unmount: unmountAny } = setup(project(), [failed], { "": [vulnerability()] });
+    expect(await outcome(/Scan #13 failed/)).toBe(
+      "Scan #13 failed: Opengrep timed out. Findings of the tools that did not finish are from earlier scans.",
+    );
+    unmountAny();
+    vi.unstubAllGlobals();
+
+    setup(project(), [{ ...failed, number: 1 }], { "": [] });
+    expect(await outcome(/Scan #1 failed/)).toBe(
+      "Scan #1 failed: Opengrep timed out. Showing findings from the tools that finished.",
+    );
   });
 
   it("explains a rejected upload", async () => {
@@ -337,8 +491,8 @@ describe("FindingsPage", () => {
       jobs: [job({ status: "cancelled", findings: undefined, files: undefined })],
     });
     setup(project(), [rejected], { [SCAN_ID]: [] });
-    expect((await screen.findByText(/Scan #13 failed/)).closest("[role=status]")?.textContent).toBe(
-      "Scan #13 failed: the upload was rejected. No tool ran.",
+    expect(await outcome(/Scan #13 failed/)).toBe(
+      "Scan #13 failed: the upload was rejected. No tool ran. Showing findings from earlier scans.",
     );
   });
 
@@ -348,9 +502,13 @@ describe("FindingsPage", () => {
       status: "cancelled",
       cancelled_by: { id: adminUser.id, username: "jdoe" },
     });
-    setup(project(), [cancelled], { [id(20)]: [finding()] });
-    const status = await screen.findByText(/was cancelled/);
-    expect(status.closest("[role=status]")?.textContent).toBe(
+    setup(
+      project(),
+      [cancelled],
+      { [id(20)]: [vulnerability()] },
+      { path: `/projects/acme-webshop/findings?scan=${id(20)}` },
+    );
+    expect(await outcome(/was cancelled/)).toBe(
       "Scan #13 was cancelled. Showing findings from the tools that finished.",
     );
   });

@@ -13,7 +13,7 @@ import { Icon } from "../../components/icons.tsx";
 import { Button, Chip, Notice } from "../../components/ui.tsx";
 import type { CurrentUser } from "../../session/session.ts";
 import a from "../users/admin.module.css";
-import { useFinding } from "../findings/api.ts";
+import { useVulnerability } from "../findings/api.ts";
 import { useScan } from "../scans/api.ts";
 import { useProjectByName } from "./api.ts";
 import { canAnalyse, canManage, isArchived, type Project } from "./format.ts";
@@ -179,7 +179,7 @@ function Crumb({ page, base, projectId }: { page: Page; base: string; projectId:
 
 /** Shares the detail page's query, so it adds no request. */
 function FindingTitle({ projectId, id }: { projectId: string; id: string }) {
-  const finding = useFinding(projectId, id);
+  const finding = useVulnerability(projectId, id);
   return <>{finding.data?.title ?? ""}</>;
 }
 

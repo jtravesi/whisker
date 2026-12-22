@@ -134,8 +134,8 @@ type View struct {
 	MyRole Role
 	// LastScan is the newest scan, whatever its status; nil when none.
 	LastScan *LastScan
-	// OpenFindings counts the findings of the newest finished scan; nil
-	// when no scan has finished.
+	// OpenFindings counts the open vulnerabilities; nil when no scan has
+	// finished.
 	OpenFindings *OpenFindings
 }
 
@@ -148,12 +148,9 @@ type LastScan struct {
 	CreatedAt time.Time
 }
 
-// OpenFindings are the findings of a project's newest finished scan (done,
-// failed or cancelled) by rating, in the project's CVSS version. Findings
-// rated None are not counted. Every finding is open until triage (0.2).
+// OpenFindings are a project's open vulnerabilities by rating, in its CVSS
+// version (F-011). Those rated None are not counted.
 type OpenFindings struct {
-	ScanID                      uuid.UUID
-	ScanNumber                  int64
 	Critical, High, Medium, Low int64
 }
 

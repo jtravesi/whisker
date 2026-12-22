@@ -497,6 +497,24 @@ func (e UserStatus) Valid() bool {
 	}
 }
 
+// Defines values for VulnerabilityStatus.
+const (
+	Fixed VulnerabilityStatus = "fixed"
+	Open  VulnerabilityStatus = "open"
+)
+
+// Valid indicates whether the value is a known member of the VulnerabilityStatus enum.
+func (e VulnerabilityStatus) Valid() bool {
+	switch e {
+	case Fixed:
+		return true
+	case Open:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetHealth200JSONResponseBodyStatus.
 const (
 	Ok GetHealth200JSONResponseBodyStatus = "ok"
@@ -539,6 +557,20 @@ type AddProjectMemberRequest struct {
 	UserId openapi_types.UUID `json:"user_id"`
 }
 
+// Advisory One CVE or advisory of a vulnerable dependency
+type Advisory struct {
+	Cvss CVSSScores `json:"cvss"`
+
+	// FixedVersion Versions that fix it, comma-separated; absent when there is none yet
+	FixedVersion *string `json:"fixed_version,omitempty"`
+
+	// Id Example: CVE-2020-8203
+	Id string `json:"id"`
+
+	// Severity Qualitative rating of the CVSS score in the version the project displays
+	Severity Severity `json:"severity"`
+}
+
 // AuditEvent defines model for AuditEvent.
 type AuditEvent struct {
 	Action   string            `json:"action"`
@@ -571,6 +603,12 @@ type CVSSScore struct {
 	Estimated bool    `json:"estimated"`
 	Score     float64 `json:"score"`
 	Vector    string  `json:"vector"`
+}
+
+// CVSSScores defines model for CVSSScores.
+type CVSSScores struct {
+	V31 CVSSScore `json:"v3_1"`
+	V40 CVSSScore `json:"v4_0"`
 }
 
 // CodeExtraction What the archive held once extracted. Present when the status is `ready`.
@@ -694,78 +732,36 @@ type Error struct {
 	Error string `json:"error"`
 }
 
-// Finding defines model for Finding.
-type Finding struct {
-	// Category Code analysis, vulnerable dependency or hard-coded secret
-	Category   FindingCategory `json:"category"`
-	Confidence Confidence      `json:"confidence"`
-	CreatedAt  time.Time       `json:"created_at"`
-	Cvss       struct {
-		V31 CVSSScore `json:"v3_1"`
-		V40 CVSSScore `json:"v4_0"`
-	} `json:"cvss"`
-
-	// Cwe CWE IDs, e.g. 89 for CWE-89
-	Cwe         []int64            `json:"cwe"`
-	Description string             `json:"description"`
-	Id          openapi_types.UUID `json:"id"`
-
-	// Location Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or manifest and `dependency`; `secrets` the lines and `secret`.
-	Location struct {
-		Dependency *struct {
-			// Ecosystem Example: npm
-			Ecosystem string `json:"ecosystem"`
-
-			// FixedVersion Versions that fix it, comma-separated; absent when there is none yet
-			FixedVersion     *string `json:"fixed_version,omitempty"`
-			InstalledVersion string  `json:"installed_version"`
-			Package          string  `json:"package"`
-		} `json:"dependency,omitempty"`
-		EndColumn *int64 `json:"end_column,omitempty"`
-		EndLine   *int64 `json:"end_line,omitempty"`
-
-		// File Path relative to the code root
-		File string `json:"file"`
-
-		// Secret The secret itself is never stored (SEC-42)
-		Secret *struct {
-			// Type Example: AWS Access Key ID
-			Type string `json:"type"`
-		} `json:"secret,omitempty"`
-
-		// Snippet Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed.
-		Snippet     *string `json:"snippet,omitempty"`
-		StartColumn *int64  `json:"start_column,omitempty"`
-		StartLine   *int64  `json:"start_line,omitempty"`
-	} `json:"location"`
-
-	// Owasp OWASP Top 10:2025 category, through CWE view 1450
-	Owasp *struct {
-		// Id Example: A05:2025
-		Id   string `json:"id"`
-		Name string `json:"name"`
-	} `json:"owasp,omitempty"`
-
-	// RuleId The tool's rule, or for dependencies the vulnerability ID (CVE or advisory)
-	RuleId string             `json:"rule_id"`
-	ScanId openapi_types.UUID `json:"scan_id"`
-
-	// Severity Qualitative rating of the CVSS score in the version the project displays
-	Severity Severity `json:"severity"`
-	Title    string   `json:"title"`
-
-	// Tool A tool a scan can run. A tool the server does not offer yet is refused with `tool_unavailable`.
-	Tool        ScanTool `json:"tool"`
-	ToolVersion string   `json:"tool_version"`
-}
-
 // FindingCategory Code analysis, vulnerable dependency or hard-coded secret
 type FindingCategory string
 
-// FindingList defines model for FindingList.
-type FindingList struct {
-	Findings []Finding `json:"findings"`
-	Total    int64     `json:"total"`
+// FindingLocation Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or manifest and `dependency`; `secrets` the lines and `secret`.
+type FindingLocation struct {
+	Dependency *struct {
+		// Ecosystem Example: npm
+		Ecosystem string `json:"ecosystem"`
+
+		// FixedVersion Versions that fix it, comma-separated; absent when there is none yet
+		FixedVersion     *string `json:"fixed_version,omitempty"`
+		InstalledVersion string  `json:"installed_version"`
+		Package          string  `json:"package"`
+	} `json:"dependency,omitempty"`
+	EndColumn *int64 `json:"end_column,omitempty"`
+	EndLine   *int64 `json:"end_line,omitempty"`
+
+	// File Path relative to the code root
+	File string `json:"file"`
+
+	// Secret The secret itself is never stored (SEC-42)
+	Secret *struct {
+		// Type Example: AWS Access Key ID
+		Type string `json:"type"`
+	} `json:"secret,omitempty"`
+
+	// Snippet Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed.
+	Snippet     *string `json:"snippet,omitempty"`
+	StartColumn *int64  `json:"start_column,omitempty"`
+	StartLine   *int64  `json:"start_line,omitempty"`
 }
 
 // GlobalRole defines model for GlobalRole.
@@ -834,6 +830,19 @@ type MfaSetup struct {
 	Secret string `json:"secret"`
 }
 
+// Occurrence One scan that found the vulnerability
+type Occurrence struct {
+	// Location Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or manifest and `dependency`; `secrets` the lines and `secret`.
+	Location FindingLocation `json:"location"`
+
+	// New The vulnerability is new and this is the scan that found it
+	New  bool    `json:"new"`
+	Scan ScanRef `json:"scan"`
+
+	// Tool A tool a scan can run. A tool the server does not offer yet is refused with `tool_unavailable`.
+	Tool ScanTool `json:"tool"`
+}
+
 // PasswordChangeRequest defines model for PasswordChangeRequest.
 type PasswordChangeRequest struct {
 	CurrentPassword string `json:"current_password"`
@@ -857,7 +866,7 @@ type Project struct {
 	MyRole EffectiveProjectRole `json:"my_role"`
 	Name   string               `json:"name"`
 
-	// OpenFindings Findings of the project's newest finished scan (done, failed or cancelled) by severity, rated in the project's CVSS version. Findings rated None are not counted. Every finding is open until triage arrives. Absent when the project has no finished scan.
+	// OpenFindings The project's open vulnerabilities by severity, rated in the project's CVSS version (F-011). Those rated None are not counted. Absent when the project has no finished scan.
 	OpenFindings   *ProjectOpenFindings `json:"open_findings,omitempty"`
 	ReportLanguage ReportLanguage       `json:"report_language"`
 }
@@ -914,14 +923,12 @@ type ProjectMemberList struct {
 // ProjectName defines model for ProjectName.
 type ProjectName = string
 
-// ProjectOpenFindings Findings of the project's newest finished scan (done, failed or cancelled) by severity, rated in the project's CVSS version. Findings rated None are not counted. Every finding is open until triage arrives. Absent when the project has no finished scan.
+// ProjectOpenFindings The project's open vulnerabilities by severity, rated in the project's CVSS version (F-011). Those rated None are not counted. Absent when the project has no finished scan.
 type ProjectOpenFindings struct {
-	Critical   int64              `json:"critical"`
-	High       int64              `json:"high"`
-	Low        int64              `json:"low"`
-	Medium     int64              `json:"medium"`
-	ScanId     openapi_types.UUID `json:"scan_id"`
-	ScanNumber int64              `json:"scan_number"`
+	Critical int64 `json:"critical"`
+	High     int64 `json:"high"`
+	Low      int64 `json:"low"`
+	Medium   int64 `json:"medium"`
 }
 
 // ProjectRef defines model for ProjectRef.
@@ -1019,6 +1026,12 @@ type ScanList struct {
 // ScanMode Only SAST in 0.1
 type ScanMode string
 
+// ScanRef defines model for ScanRef.
+type ScanRef struct {
+	Id     openapi_types.UUID `json:"id"`
+	Number int64              `json:"number"`
+}
+
 // ScanStatus `queued` until its first job starts, then `running`. It ends `done` when every job is done, `failed` when its upload was rejected or a job failed, or `cancelled`.
 type ScanStatus string
 
@@ -1108,8 +1121,105 @@ type UserRef struct {
 // UserStatus defines model for UserStatus.
 type UserStatus string
 
-// FindingId defines model for FindingId.
-type FindingId = openapi_types.UUID
+// Vulnerability One issue of a project: the findings with the same fingerprint, across scans (F-011). Its data comes from the last scan that found it. When that scan has several findings for it (the CVEs of one package), the one with the highest score in the project's CVSS version gives everything but `cwe`.
+type Vulnerability struct {
+	// Category Code analysis, vulnerable dependency or hard-coded secret
+	Category   FindingCategory `json:"category"`
+	Confidence Confidence      `json:"confidence"`
+	Cvss       CVSSScores      `json:"cvss"`
+
+	// Cwe CWE IDs of all its findings, e.g. 89 for CWE-89; those of the highest score first
+	Cwe         []int64            `json:"cwe"`
+	Description string             `json:"description"`
+	FirstScan   ScanRef            `json:"first_scan"`
+	Id          openapi_types.UUID `json:"id"`
+	LastScan    ScanRef            `json:"last_scan"`
+
+	// Location Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or manifest and `dependency`; `secrets` the lines and `secret`.
+	Location FindingLocation `json:"location"`
+
+	// New The newest finished scan is the first that found it. Never true for a project's first scan.
+	New bool `json:"new"`
+
+	// Owasp OWASP Top 10:2025 category, through CWE view 1450
+	Owasp *struct {
+		// Id Example: A05:2025
+		Id   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"owasp,omitempty"`
+
+	// RuleId The tool's rule, or for dependencies the vulnerability ID (CVE or advisory)
+	RuleId string `json:"rule_id"`
+
+	// Severity Qualitative rating of the CVSS score in the version the project displays
+	Severity Severity `json:"severity"`
+
+	// Status `fixed` is set when a newer scan no longer finds it. The statuses users set arrive with triage (F-012).
+	Status VulnerabilityStatus `json:"status"`
+	Title  string              `json:"title"`
+
+	// Tool A tool a scan can run. A tool the server does not offer yet is refused with `tool_unavailable`.
+	Tool        ScanTool `json:"tool"`
+	ToolVersion string   `json:"tool_version"`
+}
+
+// VulnerabilityDetail defines model for VulnerabilityDetail.
+type VulnerabilityDetail struct {
+	// Advisories For dependencies, every CVE or advisory in the last scan, highest score first. Empty for the rest.
+	Advisories []Advisory `json:"advisories"`
+
+	// Category Code analysis, vulnerable dependency or hard-coded secret
+	Category   FindingCategory `json:"category"`
+	Confidence Confidence      `json:"confidence"`
+	Cvss       CVSSScores      `json:"cvss"`
+
+	// Cwe CWE IDs of all its findings, e.g. 89 for CWE-89; those of the highest score first
+	Cwe         []int64            `json:"cwe"`
+	Description string             `json:"description"`
+	FirstScan   ScanRef            `json:"first_scan"`
+	Id          openapi_types.UUID `json:"id"`
+	LastScan    ScanRef            `json:"last_scan"`
+
+	// Location Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or manifest and `dependency`; `secrets` the lines and `secret`.
+	Location FindingLocation `json:"location"`
+
+	// New The newest finished scan is the first that found it. Never true for a project's first scan.
+	New bool `json:"new"`
+
+	// Occurrences The scans that found it, newest first, at most 100
+	Occurrences      []Occurrence `json:"occurrences"`
+	OccurrencesTotal int64        `json:"occurrences_total"`
+
+	// Owasp OWASP Top 10:2025 category, through CWE view 1450
+	Owasp *struct {
+		// Id Example: A05:2025
+		Id   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"owasp,omitempty"`
+
+	// RuleId The tool's rule, or for dependencies the vulnerability ID (CVE or advisory)
+	RuleId string `json:"rule_id"`
+
+	// Severity Qualitative rating of the CVSS score in the version the project displays
+	Severity Severity `json:"severity"`
+
+	// Status `fixed` is set when a newer scan no longer finds it. The statuses users set arrive with triage (F-012).
+	Status VulnerabilityStatus `json:"status"`
+	Title  string              `json:"title"`
+
+	// Tool A tool a scan can run. A tool the server does not offer yet is refused with `tool_unavailable`.
+	Tool        ScanTool `json:"tool"`
+	ToolVersion string   `json:"tool_version"`
+}
+
+// VulnerabilityList defines model for VulnerabilityList.
+type VulnerabilityList struct {
+	Total           int64           `json:"total"`
+	Vulnerabilities []Vulnerability `json:"vulnerabilities"`
+}
+
+// VulnerabilityStatus `fixed` is set when a newer scan no longer finds it. The statuses users set arrive with triage (F-012).
+type VulnerabilityStatus string
 
 // MemberUserId defines model for MemberUserId.
 type MemberUserId = openapi_types.UUID
@@ -1125,6 +1235,9 @@ type UploadId = openapi_types.UUID
 
 // UserId defines model for UserId.
 type UserId = openapi_types.UUID
+
+// VulnerabilityId defines model for VulnerabilityId.
+type VulnerabilityId = openapi_types.UUID
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
@@ -1207,12 +1320,6 @@ type ListScansParams struct {
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
-// ListScanFindingsParams defines parameters for ListScanFindings.
-type ListScanFindingsParams struct {
-	Limit  *int `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
-}
-
 // ListCodeUploadsParams defines parameters for ListCodeUploads.
 type ListCodeUploadsParams struct {
 	Limit  *int `form:"limit,omitempty" json:"limit,omitempty"`
@@ -1223,6 +1330,14 @@ type ListCodeUploadsParams struct {
 type UploadCodeParams struct {
 	// Filename The original file name, kept as metadata only. Besides this pattern, the server refuses names that are not UTF-8 or hold Unicode control or bidirectional formatting characters.
 	Filename string `form:"filename" json:"filename"`
+}
+
+// ListVulnerabilitiesParams defines parameters for ListVulnerabilities.
+type ListVulnerabilitiesParams struct {
+	// ScanId A scan of the project
+	ScanId *openapi_types.UUID `form:"scan_id,omitempty" json:"scan_id,omitempty"`
+	Limit  *int                `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *int                `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
@@ -1308,9 +1423,6 @@ type ServerInterface interface {
 	// GetProjectCode How much uploaded code the project keeps, and the upload limits
 	// (GET /api/v1/projects/{projectId}/code)
 	GetProjectCode(w http.ResponseWriter, r *http.Request, projectId ProjectId)
-	// GetFinding Get one finding
-	// (GET /api/v1/projects/{projectId}/findings/{findingId})
-	GetFinding(w http.ResponseWriter, r *http.Request, projectId ProjectId, findingId FindingId)
 	// SearchMemberCandidates Search active users who are not members, to add them
 	// (GET /api/v1/projects/{projectId}/member-candidates)
 	SearchMemberCandidates(w http.ResponseWriter, r *http.Request, projectId ProjectId, params SearchMemberCandidatesParams)
@@ -1341,9 +1453,6 @@ type ServerInterface interface {
 	// CancelScan Cancel a queued or running scan
 	// (POST /api/v1/projects/{projectId}/scans/{scanId}/cancel)
 	CancelScan(w http.ResponseWriter, r *http.Request, projectId ProjectId, scanId ScanId)
-	// ListScanFindings List a scan's findings, most severe first
-	// (GET /api/v1/projects/{projectId}/scans/{scanId}/findings)
-	ListScanFindings(w http.ResponseWriter, r *http.Request, projectId ProjectId, scanId ScanId, params ListScanFindingsParams)
 	// DeleteProjectCode Delete all of a project's uploaded code
 	// (DELETE /api/v1/projects/{projectId}/uploads)
 	DeleteProjectCode(w http.ResponseWriter, r *http.Request, projectId ProjectId)
@@ -1356,6 +1465,12 @@ type ServerInterface interface {
 	// GetCodeUpload Get an upload and its status
 	// (GET /api/v1/projects/{projectId}/uploads/{uploadId})
 	GetCodeUpload(w http.ResponseWriter, r *http.Request, projectId ProjectId, uploadId UploadId)
+	// ListVulnerabilities List a project's vulnerabilities, most severe first
+	// (GET /api/v1/projects/{projectId}/vulnerabilities)
+	ListVulnerabilities(w http.ResponseWriter, r *http.Request, projectId ProjectId, params ListVulnerabilitiesParams)
+	// GetVulnerability Get one vulnerability with its occurrences
+	// (GET /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId})
+	GetVulnerability(w http.ResponseWriter, r *http.Request, projectId ProjectId, vulnerabilityId VulnerabilityId)
 	// ListScanTools The tools a scan can run on this server
 	// (GET /api/v1/scan-tools)
 	ListScanTools(w http.ResponseWriter, r *http.Request)
@@ -1484,12 +1599,6 @@ func (_ Unimplemented) GetProjectCode(w http.ResponseWriter, r *http.Request, pr
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetFinding Get one finding
-// (GET /api/v1/projects/{projectId}/findings/{findingId})
-func (_ Unimplemented) GetFinding(w http.ResponseWriter, r *http.Request, projectId ProjectId, findingId FindingId) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // SearchMemberCandidates Search active users who are not members, to add them
 // (GET /api/v1/projects/{projectId}/member-candidates)
 func (_ Unimplemented) SearchMemberCandidates(w http.ResponseWriter, r *http.Request, projectId ProjectId, params SearchMemberCandidatesParams) {
@@ -1550,12 +1659,6 @@ func (_ Unimplemented) CancelScan(w http.ResponseWriter, r *http.Request, projec
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListScanFindings List a scan's findings, most severe first
-// (GET /api/v1/projects/{projectId}/scans/{scanId}/findings)
-func (_ Unimplemented) ListScanFindings(w http.ResponseWriter, r *http.Request, projectId ProjectId, scanId ScanId, params ListScanFindingsParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // DeleteProjectCode Delete all of a project's uploaded code
 // (DELETE /api/v1/projects/{projectId}/uploads)
 func (_ Unimplemented) DeleteProjectCode(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
@@ -1577,6 +1680,18 @@ func (_ Unimplemented) UploadCode(w http.ResponseWriter, r *http.Request, projec
 // GetCodeUpload Get an upload and its status
 // (GET /api/v1/projects/{projectId}/uploads/{uploadId})
 func (_ Unimplemented) GetCodeUpload(w http.ResponseWriter, r *http.Request, projectId ProjectId, uploadId UploadId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListVulnerabilities List a project's vulnerabilities, most severe first
+// (GET /api/v1/projects/{projectId}/vulnerabilities)
+func (_ Unimplemented) ListVulnerabilities(w http.ResponseWriter, r *http.Request, projectId ProjectId, params ListVulnerabilitiesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetVulnerability Get one vulnerability with its occurrences
+// (GET /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId})
+func (_ Unimplemented) GetVulnerability(w http.ResponseWriter, r *http.Request, projectId ProjectId, vulnerabilityId VulnerabilityId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2059,41 +2174,6 @@ func (siw *ServerInterfaceWrapper) GetProjectCode(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
-// GetFinding operation middleware
-func (siw *ServerInterfaceWrapper) GetFinding(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "projectId" -------------
-	var projectId ProjectId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "findingId" -------------
-	var findingId FindingId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "findingId", chi.URLParam(r, "findingId"), &findingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "findingId", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetFinding(w, r, projectId, findingId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // SearchMemberCandidates operation middleware
 func (siw *ServerInterfaceWrapper) SearchMemberCandidates(w http.ResponseWriter, r *http.Request) {
 
@@ -2435,70 +2515,6 @@ func (siw *ServerInterfaceWrapper) CancelScan(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
-// ListScanFindings operation middleware
-func (siw *ServerInterfaceWrapper) ListScanFindings(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "projectId" -------------
-	var projectId ProjectId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "scanId" -------------
-	var scanId ScanId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "scanId", chi.URLParam(r, "scanId"), &scanId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scanId", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ListScanFindingsParams
-
-	// ------------- Optional query parameter "limit" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "offset" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListScanFindings(w, r, projectId, scanId, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // DeleteProjectCode operation middleware
 func (siw *ServerInterfaceWrapper) DeleteProjectCode(w http.ResponseWriter, r *http.Request) {
 
@@ -2648,6 +2664,109 @@ func (siw *ServerInterfaceWrapper) GetCodeUpload(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCodeUpload(w, r, projectId, uploadId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListVulnerabilities operation middleware
+func (siw *ServerInterfaceWrapper) ListVulnerabilities(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListVulnerabilitiesParams
+
+	// ------------- Optional query parameter "scan_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "scan_id", r.URL.Query(), &params.ScanId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "scan_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scan_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListVulnerabilities(w, r, projectId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetVulnerability operation middleware
+func (siw *ServerInterfaceWrapper) GetVulnerability(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", chi.URLParam(r, "projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "vulnerabilityId" -------------
+	var vulnerabilityId VulnerabilityId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "vulnerabilityId", chi.URLParam(r, "vulnerabilityId"), &vulnerabilityId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vulnerabilityId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVulnerability(w, r, projectId, vulnerabilityId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3087,10 +3206,10 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/projects/{projectId}/scans/{scanId}/cancel", wrapper.CancelScan)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/projects/{projectId}/scans/{scanId}/findings", wrapper.ListScanFindings)
+		r.Get(options.BaseURL+"/api/v1/projects/{projectId}/vulnerabilities", wrapper.ListVulnerabilities)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/projects/{projectId}/findings/{findingId}", wrapper.GetFinding)
+		r.Get(options.BaseURL+"/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}", wrapper.GetVulnerability)
 	})
 
 	return r
@@ -4172,71 +4291,6 @@ func (response GetProjectCode404JSONResponse) VisitGetProjectCodeResponse(w http
 	return err
 }
 
-type GetFindingRequestObject struct {
-	ProjectId ProjectId `json:"projectId"`
-	FindingId FindingId `json:"findingId"`
-}
-
-type GetFindingResponseObject interface {
-	VisitGetFindingResponse(w http.ResponseWriter) error
-}
-
-type GetFinding200JSONResponse Finding
-
-func (response GetFinding200JSONResponse) VisitGetFindingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetFinding401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response GetFinding401JSONResponse) VisitGetFindingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetFinding403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response GetFinding403JSONResponse) VisitGetFindingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetFinding404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response GetFinding404JSONResponse) VisitGetFindingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type SearchMemberCandidatesRequestObject struct {
 	ProjectId ProjectId `json:"projectId"`
 	Params    SearchMemberCandidatesParams
@@ -5038,86 +5092,6 @@ func (response CancelScan409JSONResponse) VisitCancelScanResponse(w http.Respons
 	return err
 }
 
-type ListScanFindingsRequestObject struct {
-	ProjectId ProjectId `json:"projectId"`
-	ScanId    ScanId    `json:"scanId"`
-	Params    ListScanFindingsParams
-}
-
-type ListScanFindingsResponseObject interface {
-	VisitListScanFindingsResponse(w http.ResponseWriter) error
-}
-
-type ListScanFindings200JSONResponse FindingList
-
-func (response ListScanFindings200JSONResponse) VisitListScanFindingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListScanFindings400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response ListScanFindings400JSONResponse) VisitListScanFindingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListScanFindings401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response ListScanFindings401JSONResponse) VisitListScanFindingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListScanFindings403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response ListScanFindings403JSONResponse) VisitListScanFindingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListScanFindings404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response ListScanFindings404JSONResponse) VisitListScanFindingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type DeleteProjectCodeRequestObject struct {
 	ProjectId ProjectId `json:"projectId"`
 }
@@ -5451,6 +5425,150 @@ func (response GetCodeUpload403JSONResponse) VisitGetCodeUploadResponse(w http.R
 type GetCodeUpload404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response GetCodeUpload404JSONResponse) VisitGetCodeUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVulnerabilitiesRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+	Params    ListVulnerabilitiesParams
+}
+
+type ListVulnerabilitiesResponseObject interface {
+	VisitListVulnerabilitiesResponse(w http.ResponseWriter) error
+}
+
+type ListVulnerabilities200JSONResponse VulnerabilityList
+
+func (response ListVulnerabilities200JSONResponse) VisitListVulnerabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVulnerabilities400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListVulnerabilities400JSONResponse) VisitListVulnerabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVulnerabilities401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListVulnerabilities401JSONResponse) VisitListVulnerabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVulnerabilities403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListVulnerabilities403JSONResponse) VisitListVulnerabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVulnerabilities404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListVulnerabilities404JSONResponse) VisitListVulnerabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVulnerabilityRequestObject struct {
+	ProjectId       ProjectId       `json:"projectId"`
+	VulnerabilityId VulnerabilityId `json:"vulnerabilityId"`
+}
+
+type GetVulnerabilityResponseObject interface {
+	VisitGetVulnerabilityResponse(w http.ResponseWriter) error
+}
+
+type GetVulnerability200JSONResponse VulnerabilityDetail
+
+func (response GetVulnerability200JSONResponse) VisitGetVulnerabilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVulnerability401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetVulnerability401JSONResponse) VisitGetVulnerabilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVulnerability403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetVulnerability403JSONResponse) VisitGetVulnerabilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVulnerability404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetVulnerability404JSONResponse) VisitGetVulnerabilityResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -6115,9 +6233,6 @@ type StrictServerInterface interface {
 	// GetProjectCode How much uploaded code the project keeps, and the upload limits
 	// (GET /api/v1/projects/{projectId}/code)
 	GetProjectCode(ctx context.Context, request GetProjectCodeRequestObject) (GetProjectCodeResponseObject, error)
-	// GetFinding Get one finding
-	// (GET /api/v1/projects/{projectId}/findings/{findingId})
-	GetFinding(ctx context.Context, request GetFindingRequestObject) (GetFindingResponseObject, error)
 	// SearchMemberCandidates Search active users who are not members, to add them
 	// (GET /api/v1/projects/{projectId}/member-candidates)
 	SearchMemberCandidates(ctx context.Context, request SearchMemberCandidatesRequestObject) (SearchMemberCandidatesResponseObject, error)
@@ -6148,9 +6263,6 @@ type StrictServerInterface interface {
 	// CancelScan Cancel a queued or running scan
 	// (POST /api/v1/projects/{projectId}/scans/{scanId}/cancel)
 	CancelScan(ctx context.Context, request CancelScanRequestObject) (CancelScanResponseObject, error)
-	// ListScanFindings List a scan's findings, most severe first
-	// (GET /api/v1/projects/{projectId}/scans/{scanId}/findings)
-	ListScanFindings(ctx context.Context, request ListScanFindingsRequestObject) (ListScanFindingsResponseObject, error)
 	// DeleteProjectCode Delete all of a project's uploaded code
 	// (DELETE /api/v1/projects/{projectId}/uploads)
 	DeleteProjectCode(ctx context.Context, request DeleteProjectCodeRequestObject) (DeleteProjectCodeResponseObject, error)
@@ -6163,6 +6275,12 @@ type StrictServerInterface interface {
 	// GetCodeUpload Get an upload and its status
 	// (GET /api/v1/projects/{projectId}/uploads/{uploadId})
 	GetCodeUpload(ctx context.Context, request GetCodeUploadRequestObject) (GetCodeUploadResponseObject, error)
+	// ListVulnerabilities List a project's vulnerabilities, most severe first
+	// (GET /api/v1/projects/{projectId}/vulnerabilities)
+	ListVulnerabilities(ctx context.Context, request ListVulnerabilitiesRequestObject) (ListVulnerabilitiesResponseObject, error)
+	// GetVulnerability Get one vulnerability with its occurrences
+	// (GET /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId})
+	GetVulnerability(ctx context.Context, request GetVulnerabilityRequestObject) (GetVulnerabilityResponseObject, error)
 	// ListScanTools The tools a scan can run on this server
 	// (GET /api/v1/scan-tools)
 	ListScanTools(ctx context.Context, request ListScanToolsRequestObject) (ListScanToolsResponseObject, error)
@@ -6675,33 +6793,6 @@ func (sh *strictHandler) GetProjectCode(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-// GetFinding operation middleware
-func (sh *strictHandler) GetFinding(w http.ResponseWriter, r *http.Request, projectId ProjectId, findingId FindingId) {
-	var request GetFindingRequestObject
-
-	request.ProjectId = projectId
-	request.FindingId = findingId
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.GetFinding(ctx, request.(GetFindingRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetFinding")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetFindingResponseObject); ok {
-		if err := validResponse.VisitGetFindingResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // SearchMemberCandidates operation middleware
 func (sh *strictHandler) SearchMemberCandidates(w http.ResponseWriter, r *http.Request, projectId ProjectId, params SearchMemberCandidatesParams) {
 	var request SearchMemberCandidatesRequestObject
@@ -6989,34 +7080,6 @@ func (sh *strictHandler) CancelScan(w http.ResponseWriter, r *http.Request, proj
 	}
 }
 
-// ListScanFindings operation middleware
-func (sh *strictHandler) ListScanFindings(w http.ResponseWriter, r *http.Request, projectId ProjectId, scanId ScanId, params ListScanFindingsParams) {
-	var request ListScanFindingsRequestObject
-
-	request.ProjectId = projectId
-	request.ScanId = scanId
-	request.Params = params
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListScanFindings(ctx, request.(ListScanFindingsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListScanFindings")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListScanFindingsResponseObject); ok {
-		if err := validResponse.VisitListScanFindingsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // DeleteProjectCode operation middleware
 func (sh *strictHandler) DeleteProjectCode(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
 	var request DeleteProjectCodeRequestObject
@@ -7119,6 +7182,60 @@ func (sh *strictHandler) GetCodeUpload(w http.ResponseWriter, r *http.Request, p
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetCodeUploadResponseObject); ok {
 		if err := validResponse.VisitGetCodeUploadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListVulnerabilities operation middleware
+func (sh *strictHandler) ListVulnerabilities(w http.ResponseWriter, r *http.Request, projectId ProjectId, params ListVulnerabilitiesParams) {
+	var request ListVulnerabilitiesRequestObject
+
+	request.ProjectId = projectId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListVulnerabilities(ctx, request.(ListVulnerabilitiesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListVulnerabilities")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListVulnerabilitiesResponseObject); ok {
+		if err := validResponse.VisitListVulnerabilitiesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVulnerability operation middleware
+func (sh *strictHandler) GetVulnerability(w http.ResponseWriter, r *http.Request, projectId ProjectId, vulnerabilityId VulnerabilityId) {
+	var request GetVulnerabilityRequestObject
+
+	request.ProjectId = projectId
+	request.VulnerabilityId = vulnerabilityId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetVulnerability(ctx, request.(GetVulnerabilityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVulnerability")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVulnerabilityResponseObject); ok {
+		if err := validResponse.VisitGetVulnerabilityResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -7373,159 +7490,168 @@ func (sh *strictHandler) UnlockUser(w http.ResponseWriter, r *http.Request, id U
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
+	"OqpN877//P7z/x8A",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

@@ -3,10 +3,17 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client.ts";
-import type { Finding } from "../features/findings/format.ts";
+import type { Vulnerability, VulnerabilityDetail } from "../features/findings/format.ts";
 import type { Project } from "../features/projects/format.ts";
 import { fakeApi } from "../test/fakeApi.ts";
-import { dependencyFinding, finding, FINDING_ID, secretFinding } from "../test/findings.ts";
+import {
+  dependencyVulnerability,
+  detail,
+  FINDING_ID,
+  FIRST_SCAN_ID,
+  secretVulnerability,
+  vulnerability,
+} from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
 import { scan, SCAN_ID } from "../test/scans.ts";
@@ -18,23 +25,29 @@ afterEach(() => {
 
 const base = `/api/v1/projects/${PROJECT_ID}`;
 
-function setup(p: Project, f: Finding | null) {
+function setup(
+  p: Project,
+  v: Vulnerability | null,
+  overrides: Partial<VulnerabilityDetail> = {},
+  path = `/projects/${p.name}/findings/${FINDING_ID}`,
+) {
+  const f = v && detail({ ...v, id: FINDING_ID }, overrides);
   const api = fakeApi({
     "GET /api/v1/auth/me": () => ({ status: 200, body: regularUser }),
     "GET /api/v1/projects": (req) => {
       const name = new URL(req.url).searchParams.get("name");
       return { status: 200, body: { projects: name === p.name ? [p] : [] } };
     },
-    [`GET ${base}/findings/${FINDING_ID}`]: () =>
+    [`GET ${base}/vulnerabilities/${FINDING_ID}`]: () =>
       f ? { status: 200, body: f } : { status: 404, body: { error: "not found" } },
     [`GET ${base}/scans/${SCAN_ID}`]: () => ({ status: 200, body: scan() }),
     [`GET ${base}/scans`]: () => ({ status: 200, body: { scans: [scan()], total: 1 } }),
-    [`GET ${base}/scans/${SCAN_ID}/findings`]: () => ({
+    [`GET ${base}/vulnerabilities`]: () => ({
       status: 200,
-      body: { findings: f ? [f] : [], total: f ? 1 : 0 },
+      body: { vulnerabilities: v ? [{ ...v, id: FINDING_ID }] : [], total: v ? 1 : 0 },
     }),
   });
-  const app = renderApp(`/projects/${p.name}/findings/${FINDING_ID}`);
+  const app = renderApp(path);
   return { api, ...app, user: userEvent.setup() };
 }
 
@@ -42,7 +55,7 @@ const card = (name: string) => within(screen.getByRole("region", { name }));
 
 describe("FindingDetailPage", () => {
   it("shows the header, the scores, the taxonomy and the description", async () => {
-    setup(project(), finding());
+    setup(project(), vulnerability());
     expect(
       await screen.findByRole("heading", { name: "SQL injection in product sort parameter" }),
     ).toBeTruthy();
@@ -56,8 +69,17 @@ describe("FindingDetailPage", () => {
     expect(screen.getByText("Confidence").nextElementSibling?.textContent).toBe("High");
     expect(screen.getByText("SAST · Opengrep 1.9.2 ·", { exact: false })).toBeTruthy();
     expect(screen.getByText("js.express.sqli.string-concat")).toBeTruthy();
-    const found = await screen.findByRole("link", { name: "#13" });
-    expect(found.getAttribute("href")).toBe(`/projects/acme-webshop/scans/${SCAN_ID}`);
+    expect(screen.getByText("Open")).toBeTruthy();
+    const seen = screen.getByText(/^First seen in scan/);
+    expect(seen.textContent).toBe("First seen in scan #9 · last seen in scan #13");
+    expect(
+      within(seen)
+        .getAllByRole("link")
+        .map((l) => l.getAttribute("href")),
+    ).toEqual([
+      `/projects/acme-webshop/scans/${FIRST_SCAN_ID}`,
+      `/projects/acme-webshop/scans/${SCAN_ID}`,
+    ]);
 
     const cvss = card("CVSS");
     expect(cvss.getByText("CVSS · shown version 4.0")).toBeTruthy();
@@ -80,7 +102,7 @@ describe("FindingDetailPage", () => {
   });
 
   it("shows the project's version first and the rating of its score", async () => {
-    setup(project({ cvss_version: "3.1" }), finding());
+    setup(project({ cvss_version: "3.1" }), vulnerability());
     const cvss = within(await screen.findByRole("region", { name: "CVSS" }));
     expect(cvss.getByText("CVSS · shown version 3.1")).toBeTruthy();
     expect(cvss.getByText("9.8")).toBeTruthy();
@@ -90,7 +112,7 @@ describe("FindingDetailPage", () => {
   it("numbers the snippet from the finding's line and highlights it", async () => {
     setup(
       project(),
-      finding({
+      vulnerability({
         location: {
           file: "src/lib/<b>images</b>/resize.js",
           start_line: 19,
@@ -128,7 +150,7 @@ describe("FindingDetailPage", () => {
     );
 
   it("shows a dependency: versions, vulnerability, manifest and the estimated score", async () => {
-    setup(project(), dependencyFinding({ id: FINDING_ID }));
+    setup(project(), dependencyVulnerability({ id: FINDING_ID }));
     const panel = within(await screen.findByRole("region", { name: "Location · dependency" }));
     expect(fields(panel)).toEqual({
       Package: "lodash",
@@ -144,7 +166,7 @@ describe("FindingDetailPage", () => {
   });
 
   it("says when nothing fixes a dependency and its scores come from the severity", async () => {
-    const f = dependencyFinding({ id: FINDING_ID, rule_id: "NSWG-ECO-516" });
+    const f = dependencyVulnerability({ id: FINDING_ID, rule_id: "NSWG-ECO-516" });
     f.cvss.v3_1.estimated = true;
     f.location = {
       file: "yarn.lock",
@@ -162,7 +184,7 @@ describe("FindingDetailPage", () => {
   });
 
   it("shows where a secret is behind a fixed mask", async () => {
-    setup(project(), secretFinding({ id: FINDING_ID }));
+    setup(project(), secretVulnerability({ id: FINDING_ID }));
     const panel = within(await screen.findByRole("region", { name: "Location · secret" }));
     expect(fields(panel)).toEqual({
       File: "config/storage/aws.js:7",
@@ -174,7 +196,7 @@ describe("FindingDetailPage", () => {
   });
 
   it("copies the path", async () => {
-    const { user } = setup(project(), finding());
+    const { user } = setup(project(), vulnerability());
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await user.click(await screen.findByRole("button", { name: "Copy path" }));
@@ -183,12 +205,80 @@ describe("FindingDetailPage", () => {
     expect(screen.getByText("line 42 · columns 15–72")).toBeTruthy();
   });
 
-  it("goes back to the findings of its scan", async () => {
-    const { router, user } = setup(project(), finding());
+  it.each([
+    ["open findings", ""],
+    ["scan's findings", `?scan=${SCAN_ID}`],
+  ])("goes back to the %s it was opened from", async (_, search) => {
+    const list = `/projects/acme-webshop/findings${search}`;
+    const { router, user } = setup(project(), vulnerability(), {}, list);
+    await user.click(
+      await screen.findByRole("link", { name: "SQL injection in product sort parameter" }),
+    );
     await user.click(await screen.findByRole("link", { name: "← Back to findings" }));
     expect(router.state.location.pathname).toBe("/projects/acme-webshop/findings");
-    expect(router.state.location.search).toBe(`?scan=${SCAN_ID}`);
+    expect(router.state.location.search).toBe(search);
     expect(await screen.findByRole("table")).toBeTruthy();
+  });
+
+  it("goes back to the open findings from a link of its own", async () => {
+    setup(project(), vulnerability());
+    const back = await screen.findByRole("link", { name: "← Back to findings" });
+    expect(back.getAttribute("href")).toBe("/projects/acme-webshop/findings");
+  });
+
+  it("lists the scans that found it, newest first", async () => {
+    const v = vulnerability({ new: true });
+    setup(project(), v, {
+      status: "fixed",
+      occurrences: [
+        { scan: v.last_scan, tool: "opengrep", new: true, location: v.location },
+        {
+          scan: v.first_scan,
+          tool: "opengrep",
+          new: false,
+          location: { ...v.location, start_line: 40 },
+        },
+      ],
+      occurrences_total: 120,
+    });
+    const region = within(await screen.findByRole("region", { name: "Occurrences · 120" }));
+    const rows = region.getAllByRole("row").slice(1);
+    expect(
+      rows.map((r) =>
+        within(r)
+          .getAllByRole("cell")
+          .map((c) => c.textContent),
+      ),
+    ).toEqual([
+      ["Opengrep", "#13", "src/routes/products.js:42", "New"],
+      ["Opengrep", "#9", "src/routes/products.js:40", ""],
+    ]);
+    expect(region.getByRole("link", { name: "#9" }).getAttribute("href")).toBe(
+      `/projects/acme-webshop/scans/${FIRST_SCAN_ID}`,
+    );
+    expect(region.getByText("Showing the newest 2 of 120.")).toBeTruthy();
+    expect(screen.getByText("Fixed")).toBeTruthy();
+  });
+
+  it("lists every CVE of a dependency with its score and fixed version", async () => {
+    const v = dependencyVulnerability();
+    const other = {
+      v3_1: { vector: "CVSS:3.1/AV:N", score: 5.3, estimated: false },
+      v4_0: { vector: "CVSS:4.0/AV:N", score: 6.9, estimated: false },
+    };
+    setup(project(), v, {
+      advisories: [
+        { id: "CVE-2020-8203", cvss: v.cvss, severity: "high", fixed_version: "4.17.19" },
+        { id: "CVE-2020-28500", cvss: other, severity: "medium" },
+      ],
+    });
+    const panel = within(await screen.findByRole("region", { name: "Location · dependency" }));
+    expect(fields(panel)).toMatchObject({ Installed: "4.17.15", Manifest: "package-lock.json" });
+    expect(panel.getByText("CVEs · 2")).toBeTruthy();
+    expect(panel.getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+      "CVE-2020-82038.3est.→4.17.19",
+      "CVE-2020-285006.9→No fixed version yet",
+    ]);
   });
 
   it("says when the finding does not exist", async () => {
