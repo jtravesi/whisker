@@ -255,6 +255,10 @@ func outcomeCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func (s *Service) ready(ctx context.Context, log *slog.Logger, c Claim, r archive.Result) {
+	var root *string
+	if r.Root != "" {
+		root = &r.Root
+	}
 	octx, cancel := outcomeCtx(ctx)
 	defer cancel()
 	n, err := sqlc.New(s.pool).MarkExtractionReady(octx, sqlc.MarkExtractionReadyParams{
@@ -265,6 +269,7 @@ func (s *Service) ready(ctx context.Context, log *slog.Logger, c Claim, r archiv
 		SkippedSymlinks:  new(int32(r.Skipped.Symlinks)),  //nolint:gosec // bounded by ParseOutput
 		SkippedHardlinks: new(int32(r.Skipped.Hardlinks)), //nolint:gosec // bounded by ParseOutput
 		SkippedSpecial:   new(int32(r.Skipped.Special)),   //nolint:gosec // bounded by ParseOutput
+		RootDir:          root,
 	})
 	switch {
 	case err != nil:

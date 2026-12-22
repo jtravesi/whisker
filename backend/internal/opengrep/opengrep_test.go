@@ -142,6 +142,9 @@ func TestParseRealOutput(t *testing.T) {
 	if f := out.Files; f == nil || f.Scanned != 7 || f.Skipped != 2 || f.Errored != 1 {
 		t.Fatalf("files: %+v", out.Files)
 	}
+	if len(out.Unanalysed) != 3 || slices.ContainsFunc(out.Unanalysed, func(p string) bool { return !scans.CleanPath(p) }) {
+		t.Fatalf("unanalysed: %q", out.Unanalysed)
+	}
 	var sqli, nosem *scans.Finding
 	for i, f := range out.Findings {
 		if f.File == "app/js-sqli-string-building.js" && sqli == nil {

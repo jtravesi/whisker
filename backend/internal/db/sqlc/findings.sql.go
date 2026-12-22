@@ -29,7 +29,7 @@ func (q *Queries) CountScanFindings(ctx context.Context, arg CountScanFindingsPa
 }
 
 const getFinding = `-- name: GetFinding :one
-SELECT id, project_id, scan_id, scan_job_id, tool, tool_version, rule_id, title, description, cwe, owasp, confidence, cvss31_vector, cvss31_score, cvss40_vector, cvss40_score, file_path, start_line, start_col, end_line, end_col, snippet, created_at, category, cvss31_estimated, cvss40_estimated, package, installed_version, fixed_version, ecosystem, secret_type FROM findings WHERE project_id = $1 AND id = $2
+SELECT id, project_id, scan_id, scan_job_id, tool, tool_version, rule_id, title, description, cwe, owasp, confidence, cvss31_vector, cvss31_score, cvss40_vector, cvss40_score, file_path, start_line, start_col, end_line, end_col, snippet, created_at, category, cvss31_estimated, cvss40_estimated, package, installed_version, fixed_version, ecosystem, secret_type, fingerprint FROM findings WHERE project_id = $1 AND id = $2
 `
 
 type GetFindingParams struct {
@@ -72,6 +72,7 @@ func (q *Queries) GetFinding(ctx context.Context, arg GetFindingParams) (Finding
 		&i.FixedVersion,
 		&i.Ecosystem,
 		&i.SecretType,
+		&i.Fingerprint,
 	)
 	return i, err
 }
@@ -118,11 +119,12 @@ type InsertFindingsParams struct {
 	FixedVersion     *string
 	Ecosystem        *string
 	SecretType       *string
+	Fingerprint      []byte
 	CreatedAt        time.Time
 }
 
 const listScanFindings = `-- name: ListScanFindings :many
-SELECT id, project_id, scan_id, scan_job_id, tool, tool_version, rule_id, title, description, cwe, owasp, confidence, cvss31_vector, cvss31_score, cvss40_vector, cvss40_score, file_path, start_line, start_col, end_line, end_col, snippet, created_at, category, cvss31_estimated, cvss40_estimated, package, installed_version, fixed_version, ecosystem, secret_type FROM findings
+SELECT id, project_id, scan_id, scan_job_id, tool, tool_version, rule_id, title, description, cwe, owasp, confidence, cvss31_vector, cvss31_score, cvss40_vector, cvss40_score, file_path, start_line, start_col, end_line, end_col, snippet, created_at, category, cvss31_estimated, cvss40_estimated, package, installed_version, fixed_version, ecosystem, secret_type, fingerprint FROM findings
 WHERE project_id = $1 AND scan_id = $2
 ORDER BY CASE WHEN $3::bool THEN cvss31_score ELSE cvss40_score END DESC,
     file_path, start_line, start_col, package, rule_id, id
@@ -186,6 +188,7 @@ func (q *Queries) ListScanFindings(ctx context.Context, arg ListScanFindingsPara
 			&i.FixedVersion,
 			&i.Ecosystem,
 			&i.SecretType,
+			&i.Fingerprint,
 		); err != nil {
 			return nil, err
 		}

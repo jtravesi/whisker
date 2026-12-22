@@ -102,7 +102,7 @@ UPDATE code_uploads SET status = 'ready', extract_started_at = NULL,
     extracted_at = sqlc.arg(now)::timestamptz,
     extracted_files = @extracted_files, extracted_bytes = @extracted_bytes,
     skipped_symlinks = @skipped_symlinks, skipped_hardlinks = @skipped_hardlinks,
-    skipped_special = @skipped_special
+    skipped_special = @skipped_special, root_dir = sqlc.narg(root_dir)
 WHERE id = @id AND status = 'extracting' AND extract_started_at = sqlc.arg(started_at)::timestamptz;
 
 -- A rejected upload's files are deleted (F-003): the storage sweep removes

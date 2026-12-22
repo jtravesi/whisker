@@ -116,7 +116,7 @@ const createCodeUpload = `-- name: CreateCodeUpload :one
 
 INSERT INTO code_uploads (id, project_id, file_name, size_bytes, sha256, format, uploaded_by, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
-RETURNING id, project_id, file_name, size_bytes, sha256, format, status, reject_reason, uploaded_by, created_at, files_deleted_at, extract_attempts, extract_after, extract_started_at, extracted_at, extracted_files, extracted_bytes, skipped_symlinks, skipped_hardlinks, skipped_special, scan_launched_at
+RETURNING id, project_id, file_name, size_bytes, sha256, format, status, reject_reason, uploaded_by, created_at, files_deleted_at, extract_attempts, extract_after, extract_started_at, extracted_at, extracted_files, extracted_bytes, skipped_symlinks, skipped_hardlinks, skipped_special, scan_launched_at, root_dir
 `
 
 type CreateCodeUploadParams struct {
@@ -166,6 +166,7 @@ func (q *Queries) CreateCodeUpload(ctx context.Context, arg CreateCodeUploadPara
 		&i.SkippedHardlinks,
 		&i.SkippedSpecial,
 		&i.ScanLaunchedAt,
+		&i.RootDir,
 	)
 	return i, err
 }
@@ -286,7 +287,7 @@ func (q *Queries) DeleteUnusedCode(ctx context.Context, arg DeleteUnusedCodePara
 }
 
 const getCodeUpload = `-- name: GetCodeUpload :one
-SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, c.extract_attempts, c.extract_after, c.extract_started_at, c.extracted_at, c.extracted_files, c.extracted_bytes, c.skipped_symlinks, c.skipped_hardlinks, c.skipped_special, c.scan_launched_at, u.username AS uploaded_by_username
+SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, c.extract_attempts, c.extract_after, c.extract_started_at, c.extracted_at, c.extracted_files, c.extracted_bytes, c.skipped_symlinks, c.skipped_hardlinks, c.skipped_special, c.scan_launched_at, c.root_dir, u.username AS uploaded_by_username
 FROM code_uploads c
 JOIN users u ON u.id = c.uploaded_by
 WHERE c.project_id = $1 AND c.id = $2
@@ -327,13 +328,14 @@ func (q *Queries) GetCodeUpload(ctx context.Context, arg GetCodeUploadParams) (G
 		&i.CodeUpload.SkippedHardlinks,
 		&i.CodeUpload.SkippedSpecial,
 		&i.CodeUpload.ScanLaunchedAt,
+		&i.CodeUpload.RootDir,
 		&i.UploadedByUsername,
 	)
 	return i, err
 }
 
 const listCodeUploads = `-- name: ListCodeUploads :many
-SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, c.extract_attempts, c.extract_after, c.extract_started_at, c.extracted_at, c.extracted_files, c.extracted_bytes, c.skipped_symlinks, c.skipped_hardlinks, c.skipped_special, c.scan_launched_at, u.username AS uploaded_by_username
+SELECT c.id, c.project_id, c.file_name, c.size_bytes, c.sha256, c.format, c.status, c.reject_reason, c.uploaded_by, c.created_at, c.files_deleted_at, c.extract_attempts, c.extract_after, c.extract_started_at, c.extracted_at, c.extracted_files, c.extracted_bytes, c.skipped_symlinks, c.skipped_hardlinks, c.skipped_special, c.scan_launched_at, c.root_dir, u.username AS uploaded_by_username
 FROM code_uploads c
 JOIN users u ON u.id = c.uploaded_by
 WHERE c.project_id = $1
@@ -384,6 +386,7 @@ func (q *Queries) ListCodeUploads(ctx context.Context, arg ListCodeUploadsParams
 			&i.CodeUpload.SkippedHardlinks,
 			&i.CodeUpload.SkippedSpecial,
 			&i.CodeUpload.ScanLaunchedAt,
+			&i.CodeUpload.RootDir,
 			&i.UploadedByUsername,
 		); err != nil {
 			return nil, err
@@ -401,8 +404,8 @@ UPDATE code_uploads SET status = 'ready', extract_started_at = NULL,
     extracted_at = $1::timestamptz,
     extracted_files = $2, extracted_bytes = $3,
     skipped_symlinks = $4, skipped_hardlinks = $5,
-    skipped_special = $6
-WHERE id = $7 AND status = 'extracting' AND extract_started_at = $8::timestamptz
+    skipped_special = $6, root_dir = $7
+WHERE id = $8 AND status = 'extracting' AND extract_started_at = $9::timestamptz
 `
 
 type MarkExtractionReadyParams struct {
@@ -412,6 +415,7 @@ type MarkExtractionReadyParams struct {
 	SkippedSymlinks  *int32
 	SkippedHardlinks *int32
 	SkippedSpecial   *int32
+	RootDir          *string
 	ID               uuid.UUID
 	StartedAt        time.Time
 }
@@ -426,6 +430,7 @@ func (q *Queries) MarkExtractionReady(ctx context.Context, arg MarkExtractionRea
 		arg.SkippedSymlinks,
 		arg.SkippedHardlinks,
 		arg.SkippedSpecial,
+		arg.RootDir,
 		arg.ID,
 		arg.StartedAt,
 	)

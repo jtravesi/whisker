@@ -60,7 +60,7 @@ func NewMigrator(pool *pgxpool.Pool) (*Migrator, error) {
 		return nil, fmt.Errorf("create migration lock: %w", err)
 	}
 	provider, err := goose.NewProvider(goose.DialectPostgres, stdlib.OpenDBFromPool(pool), fsys,
-		goose.WithSessionLocker(locker))
+		goose.WithSessionLocker(locker), goose.WithGoMigrations(groupFindings()))
 	if err != nil {
 		return nil, fmt.Errorf("create migration provider: %w", err)
 	}
@@ -91,7 +91,12 @@ func (m *Migrator) Up(ctx context.Context, logger *slog.Logger) error {
 
 // Reset rolls back every migration. Used by tests only.
 func (m *Migrator) Reset(ctx context.Context) error {
-	if _, err := m.provider.DownTo(ctx, 0); err != nil {
+	return m.DownTo(ctx, 0)
+}
+
+// DownTo rolls back to a schema version. Used by tests only.
+func (m *Migrator) DownTo(ctx context.Context, version int64) error {
+	if _, err := m.provider.DownTo(ctx, version); err != nil {
 		return fmt.Errorf("roll back migrations: %w", err)
 	}
 	return nil

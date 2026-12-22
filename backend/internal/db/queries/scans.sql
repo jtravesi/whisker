@@ -89,8 +89,10 @@ RETURNING id;
 -- passed, or a running one whose lease expired (its worker stopped), of a
 -- scan still in progress whose code is extracted and present. The job and
 -- its scan are locked together; rows locked by others are skipped.
+-- A project's scans take turns per tool: a job waits while an older scan has
+-- one of the same tool to finish, so results arrive in scan order (F-011).
 -- name: FindScanJob :one
-SELECT j.id, j.scan_id, j.tool, s.project_id, s.upload_id
+SELECT j.id, j.scan_id, j.tool, s.project_id, s.upload_id, c.root_dir
 FROM scan_jobs j
 JOIN scans s ON s.id = j.scan_id
 JOIN code_uploads c ON c.id = s.upload_id
@@ -99,6 +101,13 @@ WHERE j.tool = ANY(@tools::text[])
   AND c.status = 'ready' AND c.files_deleted_at IS NULL
   AND ((j.status = 'queued' AND (j.run_after IS NULL OR j.run_after <= sqlc.arg(now)::timestamptz))
     OR (j.status = 'running' AND j.started_at < sqlc.arg(lease_expired_before)::timestamptz))
+  AND NOT EXISTS (
+    SELECT 1 FROM scans os
+    JOIN scan_jobs oj ON oj.scan_id = os.id
+    JOIN code_uploads oc ON oc.id = os.upload_id
+    WHERE os.project_id = s.project_id AND os.number < s.number AND os.status IN ('queued', 'running')
+      AND oj.tool = j.tool AND oj.status IN ('queued', 'running') AND oc.files_deleted_at IS NULL
+  )
 ORDER BY j.created_at, j.id
 LIMIT 1
 FOR UPDATE OF j, s SKIP LOCKED;

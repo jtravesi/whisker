@@ -308,7 +308,7 @@ func TestExtractTarGz(t *testing.T) {
 			t.Errorf("%s should not exist: %v", name, err)
 		}
 	}
-	want := Result{Files: 2, Dirs: 1, Bytes: int64(len("package main\n") + len("#!/bin/sh\n")), Skipped: Skipped{Symlinks: 1, Hardlinks: 1, Special: 3}}
+	want := Result{Files: 2, Dirs: 1, Bytes: int64(len("package main\n") + len("#!/bin/sh\n")), Skipped: Skipped{Symlinks: 1, Hardlinks: 1, Special: 3}, Root: "src"}
 	if res != want {
 		t.Errorf("result = %+v, want %+v", res, want)
 	}
@@ -629,5 +629,28 @@ func TestCountZipEntries(t *testing.T) {
 	// Not a zip at all: zero, and archive/zip rejects it.
 	if n := count([]byte("not a zip"), 10); n != 0 {
 		t.Errorf("garbage counted as %d", n)
+	}
+}
+
+func TestTopLevelFolder(t *testing.T) {
+	x := []byte("x")
+	for name, tc := range map[string]struct {
+		entries []zipEntry
+		want    string
+	}{
+		"one folder":         {[]zipEntry{{name: "shop-1.2/"}, {name: "shop-1.2/a.js", body: x}, {name: "shop-1.2/lib/b.js", body: x}}, "shop-1.2"},
+		"implied folder":     {[]zipEntry{{name: "./shop/a.js", body: x}}, "shop"},
+		"file beside it":     {[]zipEntry{{name: "shop/a.js", body: x}, {name: "README.md", body: x}}, ""},
+		"file first":         {[]zipEntry{{name: "README.md", body: x}, {name: "shop/a.js", body: x}}, ""},
+		"two folders":        {[]zipEntry{{name: "a/x.js", body: x}, {name: "b/x.js", body: x}, {name: "a/y.js", body: x}}, ""},
+		"empty other folder": {[]zipEntry{{name: "a/x.js", body: x}, {name: "b/"}}, ""},
+		"macOS metadata":     {[]zipEntry{{name: "shop/a.js", body: x}, {name: "__MACOSX/shop/._a.js", body: x}}, "shop"},
+		"hidden control":     {[]zipEntry{{name: "a\xc2\x85/caf\x82.js", body: x}}, ""},
+		"name not UTF-8":     {[]zipEntry{{name: "caf\x82/a.js", body: x}}, ""},
+	} {
+		res, _, err := run(t, buildZip(t, tc.entries...), FormatZip, testLimits)
+		if err != nil || res.Root != tc.want {
+			t.Errorf("%s: root %q, %v; want %q", name, res.Root, err, tc.want)
+		}
 	}
 }

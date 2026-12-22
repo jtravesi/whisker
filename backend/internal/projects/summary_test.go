@@ -49,11 +49,16 @@ func (f *fixture) scan(t *testing.T, project uuid.UUID, by auth.Principal, n int
 		t.Fatal(err)
 	}
 	for i, s := range fs {
-		_, err := pool.Exec(f.ctx, `INSERT INTO findings (project_id, scan_id, scan_job_id, category, tool, tool_version, rule_id,
+		_, err := pool.Exec(f.ctx, `WITH f AS (INSERT INTO findings (project_id, scan_id, scan_job_id, category, tool, tool_version, rule_id,
 				title, description, cwe, confidence, cvss31_vector, cvss31_score, cvss40_vector, cvss40_score,
-				file_path, start_line, start_col, end_line, end_col, snippet, created_at)
+				file_path, start_line, start_col, end_line, end_col, snippet, fingerprint, created_at)
 			VALUES ($1, $2, $3, 'sast', 'opengrep', '1.0', $4, 'T', '', '{89}', 'high', 'CVSS:3.1/AV:N', $5, 'CVSS:4.0/AV:N', $6,
-				'a.js', 1, 1, 1, 2, 'x', $7)`,
+				'a.js', 1, 1, 1, 2, 'x', sha256(convert_to($2::uuid::text || $4::text, 'UTF8')), $7)
+			RETURNING *)
+			INSERT INTO vulnerabilities (project_id, fingerprint, fingerprint_version, category, tool, file_path, status,
+				first_scan_id, last_scan_id, cvss31_score, cvss31_finding_id, cvss40_score, cvss40_finding_id, created_at, updated_at)
+			SELECT project_id, fingerprint, 1, category, tool, file_path, 'open',
+				scan_id, scan_id, cvss31_score, id, cvss40_score, id, created_at, created_at FROM f`,
 			project, scan, job, "rule-"+string(rune('a'+i)), s[0], s[1], created)
 		if err != nil {
 			t.Fatal(err)

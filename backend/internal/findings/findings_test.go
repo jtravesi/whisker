@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jtravesi/whisker/backend/internal/auth"
@@ -17,6 +18,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/findings"
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scans"
+	"github.com/jtravesi/whisker/backend/internal/vulns"
 )
 
 var testMeta = func() auth.RequestMeta {
@@ -116,16 +118,28 @@ func (f *fixture) scanWith(project uuid.UUID, by auth.Principal, rows ...row) uu
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	items := make([]vulns.Item, len(rows))
+	for i, r := range rows {
+		items[i] = vulns.Item{Category: "sast", RuleID: r.rule, File: r.file, Line: int(r.line), Col: 1, Snippet: "<b>x</b>"}
+	}
+	fingerprints := vulns.Fingerprints("", items)
 	params := make([]sqlc.InsertFindingsParams, len(rows))
 	for i, r := range rows {
 		params[i] = sqlc.InsertFindingsParams{
 			ProjectID: project, ScanID: s.ID, ScanJobID: jobs[0].ID, Tool: "opengrep", ToolVersion: "2.2.0",
 			RuleID: r.rule, Title: "Title " + r.rule, Description: "Desc", Cwe: []int32{89}, Owasp: new("A05:2025"),
 			Confidence: "medium", Cvss31Vector: "CVSS:3.1/AV:N", Cvss31Score: r.score31, Cvss40Vector: "CVSS:4.0/AV:N", Cvss40Score: r.score40,
-			FilePath: r.file, Category: "sast", StartLine: new(r.line), StartCol: new(int32(1)), EndLine: new(r.line), EndCol: new(int32(2)), Snippet: new("<b>x</b>"), CreatedAt: now,
+			FilePath: r.file, Category: "sast", StartLine: new(r.line), StartCol: new(int32(1)), EndLine: new(r.line), EndCol: new(int32(2)), Snippet: new("<b>x</b>"), Fingerprint: fingerprints[i], CreatedAt: now,
 		}
 	}
-	if _, err := f.q.InsertFindings(f.ctx, params); err != nil {
+	if err := pgx.BeginFunc(f.ctx, f.pool, func(tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		if _, err := q.InsertFindings(f.ctx, params); err != nil {
+			return err
+		}
+		_, err := vulns.Group(f.ctx, q, vulns.Job{ID: jobs[0].ID, ScanID: s.ID, ProjectID: project, Tool: "opengrep"}, now)
+		return err
+	}); err != nil {
 		f.t.Fatal(err)
 	}
 	list, err := f.q.ListScanFindings(f.ctx, sqlc.ListScanFindingsParams{ProjectID: project, ScanID: s.ID, Lim: 100})

@@ -47,6 +47,7 @@ type CodeUpload struct {
 	SkippedHardlinks *int32
 	SkippedSpecial   *int32
 	ScanLaunchedAt   *time.Time
+	RootDir          *string
 }
 
 type Finding struct {
@@ -81,6 +82,7 @@ type Finding struct {
 	FixedVersion     *string
 	Ecosystem        *string
 	SecretType       *string
+	Fingerprint      []byte
 }
 
 type Project struct {
@@ -166,7 +168,35 @@ type User struct {
 	MfaPendingAt       *time.Time
 }
 
+type Vulnerability struct {
+	ID                 uuid.UUID
+	ProjectID          uuid.UUID
+	Fingerprint        []byte
+	FingerprintVersion int16
+	Category           string
+	Tool               string
+	FilePath           string
+	Status             string
+	FirstScanID        uuid.UUID
+	LastScanID         uuid.UUID
+	Cvss31Score        float64
+	Cvss31FindingID    uuid.UUID
+	Cvss40Score        float64
+	Cvss40FindingID    uuid.UUID
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
 type VulnerabilityDb struct {
 	Singleton bool
 	UpdatedAt time.Time
+}
+
+type VulnerabilityEvent struct {
+	ID              uuid.UUID
+	VulnerabilityID uuid.UUID
+	ScanID          uuid.UUID
+	FromStatus      string
+	ToStatus        string
+	CreatedAt       time.Time
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/docker"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
+	"github.com/jtravesi/whisker/backend/internal/vulns"
 )
 
 const (
@@ -25,8 +26,8 @@ const (
 	leaseMargin = 5 * time.Minute
 	// outcomeTimeout bounds recording an outcome, even during shutdown.
 	outcomeTimeout = 10 * time.Second
-	// findingTimeout is the extra time per finding stored with an outcome
-	// (MaxFindings: 100 s more).
+	// findingTimeout is the extra time of a done job per finding it can
+	// store or fix (MaxFindings: 100 s more).
 	findingTimeout = 5 * time.Millisecond
 	// maxLoggedStderr bounds the tool's stderr relayed to the worker log.
 	maxLoggedStderr = 4 << 10
@@ -54,6 +55,8 @@ type ToolJob struct {
 	// elsewhere if the tool needs it. Every
 	// mount of a tool job is made read-only.
 	CodeVolume string
+	// RootDir is the archive's only top-level folder, or empty (F-011).
+	RootDir string
 	// StartedAt is the claim's token: outcomes are recorded only while
 	// the row still carries it.
 	StartedAt time.Time
@@ -122,6 +125,9 @@ type Outcome struct {
 	Findings []Finding
 	// Files is nil for tools that do not report what they scanned.
 	Files *Files
+	// Unanalysed are the files the tool skipped or failed on, relative to
+	// the code root: the job fixes no vulnerability in them (F-011).
+	Unanalysed []string
 	// Manifests and DatabaseUpdatedAt are set by dependency scans.
 	Manifests         *int
 	DatabaseUpdatedAt *time.Time
@@ -279,6 +285,9 @@ func (s *Scheduler) Claim(ctx context.Context) (ToolJob, bool, error) {
 		job = ToolJob{
 			ID: row.ID, ScanID: row.ScanID, ProjectID: row.ProjectID, UploadID: row.UploadID, Tool: row.Tool,
 			CodeVolume: docker.CodeVolumeName(row.UploadID), StartedAt: now,
+		}
+		if row.RootDir != nil {
+			job.RootDir = *row.RootDir
 		}
 		found = true
 		return nil
@@ -446,18 +455,21 @@ func (s *Scheduler) fail(ctx context.Context, log *slog.Logger, job ToolJob, rea
 // finish records the job's outcome while the claim holds and settles the
 // scan if this was its last job. The scan is locked first, so two jobs of
 // one scan finishing at once cannot both leave it running. A done job's
-// findings are stored in the same transaction: a job whose claim was
-// cancelled or taken over stores none.
+// findings are stored and grouped into the project's vulnerabilities in the
+// same transaction: a job whose claim was cancelled or taken over changes
+// nothing.
 func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, status string, reason *string, out *Outcome) {
 	timeout := outcomeTimeout
 	if out != nil {
-		timeout += time.Duration(len(out.Findings)) * findingTimeout
+		// Not by its own findings: it may fix as many as an older scan had.
+		timeout += MaxFindings * findingTimeout
 	}
 	octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	var recorded, settled bool
 	var findings *int32
 	var files Files
+	var changes vulns.Changes
 	if out != nil {
 		findings = new(int32(len(out.Findings))) //nolint:gosec // bounded by MaxFindings
 		if out.Files != nil {
@@ -493,6 +505,15 @@ func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, s
 				return err
 			}
 		}
+		if out != nil {
+			changes, err = vulns.Group(octx, q, vulns.Job{
+				ID: job.ID, ScanID: job.ScanID, ProjectID: job.ProjectID, Tool: job.Tool,
+				RootDir: job.RootDir, Unanalysed: out.Unanalysed,
+			}, now)
+			if err != nil {
+				return err
+			}
+		}
 		recorded = true
 		m, err := q.SettleScan(octx, sqlc.SettleScanParams{ID: job.ScanID, Now: now})
 		settled = m > 0
@@ -504,12 +525,24 @@ func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, s
 	case !recorded:
 		log.WarnContext(ctx, "scan job finished after its claim was cancelled or taken over")
 	default:
-		log.InfoContext(ctx, "scan job finished", "status", status, "reason", reason, "findings", findings, "scan_settled", settled)
+		log.InfoContext(ctx, "scan job finished", "status", status, "reason", reason, "findings", findings,
+			"vulnerabilities", changes.Found, "reopened", changes.Reopened, "fixed", changes.Fixed, "scan_settled", settled)
 	}
 }
 
 func findingRows(job ToolJob, fs []Finding, now time.Time) []sqlc.InsertFindingsParams {
 	rows := make([]sqlc.InsertFindingsParams, len(fs))
+	items := make([]vulns.Item, len(fs))
+	for i, f := range fs {
+		items[i] = vulns.Item{
+			Category: f.Category, RuleID: f.RuleID, File: f.File, Line: f.StartLine, Col: f.StartCol,
+			Snippet: f.Snippet, SecretType: f.SecretType,
+		}
+		if d := f.Dependency; d != nil {
+			items[i].Ecosystem, items[i].Package, items[i].InstalledVersion = d.Ecosystem, d.Package, d.InstalledVersion
+		}
+	}
+	fingerprints := vulns.Fingerprints(job.RootDir, items)
 	for i, f := range fs {
 		cwe := make([]int32, len(f.CWE))
 		for j, c := range f.CWE {
@@ -525,7 +558,7 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) []sqlc.InsertFindings
 			Cwe: cwe, Owasp: owasp, Confidence: f.Confidence,
 			Cvss31Vector: f.CVSS31Vector, Cvss31Score: f.CVSS31Score, Cvss31Estimated: f.CVSS31Estimated,
 			Cvss40Vector: f.CVSS40Vector, Cvss40Score: f.CVSS40Score, Cvss40Estimated: f.CVSS40Estimated,
-			FilePath: f.File, CreatedAt: now,
+			FilePath: f.File, Fingerprint: fingerprints[i], CreatedAt: now,
 		}
 		r := &rows[i]
 		if f.Category != CategorySCA {
