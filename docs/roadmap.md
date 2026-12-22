@@ -7,7 +7,7 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - No CI/CD before 1.0. Local `make check` is the quality gate.
 - A version is done when all its items meet their acceptance criteria and it is tagged `v0.x.0`.
 - **The web UI is designed with Claude Design from the start (F-016).** The tool must be usable from the browser from 0.1, since code is uploaded there.
-- Each version starts with a Claude Design iteration for the screens it adds; the handoff goes to `docs/ui/` before Claude Code implements those screens. Shared design tokens and components are defined in the first iteration and reused afterwards.
+- Each version starts with a Claude Design iteration for the screens it adds; the handoff goes to `docs/ui/` before Claude Code implements those screens. Shared design tokens and components are defined in the first iteration and reused afterwards. An iteration may design an area ahead of the versions that implement it, with each element tagged by the version it arrives in (iteration 1d: scans and findings through 1.0).
 
 ## Versions
 ### 0.1 · Foundations and SAST
@@ -18,6 +18,7 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [x] Claude Design iteration 1b: login states, MFA enrollment, password change, user menu, users admin (F-001, F-016)
 - [x] Local auth, Admin bootstrap, sessions, audit log (F-001)
 - [x] Claude Design iteration 1c: projects list states, project page, settings, members and dialogs (F-002, F-016)
+- [x] Claude Design iteration 1d: scans and findings through 1.0: new scan, scans, scan progress, dashboard, findings, finding detail with triage, CVSS editor, evidence, correlation and verification, report generation (F-004..F-016)
 - [x] Projects and per-project roles (F-001, F-002)
 - [x] Archive upload and the hardened extractor (F-003, SEC-13)
 - [x] Tool job runner via docker-socket-proxy, no-network SAST containers (SEC-10..12); archive extraction is its first sandboxed job (F-003)
@@ -27,7 +28,7 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [ ] Implement the iteration 1 screens in React
 
 ### 0.2 · Triage, scoring and dashboard
-- [ ] Claude Design iteration: dashboard, triage panel, CVSS editor, scan history
+- [x] Claude Design: dashboard, triage panel, CVSS editor, scan history (iteration 1d)
 - [ ] Fingerprints and deduplication across tools and scans
 - [ ] Triage: statuses, comments, history, editable report texts (F-012)
 - [ ] CVSS 3.1 and 4.0, per-project version, CAPEC (F-013)
@@ -43,13 +44,13 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [ ] Form, header/cookie, browser-based and recorded-script authentication, TOTP, login test, two test users (F-008)
 
 ### 0.5 · White box and first stack (JavaScript/TypeScript)
-- [ ] Claude Design iteration: correlated finding view (code ↔ HTTP side by side)
+- [x] Claude Design: correlated finding view, code ↔ HTTP side by side (iteration 1d)
 - [ ] Rule pack and route extraction for Express/Node (F-004)
 - [ ] Correlation SAST ↔ DAST (F-009)
 - [ ] Juice Shop benchmark with expected results
 
 ### 0.6 · Verification I
-- [ ] Claude Design iteration: verification verdicts, evidence and PoC views
+- [x] Claude Design: verification verdicts, evidence and PoC views (iteration 1d)
 - [ ] Verifier framework, evidence and PoC (F-015)
 - [ ] SQLi (sqlmap), XSS (headless browser), path traversal, open redirect, SSTI
 - [ ] Nuclei (F-010)
@@ -59,7 +60,8 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [ ] IDOR / broken access control with two users
 
 ### 0.8 · Reports
-- [ ] Claude Design iteration: report templates (executive and technical) and report generation screen
+- [x] Claude Design: report generation screen and generated reports list (iteration 1d)
+- [ ] Claude Design iteration: report templates (executive and technical)
 - [ ] Executive and technical reports, HTML and PDF, English and Spanish, branding (F-014)
 
 ### 0.9 · Remaining stacks

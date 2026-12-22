@@ -5,10 +5,10 @@ Designed with Claude Design. Claude Code implements the web UI **only** from wha
 ## Iteration 1 (version 0.1)
 | Screen | Source (authoritative) | Notes |
 |---|---|---|
-| Findings list | `source/Main.dc.html` | Severity summary, filters, findings table, pagination |
-| Finding detail | `source/FindingDetail.dc.html` | Taxonomy cards (CVSS, CWE, OWASP, CAPEC), data flow + code, editable report texts, triage, CVSS, history |
+| Findings list | `source/Main.dc.html` | Severity summary, filters, findings table, pagination. Superseded by iteration 1d (`source/Findings.dc.html`) |
+| Finding detail | `source/FindingDetailIter1.dc.html` | Taxonomy cards (CVSS, CWE, OWASP, CAPEC), data flow + code, editable report texts, triage, CVSS, history. Superseded by iteration 1d (`source/FindingDetail.dc.html`); renamed so 1d could use the name |
 | Projects | `source/Projects.dc.html` | Projects table with role, new project form (report language, CVSS version). Superseded by iteration 1c (`source/ProjectsStates.dc.html`) |
-| New scan and progress | `source/NewScan.dc.html` | Scan mode, archive upload, tools, live job progress, scan history |
+| New scan and progress | `source/NewScan.dc.html` | Scan mode, archive upload, tools, live job progress, scan history. Superseded by iteration 1d (`source/ScanNew.dc.html`, `source/ScanDetail.dc.html`, `source/Scans.dc.html`) |
 | Login | `source/Login.dc.html` | Username, password, TOTP code, lockout notice |
 | Design tokens | `source/Tokens.dc.html`, `tokens.json` | Periwinkle palette: dark (default) and light themes, severity colours, type |
 | Brand | `source/BrandFinal.dc.html`, `../brand/` | Logo (sitting kitten), wordmark, app icon, favicon |
@@ -102,6 +102,61 @@ Implementation notes for iteration 1c:
 - A URL for a project that does not exist, or that the user cannot see, shows the 1b error notice "This project does not exist, or you do not have access to it." (the API answers both the same way).
 - The Change role dialog shows a hint for each role; the design draws the Viewer one, and the Manager and Analyst hints follow the F-001 roles table.
 - Search results (Add member, First Manager) open as a popover over the content below the field.
+
+## Iteration 1d (versions 0.1 to 1.0, F-003 to F-016)
+Scans and findings, designed for the whole product up to 1.0 so later versions need no new design round for them. Reuses the iteration 1, 1b and 1c tokens, shell, tables, chips and dialogs. Each screen comes in dark and light (`*Light.dc.html`). Behaviour: `docs/specs.md`, F-003, F-004 and F-011 to F-015.
+
+| Screen | Source (authoritative) | Notes |
+|---|---|---|
+| New scan ★ | `source/ScanNew.dc.html` | The four modes with their inputs (archive upload, target, test users, login test chip, authorisation notice), tools per mode; upload states (uploading, extracting, ready, rejected with its reason, too large, network error) |
+| Scans ★ | `source/Scans.dc.html` | Project scan history and the global Scans page (Project column and filter, no New scan); status and failure reason chips; "Uploaded code" bar with Delete uploaded code for Managers |
+| Scan detail and progress ★ | `source/ScanDetail.dc.html` | Header, one card per tool job (queued, waiting for extraction, running with DAST phases, done with file counts, failed with reason and hint, cancelled), verification section, upload rejected, partial results, cancelled and code-deleted notices |
+| Scan dialogs | `source/ScanDialogs.dc.html` | Cancel scan, Delete uploaded code and its result notice |
+| Dashboard | `source/Dashboard.dc.html` | Global dashboard and the project Overview tab: open vulnerabilities by severity, OWASP category, tool, mode and status; recent scans |
+| Findings ★ | `source/Findings.dc.html` | Deduplicated vulnerabilities with severity summary, search, filters, verdict and status columns; the global Findings page; empty, running, no-findings and partial-results states |
+| Finding detail ★ | `source/FindingDetail.dc.html` | Taxonomy cards, a location variant per category (code with data flow, dependency, secret, HTTP evidence, correlated code ↔ HTTP), occurrences, report texts with edit and restore, triage, CVSS, verification with proof, history; Viewer read-only view |
+| Finding dialogs | `source/FindingDialogs.dc.html` | CVSS editor (metrics, live vector and score, mandatory justification), restore original text |
+| Reports | `source/Reports.dc.html` | Generate report dialog (type, format, scope filters, false positives excluded by default) and the sidebar Reports page with the generated reports |
+
+How to read the boards:
+- Orange dashed pills ("0.2", "0.6"...) mark the version an element arrives in. They are canvas notes, never part of the UI (inside tables they appear on the first row only). Untagged elements arrive in 0.1. The `annotation` colours they use are not in `tokens.json`.
+- Every ★ screen ends with a frame tagged "0.1 frame": what version 0.1 implements, with nothing from later versions. Implement 0.1 from those frames, and each later version by adding the elements tagged with it.
+
+Placement choices made by the design:
+- The project dashboard is a separate first tab, **Overview** (0.2). Findings stays the landing tab.
+- The reports list is the sidebar **Reports** page, with Project and Type filters. Generate report in the project header opens a dialog; Viewers and archived projects can generate too.
+- **Delete uploaded code** is a Managers-only bar at the bottom of the project Scans tab, also shown on archived projects (0.1).
+- The Scans tables merge Started and Duration into one column; the global Findings page merges status and verification into one column.
+- The triage panel changes status inline (status, optional comment, Save): there is no status-change dialog.
+- New scan in 0.1 has no mode selector: it opens on the source code panel.
+
+States the design describes instead of drawing them:
+- New scan, black box and gray box: the white box frame without the parts the mode doesn't use (black box: no source code and no test users; gray box: no source code). SAST only is the 0.1 frame.
+- Scan detail for black or gray box: only the ZAP and Nuclei cards, plus verification from 0.6.
+- Archived project, Findings and Finding detail: the archived notice at the top; triage, score and verification panels in the Viewer read-only view; Edit texts, Adjust vector and Verify hidden; Generate report stays.
+- Report generation failed: the 1b error notice "The report could not be generated. Try again."
+- Nothing to delete: the uploaded-code bar reads "No uploaded code" and its button is disabled.
+- Dependency with no fixed version: "Installed → fixed" shows "No fixed version yet".
+- Loading, server errors and long pagination: the 1b and 1c patterns.
+
+Tokens added to `tokens.json` (dark / light):
+| Token | Dark | Light | Used for |
+|---|---|---|---|
+| `severity.none` dot / bg / fg | `#8B96A5` / `#1C222B` / `#C2CAD5` | `#6B7280` / `#EEF1F5` / `#4B5563` | Severity None (CVSS 0.0); replaces iteration 1's "Info" label |
+| `status.light.false-positive` bg / fg | | `#F8E6E6` / `#8A2D2D` | Light False positive chip (dark already existed) |
+| `status.light.fixed` bg / fg | | `#D9F1F4` / `#0B5F6A` | Light Fixed chip (dark already existed) |
+| `code-bg` | `#0B0F14` | `#F4F5FA` | Code, request and response panels |
+| `code-highlight-bg` | `#2A2410` | `#FFF6D6` | Matched lines |
+| `code-highlight-border` | `#F2C94C` | `#C99A00` | Matched lines marker |
+| `code-line-number` | `#8590A0` | `#5C607A` | Line numbers |
+| `chart-track` | `#1E252F` | `#E6E7F2` | Bar backgrounds in the dashboard |
+
+The handoff names the triage status tokens `status-open`, `status-confirmed`...; they are the existing `status` group. Scan status and verdict chips reuse `chip-*`, `success-*`, `danger-*` and `violet-*`. The light sources use the same four off-palette values listed for iteration 1b; the existing tokens are kept.
+
+Notes for implementation, from comparing the 0.1 frames with what 0.1 stores:
+- Code snippets hold only the lines the tool matched (start to end line), not the surrounding lines the design shows. The code panel shows the stored lines, numbered from the start line, all highlighted.
+- The uploaded-code bar shows the number of archives, their total size and the retention days. The API does not return those as a summary yet; adding it is part of implementing the Scans tab.
+- Tool names, versions and rule IDs in the designs are illustrative (e.g. "Opengrep 1.9.2", `js.express.sqli.string-concat`); the app shows what the finding carries.
 
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
