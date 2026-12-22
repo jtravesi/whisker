@@ -1,0 +1,139 @@
+import { useState } from "react";
+import { useNavigate } from "react-router";
+
+import { api } from "../api/client.ts";
+import { Button, Notice } from "../components/ui.tsx";
+import { canAnalyse, errorCode, isArchived } from "../features/projects/format.ts";
+import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
+import { useProjectCode, useRefreshScans } from "../features/scans/api.ts";
+import {
+  isUsable,
+  MODE_SHORT,
+  scanErrorText,
+  TOOL_ORDER,
+  TOOLS,
+  type ScanTool,
+} from "../features/scans/format.ts";
+import s from "../features/scans/scans.module.css";
+import { UploadPanel, useUploadFlow } from "../features/scans/UploadPanel.tsx";
+
+/**
+ * New scan (design: ScanNew, 0.1 frame): the source code panel, the tools,
+ * and the launch bar. Analysts and above, on active projects.
+ */
+export function ScanNewPage() {
+  const { project, me } = useProjectContext();
+  if (isArchived(project)) {
+    return (
+      <Notice tone="error" icon="alert">
+        This project is archived. Restore it to launch scans.
+      </Notice>
+    );
+  }
+  if (!canAnalyse(project, me)) {
+    return (
+      <Notice tone="error" icon="alert">
+        Your role in this project does not allow launching scans. A Manager or Analyst can.
+      </Notice>
+    );
+  }
+  return <NewScanForm projectId={project.id} projectName={project.name} />;
+}
+
+function NewScanForm({ projectId, projectName }: { projectId: string; projectName: string }) {
+  const navigate = useNavigate();
+  const refresh = useRefreshScans(projectId);
+  const code = useProjectCode(projectId);
+  const maxBytes = code.data?.max_archive_bytes;
+  const flow = useUploadFlow(projectId, maxBytes);
+  const [tools, setTools] = useState<ScanTool[]>(TOOL_ORDER);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const upload = flow.upload;
+  const ready = upload !== null && isUsable(upload);
+  const extracting = upload?.status === "uploaded" || upload?.status === "extracting";
+
+  function toggle(tool: ScanTool, on: boolean) {
+    setTools((ts) => TOOL_ORDER.filter((t) => (t === tool ? on : ts.includes(t))));
+  }
+
+  async function launch() {
+    if (!upload) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { data, error: err } = await api.POST("/api/v1/projects/{projectId}/scans", {
+        params: { path: { projectId } },
+        body: { mode: "sast", upload_id: upload.id, tools },
+      });
+      if (data) {
+        void refresh();
+        void navigate(`/projects/${projectName}/scans/${data.id}`);
+        return;
+      }
+      setError(scanErrorText(errorCode(err), "The scan could not be launched. Try again."));
+    } catch {
+      setError("The scan could not be launched. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const summary = [
+    MODE_SHORT.sast,
+    `${tools.length} tool${tools.length === 1 ? "" : "s"}`,
+    ...(upload
+      ? [upload.file_name + (extracting ? " (still extracting, the scan waits)" : "")]
+      : []),
+  ].join(" · ");
+
+  return (
+    <>
+      <div className={s.newGrid}>
+        <UploadPanel flow={flow} maxBytes={maxBytes} />
+        <section className={s.section} aria-labelledby="tools-title">
+          <h2 id="tools-title" className={s.sectionTitle}>
+            Tools
+          </h2>
+          <div className={s.stack} role="group" aria-labelledby="tools-code">
+            <span id="tools-code" className={s.groupLabel}>
+              Code
+            </span>
+            {TOOL_ORDER.map((t) => (
+              <label key={t} className={s.toolOption}>
+                <input
+                  type="checkbox"
+                  checked={tools.includes(t)}
+                  onChange={(e) => toggle(t, e.target.checked)}
+                />
+                <span className={s.toolText}>
+                  <span className={s.toolName}>
+                    {TOOLS[t].name}{" "}
+                    <span className={s.toolKind}>· {TOOLS[t].kind.toLowerCase()}</span>
+                  </span>
+                  <span className={s.toolLine}>{TOOLS[t].line}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </section>
+      </div>
+      {error && (
+        <Notice tone="error" icon="alert">
+          {error}
+        </Notice>
+      )}
+      <div className={s.launchBar}>
+        <span className={s.launchText}>{summary}</span>
+        <Button
+          icon="play"
+          disabled={!ready || tools.length === 0 || busy}
+          onClick={() => void launch()}
+        >
+          Launch scan
+        </Button>
+      </div>
+    </>
+  );
+}

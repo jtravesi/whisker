@@ -23,6 +23,18 @@ export function setSession(token: string | null): void {
   hadSession = token !== null;
 }
 
+/** The session's CSRF token, for requests sent outside this client (uploads). */
+export function getCsrfToken(): string | null {
+  return csrfToken;
+}
+
+/** Reports a 401 from an authenticated request, wherever it was sent from. */
+export function reportUnauthorized(): void {
+  if (!hadSession) return;
+  setSession(null);
+  onSessionExpired?.();
+}
+
 /** Registers what to do when a signed-in session stops being valid. */
 export function setSessionExpiredHandler(handler: (() => void) | null): void {
   onSessionExpired = handler;
@@ -37,10 +49,7 @@ export const sessionMiddleware: Middleware = {
   },
   onResponse({ request, response }) {
     const isLogin = new URL(request.url).pathname === "/api/v1/auth/login";
-    if (response.status === 401 && !isLogin && hadSession) {
-      setSession(null);
-      onSessionExpired?.();
-    }
+    if (response.status === 401 && !isLogin) reportUnauthorized();
     return response;
   },
 };

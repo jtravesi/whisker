@@ -66,6 +66,10 @@ func (f *fakeUploads) DeleteProjectCode(context.Context, auth.Principal, uuid.UU
 	return uploads.DeletedCode{Deleted: 2, InUse: 1}, f.err
 }
 
+func (f *fakeUploads) CodeSummary(context.Context, auth.Principal, uuid.UUID) (uploads.CodeSummary, error) {
+	return uploads.CodeSummary{Archives: 6, Bytes: 1 << 30, RetentionDays: 30, MaxArchiveBytes: 500 << 20}, f.err
+}
+
 // countingReader counts the bytes read from it.
 type countingReader struct {
 	r io.Reader
@@ -224,6 +228,20 @@ func TestDeleteProjectCodeShape(t *testing.T) {
 	var list CodeUploadList
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || list.Total != 1 || len(list.Uploads) != 1 {
 		t.Errorf("list: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestProjectCodeShape(t *testing.T) {
+	w := newProjectWorld(t)
+	rec := serve(w.h, http.MethodGet, "/api/v1/projects/"+w.project.String()+"/code", "", w.as("viewer")...)
+	var out ProjectCode
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil ||
+		out != (ProjectCode{Archives: 6, Bytes: 1 << 30, RetentionDays: 30, MaxArchiveBytes: 500 << 20}) {
+		t.Errorf("code: %d %s", rec.Code, rec.Body)
+	}
+	w.fu.err = projects.ErrNotFound
+	if rec := serve(w.h, http.MethodGet, "/api/v1/projects/"+w.project.String()+"/code", "", w.as("viewer")...); rec.Code != 404 {
+		t.Errorf("unknown project: %d", rec.Code)
 	}
 }
 

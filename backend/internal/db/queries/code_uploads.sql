@@ -21,6 +21,12 @@ WHERE c.project_id = @project_id
 ORDER BY c.created_at DESC, c.id
 LIMIT @lim OFFSET @off;
 
+-- Uploads whose files are still stored, and their total archive size.
+-- name: StoredCodeSummary :one
+SELECT count(*)::bigint AS archives, coalesce(sum(size_bytes), 0)::bigint AS bytes
+FROM code_uploads
+WHERE project_id = @project_id AND files_deleted_at IS NULL;
+
 -- name: CountCodeUploads :one
 SELECT count(*) FROM code_uploads WHERE project_id = @project_id;
 

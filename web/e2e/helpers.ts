@@ -2,7 +2,7 @@
 // throwaway stack (make e2e), so the bootstrap admin's current password and
 // authenticator live here: self-service.spec.ts sets them up and
 // users-admin.spec.ts reuses them.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 
 import { stepAt, totp } from "./totp.ts";
 
@@ -60,4 +60,38 @@ export async function signIn(page: Page, username: string, password: string, app
 
 export function secretFrom(text: string | null): string {
   return (text ?? "").replace(/\s/g, "");
+}
+
+/** A page in its own browser context: one per person. */
+export async function newPage(browser: Browser): Promise<Page> {
+  return (await browser.newContext({ baseURL: "http://localhost:8080" })).newPage();
+}
+
+/** An admin creates a user through the API; returns the temporary password. */
+export async function createUser(
+  adminPage: Page,
+  username: string,
+  displayName: string,
+): Promise<string> {
+  const me = (await (await adminPage.request.get("/api/v1/auth/me")).json()) as {
+    csrf_token: string;
+  };
+  const res = await adminPage.request.post("/api/v1/users", {
+    headers: { "X-CSRF-Token": me.csrf_token },
+    data: { username, display_name: displayName, global_role: "user" },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  return ((await res.json()) as { temporary_password: string }).temporary_password;
+}
+
+/** First sign-in: the temporary password is replaced, then the app opens. */
+export async function firstSignIn(page: Page, username: string, temporary: string) {
+  await signIn(page, username, temporary);
+  await expect(page).toHaveURL(/\/setup\/password$/);
+  const password = `${username} has a long password`;
+  await page.getByLabel("Temporary password").fill(temporary);
+  await page.getByLabel("New password", { exact: true }).fill(password);
+  await page.getByLabel("Confirm new password").fill(password);
+  await page.getByRole("button", { name: "Change password and continue" }).click();
+  await expect(page).toHaveURL(/\/projects$/);
 }

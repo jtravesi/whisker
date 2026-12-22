@@ -117,6 +117,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	projectSvc := projects.NewService(pool)
 	uploadSvc, err := uploads.NewService(pool, uploads.Config{
 		Dir: cfg.Uploads.Dir, MaxArchiveBytes: cfg.Uploads.MaxArchiveBytes, MaxConcurrent: cfg.Uploads.MaxConcurrent,
+		CodeRetention: cfg.Uploads.CodeRetention,
 	})
 	if err != nil {
 		return err

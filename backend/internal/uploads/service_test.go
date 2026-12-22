@@ -521,6 +521,38 @@ func TestDeleteProjectCode(t *testing.T) {
 	}
 }
 
+func TestCodeSummary(t *testing.T) {
+	f := newFixture(t)
+	want := CodeSummary{RetentionDays: int(testRetention / (24 * time.Hour)), MaxArchiveBytes: testLimit}
+	if got, err := f.svc.CodeSummary(f.ctx, f.viewer, f.project); err != nil || got != want {
+		t.Fatalf("empty project = %+v, %v", got, err)
+	}
+	a := f.upload(t, f.analyst, zipBytes(t))
+	b := f.upload(t, f.analyst, zipBytes(t))
+	gone := f.upload(t, f.analyst, zipBytes(t))
+	other := f.newProject(t, "other")
+	if _, err := f.svc.Create(f.ctx, f.analyst, other, "x.zip", -1, bytes.NewReader(zipBytes(t)), testMeta); err != nil {
+		t.Fatal(err)
+	}
+	// Code deleted (by a Manager, retention or a rejection) is not counted.
+	if _, err := f.pool.Exec(f.ctx, `UPDATE code_uploads SET files_deleted_at = now() WHERE id = $1`, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	want.Archives, want.Bytes = 2, a.Size+b.Size
+	if got, err := f.svc.CodeSummary(f.ctx, f.viewer, f.project); err != nil || got != want {
+		t.Errorf("summary = %+v, %v; want %+v", got, err, want)
+	}
+	// Archived projects too.
+	if _, err := f.projects.SetArchived(f.ctx, f.manager, f.project, true, testMeta); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.svc.CodeSummary(f.ctx, f.viewer, f.project); err != nil || got != want {
+		t.Errorf("archived = %+v, %v", got, err)
+	}
+	_, err := f.svc.CodeSummary(f.ctx, f.outsider, f.project)
+	wantErr(t, "outsider", err, projects.ErrNotFound)
+}
+
 // scan launches a scan on the upload, as scans.Service does, and returns
 // its id.
 func (f *fixture) scan(t *testing.T, upload uuid.UUID, number int32) uuid.UUID {

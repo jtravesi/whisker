@@ -9,6 +9,9 @@ import { LoginPage } from "./pages/LoginPage.tsx";
 import { ProjectMembersPage } from "./pages/ProjectMembersPage.tsx";
 import { ProjectSettingsPage } from "./pages/ProjectSettingsPage.tsx";
 import { ProjectsPage } from "./pages/ProjectsPage.tsx";
+import { ScanDetailPage } from "./pages/ScanDetailPage.tsx";
+import { ScanNewPage } from "./pages/ScanNewPage.tsx";
+import { ScansPage } from "./pages/ScansPage.tsx";
 import { SetupMfaPage, SetupPasswordPage } from "./pages/SetupPages.tsx";
 import { UsersPage } from "./pages/UsersPage.tsx";
 import { homeFor, useCurrentUser, type CurrentUser } from "./session/session.ts";
@@ -66,6 +69,10 @@ export const routes: RouteObject[] = [
         element: <Guard access="full" render={(u) => <ProjectLayout me={u} />} />,
         children: [
           { index: true, element: <Navigate to="members" replace /> },
+          { path: "scans", element: <ScansPage /> },
+          // The scan id, not its number, is in the URL: the API looks scans up by id.
+          { path: "scans/new", element: <ScanNewPage /> },
+          { path: "scans/:scanId", element: <ScanDetailPage /> },
           { path: "members", element: <ProjectMembersPage /> },
           { path: "settings", element: <ProjectSettingsPage /> },
         ],

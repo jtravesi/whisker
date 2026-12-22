@@ -150,15 +150,15 @@ An open source **aggregator of security tools** for web applications. It runs SA
 **Scans and retention (SEC-43)**
 - Each scan uses one ready upload. A re-scan needs a new upload. Uploads that no scan has used within 24 hours are deleted.
 - The archive and its extracted files are deleted a configurable number of days (default 30) after the last scan that used them finishes. Findings, the code snippets stored with them, triage and reports are kept. A scan whose code was deleted says so.
-- A Manager can delete all of a project's uploaded code at any time, except uploads that a running scan is using. Deleting a project deletes its uploads.
+- A Manager can delete all of a project's uploaded code at any time, from the project's Scans tab, except uploads that a running scan is using. Deleting a project deletes its uploads.
 
 **Audit log (SEC-60, SEC-61)**
 - Audited events: code uploaded (file name, size, SHA-256), upload rejected (reason), and code deleted (by a Manager, or by retention). Each entry records the project ID. File contents are never logged.
 
 **API**
-- Upload an archive, get an upload's status, list a project's uploads, and delete a project's uploaded code. Uploads are project-scoped: `analyst` to upload, `viewer` to read, `manager` to delete (SEC-30, SEC-31).
+- Upload an archive, get an upload's status, list a project's uploads, see how much code the project keeps (archives, total size, retention days and the archive size limit), and delete a project's uploaded code. Uploads are project-scoped: `analyst` to upload, `viewer` to read, `manager` to delete (SEC-30, SEC-31).
 
-**Out of scope for 0.1:** Git repositories (SEC-14), other archive formats (`.tar`, `.tar.bz2`, `.tar.xz`, `.7z`, `.rar`), single-file uploads, browsing uploaded code in the UI. The UI for deleting a project's code needs a design iteration; until then it is API only.
+**Out of scope for 0.1:** Git repositories (SEC-14), other archive formats (`.tar`, `.tar.bz2`, `.tar.xz`, `.7z`, `.rar`), single-file uploads, browsing uploaded code in the UI.
 
 ### F-004 SAST: code analysis
 - Opengrep with project-maintained rule packs, plus optional user rule packs (after 0.1).

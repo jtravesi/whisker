@@ -89,6 +89,29 @@ const paths = {
   refresh: (
     <path d="M20 11a8 8 0 00-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0014.3 4.9L20 16M20 20v-4h-4" />
   ),
+  upload: (
+    <>
+      <path d="M12 16V4M7 9l5-5 5 5" />
+      <path d="M4 16v4h16v-4" />
+    </>
+  ),
+  file: (
+    <>
+      <path d="M14 3H6v18h12V7z" />
+      <path d="M14 3v4h4" />
+    </>
+  ),
+  archive: (
+    <>
+      <rect x="3" y="4" width="18" height="5" rx="1" />
+      <path d="M5 9v11h14V9M10 13h4" />
+    </>
+  ),
+  trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
+  play: <path d="M7 4l13 8-13 8z" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="1.5" />,
+  arrowRight: <path d="M5 12h14M13 6l6 6-6 6" />,
+  running: <path d="M12 3a9 9 0 109 9" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;

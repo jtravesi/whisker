@@ -867,6 +867,31 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/v1/projects/{projectId}/code:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: getProjectCode
+      summary: How much uploaded code the project keeps, and the upload limits
+      description: >
+        Counts the uploads whose files are still stored (not deleted by a Manager, by
+        retention or because the upload was rejected). Allowed on archived projects too.
+      security:
+        - sessionCookie: ["project:viewer"]
+      responses:
+        "200":
+          description: The project's stored code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectCode"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/projects/{projectId}/scans:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -1587,6 +1612,27 @@ components:
           type: integer
           format: int64
           description: Uploads whose code was kept because a queued or running scan uses it
+
+    ProjectCode:
+      type: object
+      required: [archives, bytes, retention_days, max_archive_bytes]
+      properties:
+        archives:
+          type: integer
+          format: int64
+          description: Uploads whose files are still stored
+        bytes:
+          type: integer
+          format: int64
+          description: Total size of those archives
+        retention_days:
+          type: integer
+          format: int32
+          description: Days the code a scan used is kept after the scan finishes (SEC-43)
+        max_archive_bytes:
+          type: integer
+          format: int64
+          description: Largest archive an upload accepts
 
     ScanTool:
       type: string

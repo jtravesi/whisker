@@ -21,6 +21,7 @@ type UploadService interface {
 	List(ctx context.Context, p auth.Principal, projectID uuid.UUID, limit, offset int32) ([]uploads.Upload, int64, error)
 	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (uploads.Upload, error)
 	DeleteProjectCode(ctx context.Context, p auth.Principal, projectID uuid.UUID, meta auth.RequestMeta) (uploads.DeletedCode, error)
+	CodeSummary(ctx context.Context, p auth.Principal, projectID uuid.UUID) (uploads.CodeSummary, error)
 }
 
 // uploadErrorResponse implements the response interfaces of every upload
@@ -44,6 +45,9 @@ func (e uploadErrorResponse) VisitGetCodeUploadResponse(w http.ResponseWriter) e
 	return e.visit(w)
 }
 func (e uploadErrorResponse) VisitDeleteProjectCodeResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e uploadErrorResponse) VisitGetProjectCodeResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
 
@@ -169,4 +173,23 @@ func (s *Server) DeleteProjectCode(ctx context.Context, req DeleteProjectCodeReq
 		return nil, err
 	}
 	return DeleteProjectCode200JSONResponse{Deleted: n.Deleted, InUse: n.InUse}, nil
+}
+
+// GetProjectCode reports the project's stored code and the upload limits.
+func (s *Server) GetProjectCode(ctx context.Context, req GetProjectCodeRequestObject) (GetProjectCodeResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.uploads.CodeSummary(ctx, p, req.ProjectId)
+	if r, ok := uploadError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return GetProjectCode200JSONResponse{
+		Archives: c.Archives, Bytes: c.Bytes,
+		RetentionDays: int32(c.RetentionDays), MaxArchiveBytes: c.MaxArchiveBytes, //nolint:gosec // CODE_RETENTION_DAYS is at most 3650
+	}, nil
 }

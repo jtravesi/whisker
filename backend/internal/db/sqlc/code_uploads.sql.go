@@ -492,3 +492,22 @@ func (q *Queries) RetryExtraction(ctx context.Context, arg RetryExtractionParams
 	}
 	return result.RowsAffected(), nil
 }
+
+const storedCodeSummary = `-- name: StoredCodeSummary :one
+SELECT count(*)::bigint AS archives, coalesce(sum(size_bytes), 0)::bigint AS bytes
+FROM code_uploads
+WHERE project_id = $1 AND files_deleted_at IS NULL
+`
+
+type StoredCodeSummaryRow struct {
+	Archives int64
+	Bytes    int64
+}
+
+// Uploads whose files are still stored, and their total archive size.
+func (q *Queries) StoredCodeSummary(ctx context.Context, projectID uuid.UUID) (StoredCodeSummaryRow, error) {
+	row := q.db.QueryRow(ctx, storedCodeSummary, projectID)
+	var i StoredCodeSummaryRow
+	err := row.Scan(&i.Archives, &i.Bytes)
+	return i, err
+}

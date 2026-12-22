@@ -503,6 +503,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * How much uploaded code the project keeps, and the upload limits
+         * @description Counts the uploads whose files are still stored (not deleted by a Manager, by retention or because the upload was rejected). Allowed on archived projects too.
+         */
+        get: operations["getProjectCode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/scans": {
         parameters: {
             query?: never;
@@ -901,6 +923,28 @@ export interface components {
              * @description Uploads whose code was kept because a queued or running scan uses it
              */
             in_use: number;
+        };
+        ProjectCode: {
+            /**
+             * Format: int64
+             * @description Uploads whose files are still stored
+             */
+            archives: number;
+            /**
+             * Format: int64
+             * @description Total size of those archives
+             */
+            bytes: number;
+            /**
+             * Format: int32
+             * @description Days the code a scan used is kept after the scan finishes (SEC-43)
+             */
+            retention_days: number;
+            /**
+             * Format: int64
+             * @description Largest archive an upload accepts
+             */
+            max_archive_bytes: number;
         };
         /**
          * @description A tool a scan can run. A tool the server does not offer yet is refused with `tool_unavailable`.
@@ -1978,6 +2022,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodeUpload"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getProjectCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's stored code */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectCode"];
                 };
             };
             401: components["responses"]["Unauthorized"];

@@ -1,6 +1,6 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-import { admin, Authenticator, secretFrom, shot, signIn, watchCsp } from "./helpers.ts";
+import { admin, Authenticator, newPage, secretFrom, shot, signIn, watchCsp } from "./helpers.ts";
 
 // Runs after self-service.spec.ts (alphabetical order, one worker, one
 // stack): the bootstrap admin already has MFA. The admin manages "marta",
@@ -12,10 +12,6 @@ let adminPage: Page;
 let martaPage: Page;
 let martaPassword = "";
 const martaApp = new Authenticator();
-
-async function newPage(browser: Browser): Promise<Page> {
-  return (await browser.newContext({ baseURL: "http://localhost:8080" })).newPage();
-}
 
 async function rowMenu(name: string) {
   await adminPage.getByRole("button", { name: `Actions for ${name}` }).click();
