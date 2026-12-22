@@ -4,10 +4,13 @@ import { Link } from "react-router";
 import { Icon } from "../components/icons.tsx";
 import { Button, Chip, Notice, SrOnly } from "../components/ui.tsx";
 import { useProjects, type Status } from "../features/projects/api.ts";
-import { isArchived, type Project } from "../features/projects/format.ts";
+import f from "../features/findings/findings.module.css";
+import { SeverityCounts } from "../features/findings/parts.tsx";
+import { formatDate, isArchived, type Project } from "../features/projects/format.ts";
 import { NewProjectForm } from "../features/projects/NewProjectForm.tsx";
 import { RoleChip, Select } from "../features/projects/parts.tsx";
 import p from "../features/projects/projects.module.css";
+import { MODE_LABELS } from "../features/scans/format.ts";
 import a from "../features/users/admin.module.css";
 import type { CurrentUser } from "../session/session.ts";
 
@@ -163,13 +166,23 @@ function ProjectRow({ project: pr }: { project: Project }) {
           {pr.description && <span className={p.sub}>{pr.description}</span>}
         </span>
       </th>
-      {/* Scans and findings arrive with F-004: every project shows the
-          designed empty values until then. */}
       <td>
-        <span className={p.muted}>No scans yet</span>
+        {pr.last_scan ? (
+          <span className={f.lastScan}>
+            <span>{formatDate(pr.last_scan.created_at)}</span>
+            <span className={p.sub}>{MODE_LABELS[pr.last_scan.mode]}</span>
+          </span>
+        ) : (
+          <span className={p.muted}>No scans yet</span>
+        )}
       </td>
       <td>
-        <span className={p.muted}>No findings</span>
+        {/* The newest finished scan's findings (F-002). */}
+        {pr.open_findings ? (
+          <SeverityCounts counts={pr.open_findings} />
+        ) : (
+          <span className={p.muted}>No findings</span>
+        )}
       </td>
       <td>{pr.member_count}</td>
       <td>

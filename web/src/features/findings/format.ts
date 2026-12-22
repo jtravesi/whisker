@@ -1,0 +1,104 @@
+// Types, labels and formatting shared by the findings screens (designs:
+// Findings and FindingDetail, 0.1 frames; ProjectsStates). Behaviour:
+// docs/specs.md, F-004 and F-013. Every text here comes from a scanner or
+// the scanned code: it is rendered as text, never as HTML (SEC-16).
+
+import type { components } from "../../api/schema.gen.ts";
+import type { CvssVersion, Project } from "../projects/format.ts";
+import { TOOLS, type ScanTool } from "../scans/format.ts";
+
+export type Finding = components["schemas"]["Finding"];
+export type Severity = components["schemas"]["Severity"];
+export type Confidence = components["schemas"]["Confidence"];
+export type OpenFindings = components["schemas"]["ProjectOpenFindings"];
+
+export const PAGE_SIZE = 50;
+
+export const SEVERITY_LABELS: Record<Severity, string> = {
+  critical: "Critical",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+  none: "None",
+};
+
+/** The projects list counts, most severe first (design: ProjectsStates). */
+export const COUNTED: { key: "critical" | "high" | "medium" | "low"; letter: string }[] = [
+  { key: "critical", letter: "C" },
+  { key: "high", letter: "H" },
+  { key: "medium", letter: "M" },
+  { key: "low", letter: "L" },
+];
+
+export const CONFIDENCE_LABELS: Record<Confidence, string> = {
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+};
+
+/** "SAST · Opengrep": the tool's category and name. */
+export const TOOL_CATEGORY: Record<ScanTool, string> = { opengrep: "SAST" };
+
+export function toolLine(f: Pick<Finding, "tool">): string {
+  return `${TOOL_CATEGORY[f.tool]} · ${TOOLS[f.tool].name}`;
+}
+
+export function cweLabel(id: number): string {
+  return `CWE-${id}`;
+}
+
+/** "A05" from "A05:2025". */
+export function owaspCode(id: string): string {
+  return id.split(":")[0] ?? id;
+}
+
+/** "A05 Injection" (design: Findings, CWE / OWASP column). */
+export function owaspShort(owasp: NonNullable<Finding["owasp"]>): string {
+  return `${owaspCode(owasp.id)} ${owasp.name}`.trim();
+}
+
+/** "src/routes/products.js:42". */
+export function locationText(f: Pick<Finding, "location">): string {
+  return `${f.location.file}:${f.location.start_line}`;
+}
+
+/** "line 42 · columns 15–72", or "lines 42–45" (design: FindingDetail). */
+export function linesText(l: Finding["location"]): string {
+  if (l.start_line !== l.end_line) return `lines ${l.start_line}–${l.end_line}`;
+  if (l.start_column === l.end_column) return `line ${l.start_line} · column ${l.start_column}`;
+  return `line ${l.start_line} · columns ${l.start_column}–${l.end_column}`;
+}
+
+export interface ShownScore {
+  version: CvssVersion;
+  vector: string;
+  score: number;
+}
+
+/** The score in the project's CVSS version, and the other one. */
+export function scores(f: Pick<Finding, "cvss">, version: Project["cvss_version"]) {
+  const v31: ShownScore = { version: "3.1", ...f.cvss.v3_1 };
+  const v40: ShownScore = { version: "4.0", ...f.cvss.v4_0 };
+  return version === "3.1" ? { shown: v31, other: v40 } : { shown: v40, other: v31 };
+}
+
+/** CVSS scores always have one decimal: "9.0", not "9". */
+export function formatScore(score: number): string {
+  return score.toFixed(1);
+}
+
+/** The rating of a score, as the API computes severity (findings.Rating). */
+export function rating(score: number): Severity {
+  if (score >= 9) return "critical";
+  if (score >= 7) return "high";
+  if (score >= 4) return "medium";
+  if (score > 0) return "low";
+  return "none";
+}
+
+/** The snippet's lines, numbered from the finding's first line. */
+export function snippetLines(l: Finding["location"]): { n: number; text: string }[] {
+  const text = l.snippet.replace(/\r?\n$/, "");
+  if (!text) return [];
+  return text.split(/\r?\n/).map((line, i) => ({ n: l.start_line + i, text: line }));
+}

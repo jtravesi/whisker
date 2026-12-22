@@ -94,7 +94,7 @@ Tokens: no new colour roles.
 - Severity counts in the projects table show a letter and the count (C 3, H 11…) with an accessible label, so severity is not conveyed by colour alone. This replaces the colour-only boxes of iteration 1.
 
 Implementation notes for iteration 1c:
-- The project page shows only the tabs whose features exist: **Members** and **Settings**. Members is the landing tab (`/projects/<name>` opens `/projects/<name>/members`) until Findings exists; Findings and Scans, and the New scan and Generate report buttons, arrive with their features (F-004 onwards). The projects list keeps the designed "No scans yet" and "No findings" values until then.
+- The project page shows only the tabs whose features exist. Since 0.1's findings screens these are **Findings** (the landing tab), **Scans**, **Members** and **Settings**; Generate report arrives with its feature.
 - The projects list is the home page after sign-in, for every role, until the Dashboard exists. Its footer reads "N active projects" (or archived, or all), without "Click a project name to open its Findings."
 - An archived project's Settings tab shows the read-only values to Managers and admins too, above the danger zone (Restore, Delete): the API refuses edits to archived projects.
 - "Created … by" shows the creator's username: the API returns a user reference without the display name.
@@ -159,7 +159,7 @@ Notes for implementation, from comparing the 0.1 frames with what 0.1 stores:
 - Tool names, versions and rule IDs in the designs are illustrative (e.g. "Opengrep 1.9.2", `js.express.sqli.string-concat`); the app shows what the finding carries.
 
 Implementation notes for the 0.1 scan screens (New scan, Scans, Scan detail, scan dialogs):
-- The project tabs are **Scans**, **Members** and **Settings** until Findings exists; Members stays the landing tab until then. New scan and a scan's detail page have no tabs and no header buttons, as in their 0.1 frames. The header's New scan button shows on the tabs, for Analysts and above on active projects.
+- New scan and a scan's detail page have no tabs and no header buttons, as in their 0.1 frames. The header's New scan button shows on the tabs, for Analysts and above on active projects.
 - A scan's URL holds its id (`/projects/<name>/scans/<id>`), not its number: the API looks scans up by id. The breadcrumb shows the number ("Scans / #13").
 - New scan offers the tools the API accepts (the `ScanTool` enum): Opengrep in 0.1. Trivy and the others appear with their versions. A tool's line under its name is the design's for that tool.
 - Users are shown by username, with initials from it: scans return a user reference without the display name (as "Created … by", iteration 1c).
@@ -170,6 +170,16 @@ Implementation notes for the 0.1 scan screens (New scan, Scans, Scan detail, sca
 - Running chips, spinners and the job card's indeterminate bar animate; they stay still with `prefers-reduced-motion`.
 - Screens poll while something is in progress: the Scans list every 5 s while a listed scan is queued or running, a scan every 3 s until it finishes, an upload every 2 s while it is being extracted.
 - The global Scans and Findings pages (sidebar) are not in 0.1: the API has no cross-project lists yet.
+
+Implementation notes for the 0.1 findings screens (Findings tab, Finding detail, projects list):
+- The project opens on **Findings** (`/projects/<name>` opens `/projects/<name>/findings`). Creating a project still opens its Members tab, to add the team.
+- The Findings tab shows the newest finished scan (done, failed or cancelled) unless `?scan=<id>` names another. The selector lists the finished scans of the newest page of scans (50); a scan reached through a link stays selectable even when it is older or still running. Scan detail has the designed **View findings** button, which opens `findings?scan=<id>`. A link to a scan that does not exist (or cannot be loaded) shows the 1b error notice with "Show the latest scan", never another scan's findings.
+- States the design describes but does not draw: a project whose only scans are queued or running shows the neutral notice "Scan #1 is running. Its findings appear here when it finishes. View progress" (or "queued"), and so does a running scan opened through View findings. A cancelled scan gets the neutral notice "Scan #12 was cancelled. Showing findings from the tools that finished."; a rejected upload "Scan #12 failed: the upload was rejected. No tool ran." The failed notice names each failed tool with its reason ("Opengrep timed out", "ran out of memory", "exited with an error", "produced too much output").
+- "Done with no findings" counts the files of the tools that finished; the "N files were skipped" sentence is left out when none were.
+- The CVSS column is headed with the project's version ("CVSS 4.0" or "CVSS 3.1"). There is no "est." tag: 0.1 rules carry vectors for both versions, so no score is estimated.
+- A finding with several CWE IDs lists them all, comma-separated in the table and one per line in the CWE card. A finding without an OWASP category shows "Not mapped".
+- The finding page's title is the page's second heading (the project name is the first), as on Scan detail. Copy path says "Copied" for two seconds; where the browser offers no clipboard (plain HTTP outside localhost) it says "Copy failed".
+- The projects list's Last scan cell shows the newest scan's date and mode; Open findings counts the newest finished scan (see F-002), zeros included.
 
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.

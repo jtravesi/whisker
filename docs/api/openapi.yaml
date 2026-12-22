@@ -1387,6 +1387,56 @@ components:
           format: int64
         my_role:
           $ref: "#/components/schemas/EffectiveProjectRole"
+        last_scan:
+          $ref: "#/components/schemas/ProjectLastScan"
+        open_findings:
+          $ref: "#/components/schemas/ProjectOpenFindings"
+
+    ProjectLastScan:
+      type: object
+      description: The project's newest scan, whatever its status. Absent when it has none.
+      required: [id, number, mode, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: integer
+          format: int64
+        mode:
+          $ref: "#/components/schemas/ScanMode"
+        status:
+          $ref: "#/components/schemas/ScanStatus"
+        created_at:
+          type: string
+          format: date-time
+
+    ProjectOpenFindings:
+      type: object
+      description: >-
+        Findings of the project's newest finished scan (done, failed or cancelled) by severity,
+        rated in the project's CVSS version. Findings rated None are not counted. Every finding
+        is open until triage arrives. Absent when the project has no finished scan.
+      required: [scan_id, scan_number, critical, high, medium, low]
+      properties:
+        scan_id:
+          type: string
+          format: uuid
+        scan_number:
+          type: integer
+          format: int64
+        critical:
+          type: integer
+          format: int64
+        high:
+          type: integer
+          format: int64
+        medium:
+          type: integer
+          format: int64
+        low:
+          type: integer
+          format: int64
 
     ProjectList:
       type: object

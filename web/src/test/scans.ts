@@ -5,9 +5,9 @@ import type { CodeUpload, ProjectCode, Scan, ScanJob } from "../features/scans/f
 import { PROJECT_ID } from "./projects.ts";
 
 /** Overrides where undefined removes an optional field (exactOptionalPropertyTypes). */
-type Overrides<T> = { [K in keyof T]?: T[K] | undefined };
+export type Overrides<T> = { [K in keyof T]?: T[K] | undefined };
 
-function merge<T extends object>(base: T, overrides: Overrides<T>): T {
+export function merge<T extends object>(base: T, overrides: Overrides<T>): T {
   const merged = Object.entries({ ...base, ...overrides }).filter(([, v]) => v !== undefined);
   return Object.fromEntries(merged) as T;
 }

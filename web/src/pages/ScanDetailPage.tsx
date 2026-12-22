@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 
 import { Button, Notice } from "../components/ui.tsx";
 import { canAnalyse, formatDate } from "../features/projects/format.ts";
@@ -10,6 +10,7 @@ import {
   formatDateTime,
   formatDuration,
   isActive,
+  listNames,
   MODE_LABELS,
   REJECTIONS,
   TOOLS,
@@ -24,6 +25,7 @@ import s from "../features/scans/scans.module.css";
 export function ScanDetailPage() {
   const { project, me } = useProjectContext();
   const { scanId = "" } = useParams();
+  const navigate = useNavigate();
   const scan = useScan(project.id, scanId);
   const [cancelling, setCancelling] = useState(false);
   const data = scan.data ?? null;
@@ -58,13 +60,19 @@ export function ScanDetailPage() {
             <h2>Scan #{data.number}</h2>
             <StatusChip status={data.status} />
           </div>
-          {canCancel && (
-            <div className={s.headButtons}>
+          <div className={s.headButtons}>
+            {canCancel && (
               <Button variant="secondary" icon="stop" onClick={() => setCancelling(true)}>
                 Cancel scan
               </Button>
-            </div>
-          )}
+            )}
+            <Button
+              icon="arrowRight"
+              onClick={() => void navigate(`/projects/${project.name}/findings?scan=${data.id}`)}
+            >
+              View findings
+            </Button>
+          </div>
         </div>
         <Facts scan={data} />
       </div>
@@ -121,11 +129,6 @@ function Facts({ scan }: { scan: Scan }) {
   );
 }
 
-function names(list: string[]): string {
-  if (list.length <= 1) return list.join("");
-  return `${list.slice(0, -1).join(", ")} and ${list.at(-1) ?? ""}`;
-}
-
 /** Scan-level states (design: ScanDetail, Scan level states). */
 function ScanNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }) {
   // A rejected archive's files are deleted as part of the rejection.
@@ -163,8 +166,8 @@ function StateNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }
           {failed.length} of {total} {total === 1 ? "tool" : "tools"} failed.
         </strong>{" "}
         {done.length > 0 &&
-          `Findings from ${names(done)} ${done.length === 1 ? "is" : "are"} kept. `}
-        {`${names(failed)} found nothing because it did not finish.`}
+          `Findings from ${listNames(done)} ${done.length === 1 ? "is" : "are"} kept. `}
+        {`${listNames(failed)} found nothing because it did not finish.`}
       </Notice>
     );
   }

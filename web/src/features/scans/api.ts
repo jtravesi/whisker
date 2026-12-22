@@ -31,7 +31,7 @@ export function useScans(projectId: string, page: number) {
 }
 
 /** A scan of the project, or null when it does not exist (or is not visible). */
-export function useScan(projectId: string, scanId: string) {
+export function useScan(projectId: string, scanId: string, enabled = true) {
   return useQuery({
     queryKey: [...SCANS_KEY, projectId, "scan", scanId],
     queryFn: async (): Promise<Scan | null> => {
@@ -43,6 +43,7 @@ export function useScan(projectId: string, scanId: string) {
       if (!data) throw new Error(`GET scan failed: ${response.status}`);
       return data;
     },
+    enabled,
     refetchInterval: (q) => (q.state.data && isActive(q.state.data.status) ? SCAN_POLL_MS : false),
   });
 }

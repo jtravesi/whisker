@@ -132,6 +132,29 @@ type View struct {
 	MemberCount       int64
 	// MyRole is the caller's member role, or RoleAdmin.
 	MyRole Role
+	// LastScan is the newest scan, whatever its status; nil when none.
+	LastScan *LastScan
+	// OpenFindings counts the findings of the newest finished scan; nil
+	// when no scan has finished.
+	OpenFindings *OpenFindings
+}
+
+// LastScan is a project's newest scan.
+type LastScan struct {
+	ID        uuid.UUID
+	Number    int64
+	Mode      string
+	Status    string
+	CreatedAt time.Time
+}
+
+// OpenFindings are the findings of a project's newest finished scan (done,
+// failed or cancelled) by rating, in the project's CVSS version. Findings
+// rated None are not counted. Every finding is open until triage (0.2).
+type OpenFindings struct {
+	ScanID                      uuid.UUID
+	ScanNumber                  int64
+	Critical, High, Medium, Low int64
 }
 
 // Member is one member of a project.

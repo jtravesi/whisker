@@ -72,6 +72,22 @@ describe("ScanDetailPage", () => {
     expect(screen.queryByRole("button", { name: "Cancel scan" })).toBeNull();
   });
 
+  it("opens the scan's findings", async () => {
+    const { router, user } = setup(project({ my_role: "viewer" }), scan(), {
+      extra: {
+        [`GET ${base}/scans`]: () => ({ status: 200, body: { scans: [scan()], total: 1 } }),
+        [`GET ${base}/scans/${SCAN_ID}/findings`]: () => ({
+          status: 200,
+          body: { findings: [], total: 0 },
+        }),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "View findings" }));
+    expect(router.state.location.pathname).toBe("/projects/acme-webshop/findings");
+    expect(router.state.location.search).toBe(`?scan=${SCAN_ID}`);
+    expect(await screen.findByText("No findings in scan #13")).toBeTruthy();
+  });
+
   it("cancels a running scan after confirmation", async () => {
     const running = scan({
       status: "running",

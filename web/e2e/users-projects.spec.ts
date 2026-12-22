@@ -74,6 +74,11 @@ test("the Manager adds a Viewer, who sees the project read-only", async () => {
   await expect(row).toContainText("No scans yet");
   await shot(omarPage, "projects-list-viewer");
   await row.getByRole("link", { name: "acme-webshop" }).click();
+  // Findings is the landing tab; a Viewer cannot launch the first scan.
+  await expect(omarPage).toHaveURL(/\/projects\/acme-webshop\/findings$/);
+  await expect(omarPage.getByText("Run a scan to see findings here.")).toBeVisible();
+  await expect(omarPage.getByRole("button", { name: "New scan" })).toHaveCount(0);
+  await omarPage.getByRole("navigation", { name: "Project sections" }).getByText("Members").click();
   await expect(omarPage).toHaveURL(/\/projects\/acme-webshop\/members$/);
   await expect(omarPage.getByRole("form", { name: "Add member" })).toHaveCount(0);
   await expect(omarPage.getByRole("button", { name: /Actions for/ })).toHaveCount(0);
@@ -104,6 +109,11 @@ test("an admin who is not a member sees every project", async () => {
   await expect(row).toContainText("Not a member");
   await shot(adminPage, "projects-list-admin");
   await row.getByRole("link", { name: "acme-store" }).click();
+  await expect(adminPage).toHaveURL(/\/projects\/acme-store\/findings$/);
+  await adminPage
+    .getByRole("navigation", { name: "Project sections" })
+    .getByText("Members")
+    .click();
   await expect(adminPage.getByRole("form", { name: "Add member" })).toBeVisible();
 });
 
@@ -143,6 +153,7 @@ test("an archived project is read-only until restored, then can be deleted", asy
     .getByRole("button", { name: "Restore project" })
     .click();
   await expect(noraPage.getByText("This project is archived and read-only.")).toHaveCount(0);
+  await noraPage.getByRole("navigation", { name: "Project sections" }).getByText("Members").click();
   await expect(noraPage.getByRole("form", { name: "Add member" })).toBeVisible();
 
   await noraPage.getByRole("link", { name: "Settings" }).click();

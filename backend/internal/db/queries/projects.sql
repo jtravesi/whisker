@@ -43,6 +43,39 @@ WHERE (sqlc.arg(is_admin)::bool OR m.user_id IS NOT NULL)
   AND (sqlc.narg(name)::text IS NULL OR p.name = sqlc.narg(name)::text)
 ORDER BY p.name;
 
+-- The newest scan of each project, whatever its status (F-002 projects
+-- list). The caller passes only projects it already filtered for visibility.
+-- name: LatestProjectScans :many
+SELECT DISTINCT ON (project_id) project_id, id, number, mode, status, created_at
+FROM scans
+WHERE project_id = ANY(@project_ids::uuid[])
+ORDER BY project_id, number DESC;
+
+-- Findings of each project's newest finished scan by rating, in the
+-- project's CVSS version, with the thresholds of findings.Rating. None is not
+-- counted. Projects without a finished scan have no row.
+-- name: LatestFinishedScanCounts :many
+WITH latest AS (
+    SELECT DISTINCT ON (s.project_id) s.project_id, s.id, s.number, p.cvss_version
+    FROM scans s
+    JOIN projects p ON p.id = s.project_id
+    WHERE s.project_id = ANY(@project_ids::uuid[])
+      AND s.status IN ('done', 'failed', 'cancelled')
+    ORDER BY s.project_id, s.number DESC
+)
+SELECT l.project_id, l.id AS scan_id, l.number AS scan_number,
+       count(f.score) FILTER (WHERE f.score >= 9.0) AS critical,
+       count(f.score) FILTER (WHERE f.score >= 7.0 AND f.score < 9.0) AS high,
+       count(f.score) FILTER (WHERE f.score >= 4.0 AND f.score < 7.0) AS medium,
+       count(f.score) FILTER (WHERE f.score > 0 AND f.score < 4.0) AS low
+FROM latest l
+LEFT JOIN LATERAL (
+    SELECT CASE WHEN l.cvss_version = '3.1' THEN fi.cvss31_score ELSE fi.cvss40_score END AS score
+    FROM findings fi
+    WHERE fi.scan_id = l.id
+) f ON true
+GROUP BY l.project_id, l.id, l.number;
+
 -- name: UpdateProject :exec
 UPDATE projects
 SET name = @name, description = @description, report_language = @report_language,

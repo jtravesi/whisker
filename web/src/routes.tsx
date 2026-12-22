@@ -5,6 +5,8 @@ import { ProjectLayout } from "./features/projects/ProjectLayout.tsx";
 import { AppShell } from "./layout/AppShell.tsx";
 import { AccountPage } from "./pages/AccountPage.tsx";
 import { AuditLogPage } from "./pages/AuditLogPage.tsx";
+import { FindingDetailPage } from "./pages/FindingDetailPage.tsx";
+import { FindingsPage } from "./pages/FindingsPage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { ProjectMembersPage } from "./pages/ProjectMembersPage.tsx";
 import { ProjectSettingsPage } from "./pages/ProjectSettingsPage.tsx";
@@ -63,12 +65,15 @@ export const routes: RouteObject[] = [
         element: <Guard access="full" render={(u) => <ProjectsPage me={u} />} />,
       },
       {
-        // One URL per tab (design: ProjectPage). Members is the landing tab
-        // until Findings exists. The API decides what each role may see.
+        // One URL per tab (design: ProjectPage). Findings is the landing tab.
+        // The API decides what each role may see.
         path: "/projects/:name",
         element: <Guard access="full" render={(u) => <ProjectLayout me={u} />} />,
         children: [
-          { index: true, element: <Navigate to="members" replace /> },
+          { index: true, element: <Navigate to="findings" replace /> },
+          // ?scan=<id> picks the scan; the newest finished one by default.
+          { path: "findings", element: <FindingsPage /> },
+          { path: "findings/:findingId", element: <FindingDetailPage /> },
           { path: "scans", element: <ScansPage /> },
           // The scan id, not its number, is in the URL: the API looks scans up by id.
           { path: "scans/new", element: <ScanNewPage /> },

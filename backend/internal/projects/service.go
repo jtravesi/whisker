@@ -147,7 +147,44 @@ func list(ctx context.Context, q *sqlc.Queries, p auth.Principal, status Status,
 		}
 		out = append(out, v)
 	}
+	if err := addScanSummaries(ctx, q, out); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// addScanSummaries fills LastScan and OpenFindings of views, which hold
+// only projects the caller may see.
+func addScanSummaries(ctx context.Context, q *sqlc.Queries, views []View) error {
+	if len(views) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(views))
+	byID := make(map[uuid.UUID]*View, len(views))
+	for i := range views {
+		ids[i] = views[i].ID
+		byID[views[i].ID] = &views[i]
+	}
+	last, err := q.LatestProjectScans(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, r := range last {
+		byID[r.ProjectID].LastScan = &LastScan{
+			ID: r.ID, Number: int64(r.Number), Mode: r.Mode, Status: r.Status, CreatedAt: r.CreatedAt,
+		}
+	}
+	counts, err := q.LatestFinishedScanCounts(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, r := range counts {
+		byID[r.ProjectID].OpenFindings = &OpenFindings{
+			ScanID: r.ScanID, ScanNumber: int64(r.ScanNumber),
+			Critical: r.Critical, High: r.High, Medium: r.Medium, Low: r.Low,
+		}
+	}
+	return nil
 }
 
 // Get returns one project, or ErrNotFound if p may not see it.

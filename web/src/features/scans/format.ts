@@ -121,6 +121,12 @@ export function totalFindings(scan: Pick<Scan, "status" | "jobs">): number | nul
   return scan.jobs.reduce((n, j) => n + (j.findings ?? 0), 0);
 }
 
+/** "Opengrep", "Opengrep and Trivy", "A, B and C". */
+export function listNames(list: string[]): string {
+  if (list.length <= 1) return list.join("");
+  return `${list.slice(0, -1).join(", ")} and ${list.at(-1) ?? ""}`;
+}
+
 const nf = new Intl.NumberFormat("en-US");
 
 export function formatCount(n: number): string {
