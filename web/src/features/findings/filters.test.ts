@@ -5,6 +5,7 @@ import { cleanQuery, filterParams, isFiltered, NO_FILTERS, parseFilters } from "
 describe("findings filters", () => {
   it("go to the URL and back", () => {
     const all = {
+      project: null,
       q: "a%b & c",
       severity: "none",
       status: "all",
@@ -21,6 +22,23 @@ describe("findings filters", () => {
     expect(parseFilters(new URLSearchParams(url))).toEqual(all);
     expect(filterParams(NO_FILTERS)).toEqual({});
     expect(parseFilters(new URLSearchParams())).toEqual(NO_FILTERS);
+  });
+
+  it("have a project on the page of all projects only", () => {
+    const params = new URLSearchParams("project=acme-webshop&scan=x");
+    expect(parseFilters(params, true)).toEqual({
+      ...NO_FILTERS,
+      project: "acme-webshop",
+      scan: "x",
+    });
+    expect(parseFilters(params)).toEqual({ ...NO_FILTERS, scan: "x" });
+    expect(filterParams(parseFilters(params, true))).toEqual({
+      project: "acme-webshop",
+      scan: "x",
+    });
+    // A scan belongs to a project.
+    expect(parseFilters(new URLSearchParams("scan=x"), true)).toEqual(NO_FILTERS);
+    expect(isFiltered(parseFilters(params, true))).toBe(true);
   });
 
   it("ignores values that are not valid", () => {

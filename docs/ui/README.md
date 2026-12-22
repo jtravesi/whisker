@@ -201,7 +201,15 @@ Implementation notes for the 0.2 findings screens, second part: search and filte
 - Status shows "All" when a scan is chosen, unless the user chose one. The footer names the status: "Open", "Fixed" or "All statuses".
 - The search runs 0.3 s after typing stops and does not add steps to the browser's history; the other filters and the pages do. While the next rows load, the previous ones stay.
 - The summary shows the counts without the Severity filter; its cards are not buttons.
-- The global Findings page is the next part.
+
+Implementation notes for the 0.2 findings screens, third part: the global Findings page (F-011):
+- The sidebar has the designed Findings entry, after Projects. The table has the designed Project column, whose name opens the project. As in the project's tab, the Status column has no verification yet.
+- The Project filter lists the projects by name, then the archived ones as "a-old (archived)" (not drawn). Archived projects are listed only when chosen. The URL has the project's name.
+- The Scan filter is disabled until a project is chosen, and starts at Any again when the project changes.
+- **Approved difference from the design**: when the listed projects show different CVSS versions, the column is headed "CVSS" and each score has "CVSS 3.1" or "CVSS 4.0" under it. Otherwise the header names the version, as drawn.
+- The footer says "Showing 1–50 of 135 vulnerabilities in 3 projects · Open · most severe first", counting the projects with a match.
+- With nothing open and no filters it says "No open findings. What scans find in your projects appears here." (not drawn). A project or scan in the URL that does not exist, or is not visible, says so and is never replaced by another list.
+- A finding opened from this page is shown in its project, and its back link returns here with the same filters.
 
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.

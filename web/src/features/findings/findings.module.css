@@ -181,6 +181,27 @@ table td.findingCell {
   white-space: normal;
   min-width: 240px;
 }
+/* The page of all projects has one more column */
+table td.findingCell.findingCellAll {
+  min-width: 190px;
+}
+.location.locationAll {
+  max-width: 140px;
+}
+table.tableAll th,
+table.tableAll td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.projectLink {
+  display: block;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--color-text);
+}
 .findingText {
   display: flex;
   flex-direction: column;

@@ -16,6 +16,12 @@ const paths = {
       <circle cx="12" cy="12" r="9" />
     </>
   ),
+  warning: (
+    <>
+      <path d="M12 9v4M12 17h.01" />
+      <path d="M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z" />
+    </>
+  ),
   clock: (
     <>
       <circle cx="12" cy="12" r="9" />

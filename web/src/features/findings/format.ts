@@ -20,6 +20,8 @@ export type OpenFindings = components["schemas"]["ProjectOpenFindings"];
 /** Router state of a finding's page: the query string of the list it was opened from. */
 export interface FromList {
   search: string;
+  /** That list was the one of all projects. */
+  all: boolean;
 }
 
 export const PAGE_SIZE = 50;

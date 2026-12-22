@@ -1078,6 +1078,69 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/v1/vulnerabilities:
+    get:
+      operationId: listAllVulnerabilities
+      summary: List the vulnerabilities of every project visible to the caller
+      description: >
+        Members see those of their projects; admins, those of every project. Archived
+        projects are left out unless `project_id` names one (F-011). The filters are those of
+        a project's list. Each vulnerability is rated, filtered and ordered in the CVSS
+        version its own project displays, and is new when its project's newest finished scan
+        is the first that found it. Snippets are code from the scanned project: plain text,
+        escaped when displayed (SEC-16).
+      parameters:
+        - name: project_id
+          in: query
+          description: One project, archived or not. 404 when the caller cannot see it.
+          schema:
+            type: string
+            format: uuid
+        - name: scan_id
+          in: query
+          description: A scan of the project. Needs `project_id`.
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/VulnerabilityQuery"
+        - $ref: "#/components/parameters/VulnerabilitySeverity"
+        - $ref: "#/components/parameters/VulnerabilityCVSS"
+        - $ref: "#/components/parameters/VulnerabilityStatusFilter"
+        - $ref: "#/components/parameters/VulnerabilityCategory"
+        - $ref: "#/components/parameters/VulnerabilityTool"
+        - $ref: "#/components/parameters/VulnerabilityCWE"
+        - $ref: "#/components/parameters/VulnerabilityOWASP"
+        - $ref: "#/components/parameters/VulnerabilityNew"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100000
+            default: 0
+      responses:
+        "200":
+          description: A page of vulnerabilities
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AllVulnerabilityList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -2137,6 +2200,57 @@ components:
         cwes:
           type: array
           description: The CWE IDs of all the vulnerabilities, without filters, in order. Values for `cwe`.
+          items:
+            type: integer
+            format: int64
+
+    ProjectVulnerability:
+      description: A vulnerability with its project
+      allOf:
+        - $ref: "#/components/schemas/Vulnerability"
+        - type: object
+          required: [project]
+          properties:
+            project:
+              type: object
+              required: [id, name, cvss_version]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  $ref: "#/components/schemas/ProjectName"
+                cvss_version:
+                  $ref: "#/components/schemas/CvssVersion"
+
+    AllVulnerabilityList:
+      type: object
+      required: [vulnerabilities, total, projects, cvss_versions, severities, cwes]
+      properties:
+        vulnerabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectVulnerability"
+        total:
+          type: integer
+          format: int64
+          description: How many match every filter
+        projects:
+          type: integer
+          format: int64
+          description: How many projects those belong to
+        cvss_versions:
+          type: array
+          description: The CVSS versions those projects display
+          items:
+            $ref: "#/components/schemas/CvssVersion"
+        severities:
+          $ref: "#/components/schemas/SeverityCounts"
+        cwes:
+          type: array
+          description: >-
+            The CWE IDs of all the vulnerabilities, without filters other than `project_id`, in
+            order. Values for `cwe`.
           items:
             type: integer
             format: int64

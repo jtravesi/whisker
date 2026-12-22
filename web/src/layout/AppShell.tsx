@@ -18,14 +18,18 @@ export function AppShell({ user }: { user: CurrentUser }) {
         <div className={s.brand}>
           <Logo />
         </div>
-        {/* Only sections that exist are listed (Dashboard, Scans,
-            Findings and Reports arrive with later features): no placeholder
+        {/* Only sections that exist are listed (Dashboard, Scans
+            and Reports arrive with later features): no placeholder
             entries. As in the design, Users sits in the bottom group, above
             the user badge. */}
         <nav className={s.nav} aria-label="Main">
           <NavLink to="/projects">
             <Icon name="folder" size={18} />
             Projects
+          </NavLink>
+          <NavLink to="/findings">
+            <Icon name="warning" size={18} />
+            Findings
           </NavLink>
         </nav>
         <div className={s.bottomGroup}>

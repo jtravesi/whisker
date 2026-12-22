@@ -58,7 +58,13 @@ export function FindingDetailPage() {
   return (
     <>
       <div className={s.detailHead}>
-        <Link to={{ pathname: `${base}/findings`, search: from?.search ?? "" }} className={s.back}>
+        <Link
+          to={{
+            pathname: from?.all ? "/findings" : `${base}/findings`,
+            search: from?.search ?? "",
+          }}
+          className={s.back}
+        >
           ← Back to findings
         </Link>
         <div className={s.metaRow}>

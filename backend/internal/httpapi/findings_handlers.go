@@ -16,6 +16,7 @@ import (
 // method checks the caller's access again (the authorizer checked first).
 type FindingService interface {
 	List(ctx context.Context, p auth.Principal, projectID uuid.UUID, f findings.Filter) (findings.Page, error)
+	ListAll(ctx context.Context, p auth.Principal, projectID *uuid.UUID, f findings.Filter) (findings.Page, error)
 	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (findings.Detail, error)
 }
 
@@ -23,6 +24,9 @@ type FindingService interface {
 type findingErrorResponse struct{ scanErrorResponse }
 
 func (e findingErrorResponse) VisitListVulnerabilitiesResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e findingErrorResponse) VisitListAllVulnerabilitiesResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
 func (e findingErrorResponse) VisitGetVulnerabilityResponse(w http.ResponseWriter) error {
@@ -39,6 +43,7 @@ func findingError(err error) (findingErrorResponse, bool) {
 		{findings.ErrNotFound, http.StatusNotFound, "not found"},
 		{findings.ErrScanNotFound, http.StatusNotFound, "not found"},
 		{findings.ErrInvalidQuery, http.StatusBadRequest, "invalid request"},
+		{findings.ErrScanNeedsProject, http.StatusBadRequest, "invalid request"},
 		{projects.ErrForbidden, http.StatusForbidden, "forbidden"},
 	}
 	for _, c := range cases {
@@ -66,6 +71,18 @@ func toVulnerability(v findings.Vulnerability) Vulnerability {
 			Name string `json:"name"`
 		}{Id: f.OWASP.ID, Name: f.OWASP.Name}
 	}
+	return out
+}
+
+func toProjectVulnerability(p findings.Vulnerability) ProjectVulnerability {
+	v := toVulnerability(p)
+	out := ProjectVulnerability{
+		Id: v.Id, Status: v.Status, New: v.New, FirstScan: v.FirstScan, LastScan: v.LastScan,
+		Category: v.Category, Tool: v.Tool, ToolVersion: v.ToolVersion, RuleId: v.RuleId,
+		Title: v.Title, Description: v.Description, Cwe: v.Cwe, Owasp: v.Owasp, Cvss: v.Cvss,
+		Severity: v.Severity, Confidence: v.Confidence, Location: v.Location,
+	}
+	out.Project.Id, out.Project.Name, out.Project.CvssVersion = p.Project.ID, p.Project.Name, CvssVersion(p.Project.CVSSVersion)
 	return out
 }
 
@@ -146,19 +163,59 @@ func (s *Server) ListVulnerabilities(ctx context.Context, req ListVulnerabilitie
 	}
 	out := VulnerabilityList{
 		Vulnerabilities: make([]Vulnerability, 0, len(page.Vulnerabilities)), Total: page.Total,
-		Severities: SeverityCounts{
-			Critical: page.Severities[findings.SeverityCritical], High: page.Severities[findings.SeverityHigh],
-			Medium: page.Severities[findings.SeverityMedium], Low: page.Severities[findings.SeverityLow], None: page.Severities[findings.SeverityNone],
-		},
-		Cwes: make([]int64, 0, len(page.CWEs)),
+		Severities: toSeverityCounts(page.Severities), Cwes: toInt64s(page.CWEs),
 	}
 	for _, v := range page.Vulnerabilities {
 		out.Vulnerabilities = append(out.Vulnerabilities, toVulnerability(v))
 	}
-	for _, c := range page.CWEs {
-		out.Cwes = append(out.Cwes, int64(c))
-	}
 	return ListVulnerabilities200JSONResponse(out), nil
+}
+
+// ListAllVulnerabilities returns a page of the vulnerabilities of every
+// project the caller can see. The service applies what that is.
+func (s *Server) ListAllVulnerabilities(ctx context.Context, req ListAllVulnerabilitiesRequestObject) (ListAllVulnerabilitiesResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r := req.Params
+	page, err := s.findings.ListAll(ctx, p, r.ProjectId, toFilter(ListVulnerabilitiesParams{
+		ScanId: r.ScanId, Q: r.Q, Severity: r.Severity, Cvss: r.Cvss, Status: r.Status, Category: r.Category, Tool: r.Tool,
+		Cwe: r.Cwe, Owasp: r.Owasp, New: r.New, Limit: r.Limit, Offset: r.Offset,
+	}))
+	if r, ok := findingError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := AllVulnerabilityList{
+		Vulnerabilities: make([]ProjectVulnerability, 0, len(page.Vulnerabilities)), Total: page.Total,
+		Projects: page.Projects, CvssVersions: make([]CvssVersion, 0, len(page.CVSSVersions)),
+		Severities: toSeverityCounts(page.Severities), Cwes: toInt64s(page.CWEs),
+	}
+	for _, v := range page.Vulnerabilities {
+		out.Vulnerabilities = append(out.Vulnerabilities, toProjectVulnerability(v))
+	}
+	for _, v := range page.CVSSVersions {
+		out.CvssVersions = append(out.CvssVersions, CvssVersion(v))
+	}
+	return ListAllVulnerabilities200JSONResponse(out), nil
+}
+
+func toSeverityCounts(n map[findings.Severity]int64) SeverityCounts {
+	return SeverityCounts{
+		Critical: n[findings.SeverityCritical], High: n[findings.SeverityHigh], Medium: n[findings.SeverityMedium],
+		Low: n[findings.SeverityLow], None: n[findings.SeverityNone],
+	}
+}
+
+func toInt64s(ns []int32) []int64 {
+	out := make([]int64, len(ns))
+	for i, n := range ns {
+		out[i] = int64(n)
+	}
+	return out
 }
 
 var cvssRanges = map[CVSSRange]findings.Range{
