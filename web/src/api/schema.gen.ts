@@ -608,21 +608,20 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/scans/{scanId}/findings": {
+    "/api/v1/projects/{projectId}/vulnerabilities": {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 projectId: components["parameters"]["ProjectId"];
-                scanId: components["parameters"]["ScanId"];
             };
             cookie?: never;
         };
         /**
-         * List a scan's findings, most severe first
-         * @description Ordered by the CVSS score in the version the project displays (F-002 setting), then by location. Findings are kept when a scan fails or is cancelled. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
+         * List a project's vulnerabilities, most severe first
+         * @description The open ones or, with `scan_id`, every one that scan found, whatever its status (F-011). Ordered by the CVSS score in the version the project displays (F-002 setting), then by location. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
          */
-        get: operations["listScanFindings"];
+        get: operations["listVulnerabilities"];
         put?: never;
         post?: never;
         delete?: never;
@@ -631,18 +630,18 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/findings/{findingId}": {
+    "/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}": {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 projectId: components["parameters"]["ProjectId"];
-                findingId: components["parameters"]["FindingId"];
+                vulnerabilityId: components["parameters"]["VulnerabilityId"];
             };
             cookie?: never;
         };
-        /** Get one finding */
-        get: operations["getFinding"];
+        /** Get one vulnerability with its occurrences */
+        get: operations["getVulnerability"];
         put?: never;
         post?: never;
         delete?: never;
@@ -817,12 +816,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
-        /** @description Findings of the project's newest finished scan (done, failed or cancelled) by severity, rated in the project's CVSS version. Findings rated None are not counted. Every finding is open until triage arrives. Absent when the project has no finished scan. */
+        /** @description The project's open vulnerabilities by severity, rated in the project's CVSS version (F-011). Those rated None are not counted. Absent when the project has no finished scan. */
         ProjectOpenFindings: {
-            /** Format: uuid */
-            scan_id: string;
-            /** Format: int64 */
-            scan_number: number;
             /** Format: int64 */
             critical: number;
             /** Format: int64 */
@@ -1142,11 +1137,26 @@ export interface components {
          * @enum {string}
          */
         FindingCategory: "sast" | "sca" | "secrets";
-        Finding: {
+        /**
+         * @description `fixed` is set when a newer scan no longer finds it. The statuses users set arrive with triage (F-012).
+         * @enum {string}
+         */
+        VulnerabilityStatus: "open" | "fixed";
+        ScanRef: {
             /** Format: uuid */
             id: string;
+            /** Format: int64 */
+            number: number;
+        };
+        /** @description One issue of a project: the findings with the same fingerprint, across scans (F-011). Its data comes from the last scan that found it. When that scan has several findings for it (the CVEs of one package), the one with the highest score in the project's CVSS version gives everything but `cwe`. */
+        Vulnerability: {
             /** Format: uuid */
-            scan_id: string;
+            id: string;
+            status: components["schemas"]["VulnerabilityStatus"];
+            /** @description The newest finished scan is the first that found it. Never true for a project's first scan. */
+            new: boolean;
+            first_scan: components["schemas"]["ScanRef"];
+            last_scan: components["schemas"]["ScanRef"];
             category: components["schemas"]["FindingCategory"];
             tool: components["schemas"]["ScanTool"];
             tool_version: string;
@@ -1154,7 +1164,7 @@ export interface components {
             rule_id: string;
             title: string;
             description: string;
-            /** @description CWE IDs, e.g. 89 for CWE-89 */
+            /** @description CWE IDs of all its findings, e.g. 89 for CWE-89; those of the highest score first */
             cwe: number[];
             /** @description OWASP Top 10:2025 category, through CWE view 1450 */
             owasp?: {
@@ -1162,45 +1172,70 @@ export interface components {
                 id: string;
                 name: string;
             };
-            cvss: {
-                v3_1: components["schemas"]["CVSSScore"];
-                v4_0: components["schemas"]["CVSSScore"];
-            };
+            cvss: components["schemas"]["CVSSScores"];
             severity: components["schemas"]["Severity"];
             confidence: components["schemas"]["Confidence"];
-            /** @description Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or manifest and `dependency`; `secrets` the lines and `secret`. */
-            location: {
-                /** @description Path relative to the code root */
-                file: string;
-                /** Format: int64 */
-                start_line?: number;
-                /** Format: int64 */
-                start_column?: number;
-                /** Format: int64 */
-                end_line?: number;
-                /** Format: int64 */
-                end_column?: number;
-                /** @description Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed. */
-                snippet?: string;
-                dependency?: {
-                    package: string;
-                    installed_version: string;
-                    /** @description Versions that fix it, comma-separated; absent when there is none yet */
-                    fixed_version?: string;
-                    /** @example npm */
-                    ecosystem: string;
-                };
-                /** @description The secret itself is never stored (SEC-42) */
-                secret?: {
-                    /** @example AWS Access Key ID */
-                    type: string;
-                };
-            };
-            /** Format: date-time */
-            created_at: string;
+            location: components["schemas"]["FindingLocation"];
         };
-        FindingList: {
-            findings: components["schemas"]["Finding"][];
+        CVSSScores: {
+            v3_1: components["schemas"]["CVSSScore"];
+            v4_0: components["schemas"]["CVSSScore"];
+        };
+        /** @description Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or manifest and `dependency`; `secrets` the lines and `secret`. */
+        FindingLocation: {
+            /** @description Path relative to the code root */
+            file: string;
+            /** Format: int64 */
+            start_line?: number;
+            /** Format: int64 */
+            start_column?: number;
+            /** Format: int64 */
+            end_line?: number;
+            /** Format: int64 */
+            end_column?: number;
+            /** @description Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed. */
+            snippet?: string;
+            dependency?: {
+                package: string;
+                installed_version: string;
+                /** @description Versions that fix it, comma-separated; absent when there is none yet */
+                fixed_version?: string;
+                /** @example npm */
+                ecosystem: string;
+            };
+            /** @description The secret itself is never stored (SEC-42) */
+            secret?: {
+                /** @example AWS Access Key ID */
+                type: string;
+            };
+        };
+        /** @description One CVE or advisory of a vulnerable dependency */
+        Advisory: {
+            /** @example CVE-2020-8203 */
+            id: string;
+            cvss: components["schemas"]["CVSSScores"];
+            severity: components["schemas"]["Severity"];
+            /** @description Versions that fix it, comma-separated; absent when there is none yet */
+            fixed_version?: string;
+        };
+        /** @description One scan that found the vulnerability */
+        Occurrence: {
+            scan: components["schemas"]["ScanRef"];
+            tool: components["schemas"]["ScanTool"];
+            /** @description The vulnerability is new and this is the scan that found it */
+            new: boolean;
+            location: components["schemas"]["FindingLocation"];
+        };
+        VulnerabilityDetail: components["schemas"]["Vulnerability"] & {
+            /** @description For dependencies, every CVE or advisory in the last scan, highest score first. Empty for the rest. */
+            advisories: components["schemas"]["Advisory"][];
+            /** @description The scans that found it, newest first, at most 100 */
+            occurrences: components["schemas"]["Occurrence"][];
+            /** Format: int64 */
+            occurrences_total: number;
+        };
+        VulnerabilityList: {
+            vulnerabilities: components["schemas"]["Vulnerability"][];
             /** Format: int64 */
             total: number;
         };
@@ -1321,7 +1356,7 @@ export interface components {
         MemberUserId: string;
         UploadId: string;
         ScanId: string;
-        FindingId: string;
+        VulnerabilityId: string;
     };
     requestBodies: never;
     headers: never;
@@ -2260,28 +2295,29 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
-    listScanFindings: {
+    listVulnerabilities: {
         parameters: {
             query?: {
+                /** @description A scan of the project */
+                scan_id?: string;
                 limit?: number;
                 offset?: number;
             };
             header?: never;
             path: {
                 projectId: components["parameters"]["ProjectId"];
-                scanId: components["parameters"]["ScanId"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description A page of findings */
+            /** @description A page of vulnerabilities */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FindingList"];
+                    "application/json": components["schemas"]["VulnerabilityList"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -2290,25 +2326,25 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    getFinding: {
+    getVulnerability: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 projectId: components["parameters"]["ProjectId"];
-                findingId: components["parameters"]["FindingId"];
+                vulnerabilityId: components["parameters"]["VulnerabilityId"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The finding */
+            /** @description The vulnerability */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Finding"];
+                    "application/json": components["schemas"]["VulnerabilityDetail"];
                 };
             };
             401: components["responses"]["Unauthorized"];

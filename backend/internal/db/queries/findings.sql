@@ -21,18 +21,3 @@ SELECT cvss_version FROM projects WHERE id = @id;
 
 -- name: ScanInProject :one
 SELECT EXISTS (SELECT 1 FROM scans WHERE project_id = @project_id AND id = @id)::bool;
-
--- A page of a scan's findings, most severe first in the displayed CVSS
--- version, then by location.
--- name: ListScanFindings :many
-SELECT * FROM findings
-WHERE project_id = @project_id AND scan_id = @scan_id
-ORDER BY CASE WHEN sqlc.arg(by_cvss31)::bool THEN cvss31_score ELSE cvss40_score END DESC,
-    file_path, start_line, start_col, package, rule_id, id
-LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(off)::int;
-
--- name: CountScanFindings :one
-SELECT count(*) FROM findings WHERE project_id = @project_id AND scan_id = @scan_id;
-
--- name: GetFinding :one
-SELECT * FROM findings WHERE project_id = @project_id AND id = @id;

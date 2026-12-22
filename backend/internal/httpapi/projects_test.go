@@ -155,27 +155,27 @@ func (w *projectWorld) as(name string) []reqOpt {
 // projectSamples holds a valid request for every project-scoped operation.
 // A new operation without a sample fails TestProjectRoleMatrix.
 var projectSamples = map[string]struct{ query, body string }{
-	"GET /api/v1/projects/{projectId}":                         {},
-	"PATCH /api/v1/projects/{projectId}":                       {body: `{"description":"x"}`},
-	"DELETE /api/v1/projects/{projectId}":                      {query: "?confirm_name=acme-webshop"},
-	"POST /api/v1/projects/{projectId}/archive":                {},
-	"POST /api/v1/projects/{projectId}/restore":                {},
-	"GET /api/v1/projects/{projectId}/members":                 {},
-	"POST /api/v1/projects/{projectId}/members":                {body: `{"user_id":"` + uuid.NewString() + `","role":"viewer"}`},
-	"PATCH /api/v1/projects/{projectId}/members/{userId}":      {body: `{"role":"analyst"}`},
-	"DELETE /api/v1/projects/{projectId}/members/{userId}":     {},
-	"GET /api/v1/projects/{projectId}/member-candidates":       {query: "?q=la"},
-	"POST /api/v1/projects/{projectId}/uploads":                {query: "?filename=app.zip", body: "PK\x03\x04 archive"},
-	"GET /api/v1/projects/{projectId}/uploads":                 {},
-	"DELETE /api/v1/projects/{projectId}/uploads":              {},
-	"GET /api/v1/projects/{projectId}/uploads/{uploadId}":      {},
-	"GET /api/v1/projects/{projectId}/code":                    {},
-	"POST /api/v1/projects/{projectId}/scans":                  {body: `{"mode":"sast","upload_id":"` + uuid.NewString() + `","tools":["opengrep"]}`},
-	"GET /api/v1/projects/{projectId}/scans":                   {},
-	"GET /api/v1/projects/{projectId}/scans/{scanId}":          {},
-	"POST /api/v1/projects/{projectId}/scans/{scanId}/cancel":  {},
-	"GET /api/v1/projects/{projectId}/scans/{scanId}/findings": {},
-	"GET /api/v1/projects/{projectId}/findings/{findingId}":    {},
+	"GET /api/v1/projects/{projectId}":                                   {},
+	"PATCH /api/v1/projects/{projectId}":                                 {body: `{"description":"x"}`},
+	"DELETE /api/v1/projects/{projectId}":                                {query: "?confirm_name=acme-webshop"},
+	"POST /api/v1/projects/{projectId}/archive":                          {},
+	"POST /api/v1/projects/{projectId}/restore":                          {},
+	"GET /api/v1/projects/{projectId}/members":                           {},
+	"POST /api/v1/projects/{projectId}/members":                          {body: `{"user_id":"` + uuid.NewString() + `","role":"viewer"}`},
+	"PATCH /api/v1/projects/{projectId}/members/{userId}":                {body: `{"role":"analyst"}`},
+	"DELETE /api/v1/projects/{projectId}/members/{userId}":               {},
+	"GET /api/v1/projects/{projectId}/member-candidates":                 {query: "?q=la"},
+	"POST /api/v1/projects/{projectId}/uploads":                          {query: "?filename=app.zip", body: "PK\x03\x04 archive"},
+	"GET /api/v1/projects/{projectId}/uploads":                           {},
+	"DELETE /api/v1/projects/{projectId}/uploads":                        {},
+	"GET /api/v1/projects/{projectId}/uploads/{uploadId}":                {},
+	"GET /api/v1/projects/{projectId}/code":                              {},
+	"POST /api/v1/projects/{projectId}/scans":                            {body: `{"mode":"sast","upload_id":"` + uuid.NewString() + `","tools":["opengrep"]}`},
+	"GET /api/v1/projects/{projectId}/scans":                             {},
+	"GET /api/v1/projects/{projectId}/scans/{scanId}":                    {},
+	"POST /api/v1/projects/{projectId}/scans/{scanId}/cancel":            {},
+	"GET /api/v1/projects/{projectId}/vulnerabilities":                   {},
+	"GET /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}": {},
 }
 
 func projectPath(key string, project uuid.UUID) (method, path string) {
@@ -429,7 +429,7 @@ func TestProjectScanSummaryShape(t *testing.T) {
 		t.Fatalf("summaries of a project without scans: %s", body)
 	}
 	v.LastScan = &projects.LastScan{ID: scan, Number: 13, Mode: "sast", Status: "done", CreatedAt: at}
-	v.OpenFindings = &projects.OpenFindings{ScanID: scan, ScanNumber: 13, Critical: 2, High: 5, Medium: 11, Low: 7}
+	v.OpenFindings = &projects.OpenFindings{Critical: 2, High: 5, Medium: 11, Low: 7}
 	body, err = json.Marshal(toProject(v))
 	if err != nil {
 		t.Fatal(err)
@@ -442,7 +442,7 @@ func TestProjectScanSummaryShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantLast := map[string]any{"id": scan.String(), "number": 13.0, "mode": "sast", "status": "done", "created_at": "2026-12-19T18:02:00Z"}
-	wantOpen := map[string]any{"scan_id": scan.String(), "scan_number": 13.0, "critical": 2.0, "high": 5.0, "medium": 11.0, "low": 7.0}
+	wantOpen := map[string]any{"critical": 2.0, "high": 5.0, "medium": 11.0, "low": 7.0}
 	if fmt.Sprint(got.LastScan) != fmt.Sprint(wantLast) || fmt.Sprint(got.OpenFindings) != fmt.Sprint(wantOpen) {
 		t.Fatalf("summaries: %s", body)
 	}

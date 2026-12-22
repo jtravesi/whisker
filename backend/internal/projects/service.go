@@ -174,13 +174,12 @@ func addScanSummaries(ctx context.Context, q *sqlc.Queries, views []View) error 
 			ID: r.ID, Number: int64(r.Number), Mode: r.Mode, Status: r.Status, CreatedAt: r.CreatedAt,
 		}
 	}
-	counts, err := q.LatestFinishedScanCounts(ctx, ids)
+	counts, err := q.OpenVulnerabilityCounts(ctx, ids)
 	if err != nil {
 		return err
 	}
 	for _, r := range counts {
 		byID[r.ProjectID].OpenFindings = &OpenFindings{
-			ScanID: r.ScanID, ScanNumber: int64(r.ScanNumber),
 			Critical: r.Critical, High: r.High, Medium: r.Medium, Low: r.Low,
 		}
 	}

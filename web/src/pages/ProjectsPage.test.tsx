@@ -116,8 +116,6 @@ describe("ProjectsPage", () => {
         created_at: "2026-12-20T09:00:00Z",
       },
       open_findings: {
-        scan_id: "5c1c2b1e-0000-4000-8000-0000000000c1",
-        scan_number: 13,
         critical: 3,
         high: 11,
         medium: 0,

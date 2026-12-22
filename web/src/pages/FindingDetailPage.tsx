@@ -1,19 +1,22 @@
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 
-import { Notice } from "../components/ui.tsx";
-import { useFinding } from "../features/findings/api.ts";
+import { Chip, cx, Notice, SrOnly } from "../components/ui.tsx";
+import { useVulnerability } from "../features/findings/api.ts";
 import s from "../features/findings/findings.module.css";
 import {
   CONFIDENCE_LABELS,
   cweLabel,
   formatScore,
   linesText,
+  locationText,
   owaspCode,
   rating,
   scores,
   secretPlace,
   toolLine,
-  type Finding,
+  type FromList,
+  type Vulnerability,
+  type VulnerabilityDetail,
 } from "../features/findings/format.ts";
 import {
   CodePanel,
@@ -22,20 +25,23 @@ import {
   EstimatedTag,
   SecretPanel,
   SeverityChip,
+  StatusChip,
 } from "../features/findings/parts.tsx";
 import type { Project } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
-import { useScan } from "../features/scans/api.ts";
+import { formatCount, TOOLS } from "../features/scans/format.ts";
+import a from "../features/users/admin.module.css";
 
 /**
- * Finding detail (design: FindingDetail, 0.1 frame): header, CVSS, CWE and
- * OWASP, code location and description, read-only. Everything shown comes
+ * Finding detail (design: FindingDetail): one vulnerability with its header,
+ * CVSS, CWE and OWASP, location, occurrences and description, read-only. Everything shown comes
  * from the tool or the scanned code and is rendered as text (SEC-16).
  */
 export function FindingDetailPage() {
   const { project } = useProjectContext();
   const { findingId = "" } = useParams();
-  const finding = useFinding(project.id, findingId);
+  const finding = useVulnerability(project.id, findingId);
+  const from = useLocation().state as Partial<FromList> | null;
 
   if (finding.isPending) return null;
   const f = finding.data;
@@ -52,11 +58,15 @@ export function FindingDetailPage() {
   return (
     <>
       <div className={s.detailHead}>
-        <Link to={`${base}/findings?scan=${f.scan_id}`} className={s.back}>
+        <Link
+          to={`${base}/findings${from?.scanId ? `?scan=${from.scanId}` : ""}`}
+          className={s.back}
+        >
           ← Back to findings
         </Link>
         <div className={s.metaRow}>
           <SeverityChip severity={f.severity} large />
+          <StatusChip status={f.status} />
           <span className={s.metaLabel}>Confidence</span>
           <strong className={s.metaValue}>{CONFIDENCE_LABELS[f.confidence]}</strong>
         </div>
@@ -67,10 +77,13 @@ export function FindingDetailPage() {
           </span>
           <span className={s.rule}>{f.rule_id}</span>
         </div>
-        <FoundIn projectId={project.id} scanId={f.scan_id} base={base} />
+        <span className={s.seenIn}>
+          First seen in scan <ScanLink scan={f.first_scan} base={base} /> · last seen in scan{" "}
+          <ScanLink scan={f.last_scan} base={base} />
+        </span>
       </div>
       <div className={s.cards}>
-        <CvssCard finding={f} project={project} />
+        <CvssCard vulnerability={f} project={project} />
         <section className={s.card} aria-label="CWE">
           <span className={s.cardLabel}>CWE</span>
           <ul className={s.cardList}>
@@ -93,7 +106,8 @@ export function FindingDetailPage() {
           )}
         </section>
       </div>
-      <LocationSection finding={f} />
+      <LocationSection vulnerability={f} project={project} />
+      <Occurrences vulnerability={f} base={base} />
       <section className={s.section} aria-labelledby="finding-description">
         <h3 id="finding-description" className={s.sectionTitle}>
           Description
@@ -106,7 +120,13 @@ export function FindingDetailPage() {
 }
 
 /** The location panel of the finding's category (design: FindingDetail, Location variants). */
-function LocationSection({ finding: f }: { finding: Finding }) {
+function LocationSection({
+  vulnerability: f,
+  project,
+}: {
+  vulnerability: VulnerabilityDetail;
+  project: Project;
+}) {
   const { file, dependency, secret } = f.location;
   return (
     <section className={s.section} aria-labelledby="finding-location">
@@ -114,7 +134,12 @@ function LocationSection({ finding: f }: { finding: Finding }) {
         Location · {dependency ? "dependency" : secret ? "secret" : "code"}
       </h3>
       {dependency ? (
-        <DependencyPanel id={f.rule_id} file={file} dependency={dependency} />
+        <DependencyPanel
+          file={file}
+          dependency={dependency}
+          advisories={f.advisories}
+          version={project.cvss_version}
+        />
       ) : secret ? (
         <SecretPanel place={secretPlace(f.location)} type={secret.type} />
       ) : (
@@ -133,20 +158,69 @@ function LocationSection({ finding: f }: { finding: Finding }) {
   );
 }
 
-/** "Found in scan #13"; shares the scan detail page's query. */
-function FoundIn({ projectId, scanId, base }: { projectId: string; scanId: string; base: string }) {
-  const scan = useScan(projectId, scanId);
-  if (!scan.data) return null;
+function ScanLink({ scan, base }: { scan: Vulnerability["first_scan"]; base: string }) {
+  return <Link to={`${base}/scans/${scan.id}`}>#{scan.number}</Link>;
+}
+
+/** The scans that found it, newest first (design: FindingDetail, Occurrences). */
+function Occurrences({
+  vulnerability: f,
+  base,
+}: {
+  vulnerability: VulnerabilityDetail;
+  base: string;
+}) {
+  const shown = f.occurrences.length;
   return (
-    <span className={s.foundIn}>
-      Found in scan <Link to={`${base}/scans/${scanId}`}>#{scan.data.number}</Link>
-    </span>
+    <section className={s.section} aria-labelledby="finding-occurrences">
+      <h3 id="finding-occurrences" className={s.sectionTitle}>
+        Occurrences · {formatCount(f.occurrences_total)}
+      </h3>
+      <div className={a.tableWrap}>
+        <table className={a.table}>
+          <thead>
+            <tr>
+              <th scope="col">Tool</th>
+              <th scope="col">Scan</th>
+              <th scope="col">Location</th>
+              <th scope="col">
+                <SrOnly>New</SrOnly>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {f.occurrences.map((o) => {
+              const location = locationText(o);
+              return (
+                <tr key={o.scan.id}>
+                  <td>{TOOLS[o.tool].name}</td>
+                  <td>
+                    <ScanLink scan={o.scan} base={base} />
+                  </td>
+                  <td>
+                    <span className={cx(s.location, s.locationWide)} title={location}>
+                      <bdi>{location}</bdi>
+                    </span>
+                  </td>
+                  <td>{o.new && <Chip tone="accent">New</Chip>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {shown < f.occurrences_total && (
+        <span className={s.descriptionNote}>
+          Showing the newest {formatCount(shown)} of {formatCount(f.occurrences_total)}.
+        </span>
+      )}
+    </section>
   );
 }
 
 /** Both CVSS versions; the project's version is shown first (design: FindingDetail). */
-function CvssCard({ finding, project }: { finding: Finding; project: Project }) {
-  const { shown, other } = scores(finding, project.cvss_version);
+function CvssCard({ vulnerability, project }: { vulnerability: Vulnerability; project: Project }) {
+  const { shown, other } = scores(vulnerability, project.cvss_version);
   return (
     <section className={s.card} aria-label="CVSS">
       <span className={s.cardLabel}>CVSS · shown version {shown.version}</span>

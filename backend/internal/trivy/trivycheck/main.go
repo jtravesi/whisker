@@ -128,7 +128,7 @@ func write(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0o644) //nolint:gosec // read by the job's user
 }
 
-// database writes a database with one advisory, in Trivy's format.
+// database writes a database with two advisories for lodash, in Trivy's format.
 func database(dir string) error {
 	meta := map[string]any{"Version": 2, "UpdatedAt": published, "NextUpdate": published.Add(24 * time.Hour), "DownloadedAt": published}
 	b, err := json.Marshal(meta)
@@ -164,11 +164,17 @@ func database(dir string) error {
 		return errors.Join(
 			put(tx, map[string]any{"ID": "ghsa", "Name": "GitHub Security Advisory npm", "URL": "https://github.com/advisories"}, source, "data-source"),
 			put(tx, map[string]any{"PatchedVersions": []string{"4.17.19"}, "VulnerableVersions": []string{"<4.17.19"}}, "CVE-2020-8203", source, "lodash"),
+			put(tx, map[string]any{"PatchedVersions": []string{"4.17.21"}, "VulnerableVersions": []string{"<4.17.21"}}, "CVE-2020-28500", source, "lodash"),
 			put(tx, map[string]any{
 				"Title": "Prototype pollution in lodash", "Description": "Sample.", "Severity": "HIGH", "CweIDs": []string{"CWE-1321"},
 				"VendorSeverity": map[string]int{"ghsa": 3},
 				"CVSS":           map[string]any{"nvd": map[string]any{"V3Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:H", "V3Score": 7.4}},
 			}, "CVE-2020-8203", "vulnerability"),
+			put(tx, map[string]any{
+				"Title": "Regular expression denial of service in lodash", "Description": "Sample.", "Severity": "MEDIUM", "CweIDs": []string{"CWE-1333"},
+				"VendorSeverity": map[string]int{"ghsa": 2},
+				"CVSS":           map[string]any{"nvd": map[string]any{"V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L", "V3Score": 5.3}},
+			}, "CVE-2020-28500", "vulnerability"),
 		)
 	})
 	return errors.Join(err, db.Close())
@@ -209,16 +215,21 @@ func verify(dir string) error {
 	if *sca.Manifests != 4 || sca.DatabaseUpdatedAt == nil || !sca.DatabaseUpdatedAt.Equal(published) {
 		return fmt.Errorf("dependencies: want 4 lockfiles, got %d (database %v)", *sca.Manifests, sca.DatabaseUpdatedAt)
 	}
-	var files []string
+	fixed := map[string]string{"CVE-2020-8203": "4.17.19", "CVE-2020-28500": "4.17.21"}
+	var found []string
 	for _, f := range sca.Findings {
-		if f.RuleID != "CVE-2020-8203" || f.Dependency.FixedVersion != "4.17.19" || f.CVSS31Estimated || !f.CVSS40Estimated {
+		if fixed[f.RuleID] == "" || f.Dependency.FixedVersion != fixed[f.RuleID] || f.CVSS31Estimated || !f.CVSS40Estimated {
 			return fmt.Errorf("dependencies: got %+v, %+v", f, *f.Dependency)
 		}
-		files = append(files, f.File)
+		found = append(found, f.File+" "+f.RuleID)
 	}
-	slices.Sort(files)
-	if want := []string{"dev/package-lock.json", "shop/package-lock.json", "tooling/package-lock.json"}; !slices.Equal(files, want) {
-		return fmt.Errorf("dependencies: got findings in %q, want %q", files, want)
+	slices.Sort(found)
+	var expected []string
+	for _, file := range []string{"dev/package-lock.json", "shop/package-lock.json", "tooling/package-lock.json"} {
+		expected = append(expected, file+" CVE-2020-28500", file+" CVE-2020-8203")
+	}
+	if !slices.Equal(found, expected) {
+		return fmt.Errorf("dependencies: got %q, want %q", found, expected)
 	}
 	secrets, err := outcome(trivy.Secrets)
 	if err != nil {

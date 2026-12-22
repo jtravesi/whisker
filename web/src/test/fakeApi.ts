@@ -5,12 +5,19 @@ type Reply = { status: number; body?: unknown };
 type Handler = (req: Request, body: unknown) => Reply | Promise<Reply>;
 
 export function fakeApi(routes: Record<string, Handler>) {
-  const calls: { method: string; path: string; body: unknown; headers: Headers }[] = [];
+  const calls: { method: string; path: string; search: string; body: unknown; headers: Headers }[] =
+    [];
   const fetchMock = vi.fn(async (req: Request) => {
     const path = new URL(req.url).pathname;
     const text = await req.text();
     const body: unknown = text ? JSON.parse(text) : undefined;
-    calls.push({ method: req.method, path, body, headers: req.headers });
+    calls.push({
+      method: req.method,
+      path,
+      search: new URL(req.url).search,
+      body,
+      headers: req.headers,
+    });
     const handler = routes[`${req.method} ${path}`];
     const reply = handler
       ? await handler(req, body)

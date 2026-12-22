@@ -1,19 +1,25 @@
-// Finding fixtures for component tests (shapes from docs/api/openapi.yaml).
-import type { Finding } from "../features/findings/format.ts";
+// Vulnerability fixtures for component tests (shapes from docs/api/openapi.yaml).
+import type { Vulnerability, VulnerabilityDetail } from "../features/findings/format.ts";
 import { merge, SCAN_ID, type Overrides } from "./scans.ts";
 
 export const FINDING_ID = "8d1c2b1e-0000-4000-8000-0000000000f1";
 
+/** The scan that first found the fixtures, #9. */
+export const FIRST_SCAN_ID = "5c1c2b1e-0000-4000-8000-0000000000c9";
+
 let n = 0;
 
-/** A SAST finding; ids after the first are unique unless given. */
-export function finding(overrides: Overrides<Finding> = {}): Finding {
+/** A SAST vulnerability; ids after the first are unique unless given. */
+export function vulnerability(overrides: Overrides<Vulnerability> = {}): Vulnerability {
   const id = n === 0 ? FINDING_ID : `8d1c2b1e-0000-4000-8000-${String(n).padStart(12, "0")}`;
   n += 1;
-  return merge<Finding>(
+  return merge<Vulnerability>(
     {
       id,
-      scan_id: SCAN_ID,
+      status: "open",
+      new: false,
+      first_scan: { id: FIRST_SCAN_ID, number: 9 },
+      last_scan: { id: SCAN_ID, number: 13 },
       category: "sast",
       tool: "opengrep",
       tool_version: "1.9.2",
@@ -45,15 +51,14 @@ export function finding(overrides: Overrides<Finding> = {}): Finding {
         end_column: 72,
         snippet: '  const sql = "SELECT id, name, price FROM products ORDER BY " + sort;\n',
       },
-      created_at: "2026-12-19T18:08:00Z",
     },
     overrides,
   );
 }
 
-/** A dependency finding whose 4.0 score is estimated. */
-export function dependencyFinding(overrides: Overrides<Finding> = {}): Finding {
-  return finding({
+/** A dependency whose 4.0 score is estimated. */
+export function dependencyVulnerability(overrides: Overrides<Vulnerability> = {}): Vulnerability {
+  return vulnerability({
     category: "sca",
     tool: "trivy-sca",
     tool_version: "0.77.0",
@@ -88,8 +93,8 @@ export function dependencyFinding(overrides: Overrides<Finding> = {}): Finding {
   });
 }
 
-export function secretFinding(overrides: Overrides<Finding> = {}): Finding {
-  return finding({
+export function secretVulnerability(overrides: Overrides<Vulnerability> = {}): Vulnerability {
+  return vulnerability({
     category: "secrets",
     tool: "trivy-secrets",
     tool_version: "0.77.0",
@@ -105,4 +110,34 @@ export function secretFinding(overrides: Overrides<Finding> = {}): Finding {
     },
     ...overrides,
   });
+}
+
+/** What its page gets: one CVE for a dependency, and an occurrence per scan. */
+export function detail(
+  v: Vulnerability,
+  overrides: Overrides<VulnerabilityDetail> = {},
+): VulnerabilityDetail {
+  const d = v.location.dependency;
+  const occurrence = { tool: v.tool, new: false, location: v.location };
+  return merge<VulnerabilityDetail>(
+    {
+      ...v,
+      advisories: d
+        ? [
+            {
+              id: v.rule_id,
+              cvss: v.cvss,
+              severity: v.severity,
+              ...(d.fixed_version ? { fixed_version: d.fixed_version } : {}),
+            },
+          ]
+        : [],
+      occurrences: [
+        { ...occurrence, scan: v.last_scan },
+        { ...occurrence, scan: v.first_scan },
+      ],
+      occurrences_total: 2,
+    },
+    overrides,
+  );
 }

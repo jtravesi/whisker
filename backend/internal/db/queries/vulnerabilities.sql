@@ -62,3 +62,75 @@ WITH fixed AS (
 )
 INSERT INTO vulnerability_events (vulnerability_id, scan_id, from_status, to_status, created_at)
 SELECT id, @scan_id, 'open', 'fixed', sqlc.arg(now)::timestamptz FROM fixed;
+
+-- Reads for the API (F-011). Each vulnerability comes with its lead: the
+-- finding of its last scan with the highest score in the displayed CVSS
+-- version.
+
+-- The scan whose new vulnerabilities are marked: the newest finished one,
+-- unless no tool had finished in an older one.
+-- name: NewestComparableScan :one
+SELECT s.id FROM scans s
+WHERE s.project_id = @project_id AND s.status IN ('done', 'failed', 'cancelled')
+  AND s.number = (SELECT max(n.number) FROM scans n
+                  WHERE n.project_id = @project_id AND n.status IN ('done', 'failed', 'cancelled'))
+  AND EXISTS (SELECT 1 FROM scans o JOIN scan_jobs j ON j.scan_id = o.id
+              WHERE o.project_id = @project_id AND o.number < s.number AND j.status = 'done');
+
+-- A page of the open vulnerabilities or, with scan_id, of those the scan
+-- found, most severe first in the displayed CVSS version, then by location.
+-- name: ListVulnerabilities :many
+SELECT v.id, v.status, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
+    sqlc.embed(f)
+FROM vulnerabilities v
+JOIN findings f ON f.id = CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
+JOIN scans a ON a.id = v.first_scan_id
+JOIN scans b ON b.id = v.last_scan_id
+WHERE v.project_id = @project_id
+  AND CASE WHEN sqlc.narg(scan_id)::uuid IS NULL THEN v.status = 'open'
+      ELSE v.fingerprint IN (SELECT x.fingerprint FROM findings x WHERE x.project_id = @project_id AND x.scan_id = sqlc.narg(scan_id)::uuid) END
+ORDER BY CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_score ELSE v.cvss40_score END DESC,
+    f.file_path, f.start_line, f.start_col, f.package, f.rule_id, v.id
+LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(off)::int;
+
+-- name: CountVulnerabilities :one
+SELECT count(*) FROM vulnerabilities v
+WHERE v.project_id = @project_id
+  AND CASE WHEN sqlc.narg(scan_id)::uuid IS NULL THEN v.status = 'open'
+      ELSE v.fingerprint IN (SELECT x.fingerprint FROM findings x WHERE x.project_id = @project_id AND x.scan_id = sqlc.narg(scan_id)::uuid) END;
+
+-- name: GetVulnerability :one
+SELECT v.id, v.status, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
+    v.fingerprint, sqlc.embed(f)
+FROM vulnerabilities v
+JOIN findings f ON f.id = CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
+JOIN scans a ON a.id = v.first_scan_id
+JOIN scans b ON b.id = v.last_scan_id
+WHERE v.project_id = @project_id AND v.id = @id;
+
+-- The findings of these vulnerabilities in their last scan, highest score
+-- first: what their CWE IDs and advisories come from.
+-- name: ListLastFindings :many
+SELECT v.id AS vulnerability_id, f.rule_id, f.cwe, f.fixed_version,
+    f.cvss31_vector, f.cvss31_score, f.cvss31_estimated, f.cvss40_vector, f.cvss40_score, f.cvss40_estimated
+FROM vulnerabilities v
+JOIN findings f ON f.project_id = v.project_id AND f.fingerprint = v.fingerprint AND f.scan_id = v.last_scan_id
+WHERE v.project_id = @project_id AND v.id = ANY(@ids::uuid[])
+ORDER BY CASE WHEN sqlc.arg(by_cvss31)::bool THEN f.cvss31_score ELSE f.cvss40_score END DESC, f.rule_id, f.id;
+
+-- The scans that found a vulnerability, newest first, with one finding of
+-- each: the findings of one scan share their location.
+-- name: ListOccurrences :many
+SELECT s.number AS scan_number, sqlc.embed(f)
+FROM (
+    SELECT DISTINCT ON (x.scan_id) x.id FROM findings x
+    WHERE x.project_id = @project_id AND x.fingerprint = @fingerprint
+    ORDER BY x.scan_id, x.rule_id, x.id
+) o
+JOIN findings f ON f.id = o.id
+JOIN scans s ON s.id = f.scan_id
+ORDER BY s.number DESC
+LIMIT sqlc.arg(lim)::int;
+
+-- name: CountOccurrences :one
+SELECT count(DISTINCT scan_id) FROM findings WHERE project_id = @project_id AND fingerprint = @fingerprint;

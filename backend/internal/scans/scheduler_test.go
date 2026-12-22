@@ -304,10 +304,7 @@ func TestFindingsStoredWithTheJob(t *testing.T) {
 	f.box.returns(stdout("findings=2"), nil)
 	j := f.claim()
 	f.sched.Process(f.ctx, j)
-	rows, err := f.q.ListScanFindings(f.ctx, sqlc.ListScanFindingsParams{ProjectID: f.project, ScanID: s.ID, Lim: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rows := f.findings(s.ID)
 	if len(rows) != 2 {
 		t.Fatalf("%d findings", len(rows))
 	}
@@ -390,9 +387,9 @@ func TestDependencyAndSecretFindingsStored(t *testing.T) {
 		s := f.launch(f.upload(f.project, "ready"), "trivy-sca")
 		f.box.returns(stdout(out), nil)
 		f.sched.Process(f.ctx, f.claim())
-		rows, err := f.q.ListScanFindings(f.ctx, sqlc.ListScanFindingsParams{ProjectID: f.project, ScanID: s.ID, Lim: 10})
-		if err != nil || len(rows) != 1 {
-			t.Fatalf("%d findings, %v", len(rows), err)
+		rows := f.findings(s.ID)
+		if len(rows) != 1 {
+			t.Fatalf("%d findings", len(rows))
 		}
 		return f.get(s.ID), rows[0]
 	}

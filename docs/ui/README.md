@@ -185,6 +185,16 @@ Implementation notes for the 0.1 findings screens (Findings tab, Finding detail,
 - The finding page's title is the page's second heading (the project name is the first), as on Scan detail. Copy path says "Copied" for two seconds; where the browser offers no clipboard (plain HTTP outside localhost) it says "Copy failed".
 - The projects list's Last scan cell shows the newest scan's date and mode; Open findings counts the newest finished scan (see F-002), zeros included.
 
+Implementation notes for the 0.2 findings screens, first part: grouping into vulnerabilities (F-011). They replace the 0.1 notes above where they differ:
+- The Findings tab lists the project's open vulnerabilities. The scan selector starts at **Any** and keeps the 0.1 labels ("Scan #13 · 19 Dec 2026, 18:02 · Done") instead of the design's short numbers. The Scan details link shows only with a scan selected. A link to a scan that does not exist offers "Show all open findings".
+- The table has the designed New chip and Status column, and no longer the 0.1 Confidence column (it stays on the finding's page). Verification arrives in 0.6. The Open chip has the designed icon; the design draws no icon for Fixed.
+- The footer says "Showing 1–8 of 8 vulnerabilities · Open · most severe first"; with a scan selected, the scan and its date instead of the status.
+- With Any, the notices are about the newest finished scan. When it failed or was cancelled they end "Findings of the tools that did not finish are from earlier scans." A newer scan in progress says "Scan #14 is running. View progress". With nothing open, the empty state is that of the newest finished scan; if that scan did find something, which a tool of a later scan has since found fixed, it says "No open findings. Everything found in this project is fixed." (not drawn).
+- The finding's page has the status chip, the "First seen in scan #17 · last seen in scan #21" line and the Occurrences table with one row per scan. Over 100 it shows the newest 100 and says so. Its back link returns to the list it was opened from.
+- **Approved difference from the design**: a package with several CVEs is one vulnerability. Its dependency panel shows "Installed" alone and a full-width "CVEs · 3" list ("Advisories" when some ID is not a CVE), highest score first, each with its score and "→ fixed version" or "No fixed version yet". With one CVE the panel is as designed.
+- The projects list's Open findings counts open vulnerabilities.
+- Not in this part: the severity summary, search, filters and the global Findings page (filters item); the triage, report texts and history panels (triage item).
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.

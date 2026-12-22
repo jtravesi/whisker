@@ -1,16 +1,25 @@
 // Types, labels and formatting shared by the findings screens (designs:
-// Findings and FindingDetail, 0.1 frames; ProjectsStates). Behaviour:
-// docs/specs.md, F-004 and F-013. Every text here comes from a scanner or
+// Findings and FindingDetail; ProjectsStates). Behaviour: docs/specs.md,
+// F-004, F-011 and F-013. Every text here comes from a scanner or
 // the scanned code: it is rendered as text, never as HTML (SEC-16).
 
 import type { components } from "../../api/schema.gen.ts";
 import type { CvssVersion, Project } from "../projects/format.ts";
 import { TOOLS } from "../scans/format.ts";
 
-export type Finding = components["schemas"]["Finding"];
+export type Vulnerability = components["schemas"]["Vulnerability"];
+export type VulnerabilityDetail = components["schemas"]["VulnerabilityDetail"];
+export type VulnerabilityStatus = components["schemas"]["VulnerabilityStatus"];
+export type Advisory = components["schemas"]["Advisory"];
+export type FindingLocation = components["schemas"]["FindingLocation"];
 export type Severity = components["schemas"]["Severity"];
 export type Confidence = components["schemas"]["Confidence"];
 export type OpenFindings = components["schemas"]["ProjectOpenFindings"];
+
+/** Router state of a finding's page: the scan its list was for, null for any. */
+export interface FromList {
+  scanId: string | null;
+}
 
 export const PAGE_SIZE = 50;
 
@@ -36,14 +45,19 @@ export const CONFIDENCE_LABELS: Record<Confidence, string> = {
   low: "Low",
 };
 
-export const CATEGORY_LABELS: Record<Finding["category"], string> = {
+export const STATUS_LABELS: Record<VulnerabilityStatus, string> = {
+  open: "Open",
+  fixed: "Fixed",
+};
+
+export const CATEGORY_LABELS: Record<Vulnerability["category"], string> = {
   sast: "SAST",
   sca: "SCA",
   secrets: "Secrets",
 };
 
 /** "SAST · Opengrep": the finding's category and tool. */
-export function toolLine(f: Pick<Finding, "category" | "tool">): string {
+export function toolLine(f: Pick<Vulnerability, "category" | "tool">): string {
   return `${CATEGORY_LABELS[f.category]} · ${TOOLS[f.tool].name}`;
 }
 
@@ -57,25 +71,25 @@ export function owaspCode(id: string): string {
 }
 
 /** "A05 Injection" (design: Findings, CWE / OWASP column). */
-export function owaspShort(owasp: NonNullable<Finding["owasp"]>): string {
+export function owaspShort(owasp: NonNullable<Vulnerability["owasp"]>): string {
   return `${owaspCode(owasp.id)} ${owasp.name}`.trim();
 }
 
 /** "src/routes/products.js:42", or "lodash@4.17.15" for a dependency. */
-export function locationText(f: Pick<Finding, "location">): string {
+export function locationText(f: Pick<Vulnerability, "location">): string {
   const { file, start_line, dependency: d } = f.location;
   if (d) return `${d.package}@${d.installed_version}`;
   return start_line === undefined ? file : `${file}:${start_line}`;
 }
 
 /** "config/aws.js:7", or "certs/server.pem:1–27" for a secret of several lines. */
-export function secretPlace(l: Finding["location"]): string {
+export function secretPlace(l: FindingLocation): string {
   const range = l.end_line === l.start_line ? "" : `–${l.end_line}`;
   return `${l.file}:${l.start_line}${range}`;
 }
 
 /** "line 42 · columns 15–72", "line 42" or "lines 42–45" (design: FindingDetail). */
-export function linesText(l: Finding["location"]): string {
+export function linesText(l: FindingLocation): string {
   if (l.start_line === undefined) return "";
   if (l.start_line !== l.end_line) return `lines ${l.start_line}–${l.end_line}`;
   if (l.start_column === undefined) return `line ${l.start_line}`;
@@ -93,7 +107,7 @@ export interface ShownScore {
 }
 
 /** The score in the project's CVSS version, and the other one. */
-export function scores(f: Pick<Finding, "cvss">, version: Project["cvss_version"]) {
+export function scores(f: Pick<Vulnerability, "cvss">, version: Project["cvss_version"]) {
   // With no published version, both come from the source's severity (F-013).
   const none = f.cvss.v3_1.estimated && f.cvss.v4_0.estimated;
   const v31: ShownScore = { version: "3.1", ...f.cvss.v3_1, basis: none ? "severity" : "4.0" };
@@ -116,7 +130,7 @@ export function rating(score: number): Severity {
 }
 
 /** The snippet's lines, numbered from the finding's first line. */
-export function snippetLines(l: Finding["location"]): { n: number; text: string }[] {
+export function snippetLines(l: FindingLocation): { n: number; text: string }[] {
   const first = l.start_line;
   const text = l.snippet?.replace(/\r?\n$/, "");
   if (!text || first === undefined) return [];

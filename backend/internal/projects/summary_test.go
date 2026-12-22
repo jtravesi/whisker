@@ -14,7 +14,7 @@ import (
 type scores [2]float64
 
 // scan stores scan number n of a project with the given status and one
-// finding per entry of fs. Written in SQL: the scans package imports this
+// open vulnerability per entry of fs. Written in SQL: the scans package imports this
 // one.
 func (f *fixture) scan(t *testing.T, project uuid.UUID, by auth.Principal, n int, status string, fs ...scores) uuid.UUID {
 	t.Helper()
@@ -99,29 +99,40 @@ func TestScanSummaryOnlyActiveScans(t *testing.T) {
 	}
 }
 
-func TestScanSummaryUsesTheNewestFinishedScan(t *testing.T) {
+func TestScanSummaryCountsOpenVulnerabilities(t *testing.T) {
 	f := newFixture(t)
 	jane := f.user(t, "jane", auth.RoleUser)
 	a := f.create(t, jane, "acme-webshop")
-	f.scan(t, a.ID, jane, 1, "done", scores{9.8, 9.8}, scores{9.8, 9.8})
-	cancelled := f.scan(t, a.ID, jane, 2, "cancelled", scores{5.0, 5.0})
+	first := f.scan(t, a.ID, jane, 1, "done", scores{9.8, 9.8}, scores{9.8, 9.8})
+	f.scan(t, a.ID, jane, 2, "cancelled", scores{5.0, 5.0})
 	queued := f.scan(t, a.ID, jane, 3, "queued")
 
 	v := f.view(t, jane, a.ID)
 	if v.LastScan == nil || v.LastScan.ID != queued || v.LastScan.Status != "queued" {
 		t.Fatalf("last scan: %+v", v.LastScan)
 	}
-	want := OpenFindings{ScanID: cancelled, ScanNumber: 2, Medium: 1}
+	// Those of every scan count, not only of the newest.
+	want := OpenFindings{Critical: 2, Medium: 1}
 	if v.OpenFindings == nil || *v.OpenFindings != want {
 		t.Fatalf("counts: %+v, want %+v", v.OpenFindings, want)
 	}
 
-	// A finished scan without findings counts zero, not "none".
-	failed := f.scan(t, a.ID, jane, 4, "failed")
+	// Fixed ones do not count, and none open is zero, not "none".
+	fix := func(where string, args ...any) {
+		t.Helper()
+		if _, err := f.svc.pool.Exec(f.ctx, "UPDATE vulnerabilities SET status = 'fixed' WHERE "+where, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fix("first_scan_id = $1", first)
 	v = f.view(t, jane, a.ID)
-	want = OpenFindings{ScanID: failed, ScanNumber: 4}
-	if v.OpenFindings == nil || *v.OpenFindings != want {
-		t.Fatalf("counts after empty failed scan: %+v", v.OpenFindings)
+	if want = (OpenFindings{Medium: 1}); v.OpenFindings == nil || *v.OpenFindings != want {
+		t.Fatalf("counts after a fix: %+v", v.OpenFindings)
+	}
+	fix("true")
+	v = f.view(t, jane, a.ID)
+	if v.OpenFindings == nil || *v.OpenFindings != (OpenFindings{}) {
+		t.Fatalf("counts with all fixed: %+v", v.OpenFindings)
 	}
 }
 
@@ -142,14 +153,14 @@ func TestScanSummaryRatesInTheProjectsVersion(t *testing.T) {
 		scores{10.0, 0.0}, // critical, none
 	)
 	v := f.view(t, jane, a.ID)
-	if got, want := *v.OpenFindings, (OpenFindings{ScanID: v.OpenFindings.ScanID, ScanNumber: 1, Critical: 1, High: 2, Medium: 2, Low: 2}); got != want {
+	if got, want := *v.OpenFindings, (OpenFindings{Critical: 1, High: 2, Medium: 2, Low: 2}); got != want {
 		t.Fatalf("4.0 counts: %+v, want %+v", got, want)
 	}
 	if _, err := f.svc.Update(f.ctx, jane, a.ID, Settings{CVSSVersion: ptr("3.1")}, testMeta); err != nil {
 		t.Fatal(err)
 	}
 	v = f.view(t, jane, a.ID)
-	if got, want := *v.OpenFindings, (OpenFindings{ScanID: v.OpenFindings.ScanID, ScanNumber: 1, Critical: 2, High: 2, Medium: 2, Low: 2}); got != want {
+	if got, want := *v.OpenFindings, (OpenFindings{Critical: 2, High: 2, Medium: 2, Low: 2}); got != want {
 		t.Fatalf("3.1 counts: %+v, want %+v", got, want)
 	}
 }
@@ -177,11 +188,9 @@ func TestScanSummaryInListsAndArchivedProjects(t *testing.T) {
 		if v.OpenFindings == nil || v.LastScan == nil {
 			t.Fatalf("%s: no summary", v.Name)
 		}
-		o := *v.OpenFindings
-		o.ScanID = uuid.Nil
-		got[v.Name] = o
+		got[v.Name] = *v.OpenFindings
 	}
-	if got["acme-webshop"] != (OpenFindings{ScanNumber: 1, Critical: 1}) || got["billing-api"] != (OpenFindings{ScanNumber: 2, Low: 1}) {
+	if got["acme-webshop"] != (OpenFindings{Critical: 1}) || got["billing-api"] != (OpenFindings{Medium: 2, Low: 1}) {
 		t.Fatalf("counts: %+v", got)
 	}
 

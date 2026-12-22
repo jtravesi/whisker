@@ -225,70 +225,6 @@ func (q *Queries) GetProjectMemberRole(ctx context.Context, arg GetProjectMember
 	return role, err
 }
 
-const latestFinishedScanCounts = `-- name: LatestFinishedScanCounts :many
-WITH latest AS (
-    SELECT DISTINCT ON (s.project_id) s.project_id, s.id, s.number, p.cvss_version
-    FROM scans s
-    JOIN projects p ON p.id = s.project_id
-    WHERE s.project_id = ANY($1::uuid[])
-      AND s.status IN ('done', 'failed', 'cancelled')
-    ORDER BY s.project_id, s.number DESC
-)
-SELECT l.project_id, l.id AS scan_id, l.number AS scan_number,
-       count(f.score) FILTER (WHERE f.score >= 9.0) AS critical,
-       count(f.score) FILTER (WHERE f.score >= 7.0 AND f.score < 9.0) AS high,
-       count(f.score) FILTER (WHERE f.score >= 4.0 AND f.score < 7.0) AS medium,
-       count(f.score) FILTER (WHERE f.score > 0 AND f.score < 4.0) AS low
-FROM latest l
-LEFT JOIN LATERAL (
-    SELECT CASE WHEN l.cvss_version = '3.1' THEN fi.cvss31_score ELSE fi.cvss40_score END AS score
-    FROM findings fi
-    WHERE fi.scan_id = l.id
-) f ON true
-GROUP BY l.project_id, l.id, l.number
-`
-
-type LatestFinishedScanCountsRow struct {
-	ProjectID  uuid.UUID
-	ScanID     uuid.UUID
-	ScanNumber int32
-	Critical   int64
-	High       int64
-	Medium     int64
-	Low        int64
-}
-
-// Findings of each project's newest finished scan by rating, in the
-// project's CVSS version, with the thresholds of findings.Rating. None is not
-// counted. Projects without a finished scan have no row.
-func (q *Queries) LatestFinishedScanCounts(ctx context.Context, projectIds []uuid.UUID) ([]LatestFinishedScanCountsRow, error) {
-	rows, err := q.db.Query(ctx, latestFinishedScanCounts, projectIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []LatestFinishedScanCountsRow
-	for rows.Next() {
-		var i LatestFinishedScanCountsRow
-		if err := rows.Scan(
-			&i.ProjectID,
-			&i.ScanID,
-			&i.ScanNumber,
-			&i.Critical,
-			&i.High,
-			&i.Medium,
-			&i.Low,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const latestProjectScans = `-- name: LatestProjectScans :many
 SELECT DISTINCT ON (project_id) project_id, id, number, mode, status, created_at
 FROM scans
@@ -453,6 +389,60 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 			&i.ArchivedAt,
 			&i.MemberRole,
 			&i.MemberCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const openVulnerabilityCounts = `-- name: OpenVulnerabilityCounts :many
+SELECT p.id AS project_id,
+       count(v.score) FILTER (WHERE v.score >= 9.0) AS critical,
+       count(v.score) FILTER (WHERE v.score >= 7.0 AND v.score < 9.0) AS high,
+       count(v.score) FILTER (WHERE v.score >= 4.0 AND v.score < 7.0) AS medium,
+       count(v.score) FILTER (WHERE v.score > 0 AND v.score < 4.0) AS low
+FROM projects p
+LEFT JOIN LATERAL (
+    SELECT CASE WHEN p.cvss_version = '3.1' THEN x.cvss31_score ELSE x.cvss40_score END AS score
+    FROM vulnerabilities x
+    WHERE x.project_id = p.id AND x.status = 'open'
+) v ON true
+WHERE p.id = ANY($1::uuid[])
+  AND EXISTS (SELECT 1 FROM scans s WHERE s.project_id = p.id AND s.status IN ('done', 'failed', 'cancelled'))
+GROUP BY p.id
+`
+
+type OpenVulnerabilityCountsRow struct {
+	ProjectID uuid.UUID
+	Critical  int64
+	High      int64
+	Medium    int64
+	Low       int64
+}
+
+// Open vulnerabilities of each project by rating, in the project's CVSS
+// version, with the thresholds of findings.Rating (F-011). None is not
+// counted. Projects without a finished scan have no row.
+func (q *Queries) OpenVulnerabilityCounts(ctx context.Context, projectIds []uuid.UUID) ([]OpenVulnerabilityCountsRow, error) {
+	rows, err := q.db.Query(ctx, openVulnerabilityCounts, projectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OpenVulnerabilityCountsRow
+	for rows.Next() {
+		var i OpenVulnerabilityCountsRow
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.Critical,
+			&i.High,
+			&i.Medium,
+			&i.Low,
 		); err != nil {
 			return nil, err
 		}
