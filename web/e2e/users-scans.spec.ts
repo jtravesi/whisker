@@ -122,8 +122,67 @@ test("an archive is uploaded, extracted and scanned with Opengrep", async () => 
   await shot(sara, "scan-done");
 });
 
+test("the project opens on the findings of the scan", async () => {
+  await sara.getByRole("button", { name: "View findings" }).click();
+  await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings\?scan=[0-9a-f-]{36}$/);
+  await expect(sara.getByRole("combobox", { name: "Scan" })).toHaveValue(/[0-9a-f-]{36}/);
+  await expect(sara.getByText(/^Showing 1–2 of 2 findings · scan #1 · /)).toBeVisible();
+
+  // The landing tab picks the same scan: the newest finished one.
+  await sara.getByRole("navigation", { name: "Breadcrumb" }).getByText("scan-demo").click();
+  await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings$/);
+  const table = sara.getByRole("table");
+  await expect(table.getByRole("columnheader", { name: "CVSS 4.0" })).toBeVisible();
+  const evalRow = table
+    .getByRole("row")
+    .filter({ has: sara.getByRole("link", { name: "Code evaluated from a variable" }) });
+  await expect(evalRow.getByText("Critical")).toBeVisible();
+  await expect(evalRow.getByText("shop/src/calc.js:2")).toBeVisible();
+  await expect(evalRow.getByText("CWE-95")).toBeVisible();
+  await expect(evalRow.getByText("A05 Injection")).toBeVisible();
+  await expect(evalRow.getByText("9.3")).toBeVisible();
+  await expect(evalRow.getByText("Medium")).toBeVisible();
+  await expect(
+    table.getByRole("link", { name: "OS command run through a shell with a variable" }),
+  ).toBeVisible();
+  await shot(sara, "findings");
+
+  await evalRow.getByRole("link", { name: "Code evaluated from a variable" }).click();
+  await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings\/[0-9a-f-]{36}$/);
+  await expect(sara.getByRole("navigation", { name: "Breadcrumb" })).toHaveText(
+    "Projects / scan-demo / Findings / Code evaluated from a variable",
+  );
+  await expect(sara.getByRole("heading", { name: "Code evaluated from a variable" })).toBeVisible();
+  await expect(sara.getByText("js-code-injection-eval")).toBeVisible();
+  await expect(sara.getByRole("link", { name: "#1" })).toBeVisible();
+  const cvss = sara.getByRole("region", { name: "CVSS" });
+  await expect(cvss.getByText("CVSS · shown version 4.0")).toBeVisible();
+  await expect(cvss.getByText("CVSS 3.1 9.8")).toBeVisible();
+  await expect(sara.getByRole("region", { name: "CWE" })).toHaveText("CWECWE-95");
+  await expect(sara.getByRole("region", { name: "OWASP Top 10:2025" })).toContainText(
+    "A05Injection",
+  );
+  const location = sara.getByRole("region", { name: "Location · code" });
+  await expect(location.getByText("shop/src/calc.js", { exact: true })).toBeVisible();
+  await expect(location.locator("pre")).toHaveText("2  return eval(req.body.expr);");
+  await shot(sara, "finding-detail");
+
+  await sara.getByRole("link", { name: "← Back to findings" }).click();
+  await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings\?scan=[0-9a-f-]{36}$/);
+  await expect(sara.getByRole("table")).toBeVisible();
+
+  await sara.getByRole("link", { name: "Projects", exact: true }).first().click();
+  const project = sara.getByRole("row").filter({ hasText: "scan-demo" });
+  await expect(project).toContainText("SAST only");
+  await expect(project.getByTitle("Critical")).toHaveText("CCritical2");
+  await expect(project.getByTitle("High")).toHaveText("HHigh0");
+  await shot(sara, "projects-scanned");
+  await project.getByRole("link", { name: "scan-demo" }).click();
+  await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings$/);
+});
+
 test("the Scans tab lists the scan, and a Manager deletes the uploaded code", async () => {
-  await sara.getByRole("navigation", { name: "Breadcrumb" }).getByText("Scans").click();
+  await sara.getByRole("navigation", { name: "Project sections" }).getByText("Scans").click();
   const row = sara.getByRole("row").filter({ has: sara.getByRole("link", { name: "#1" }) });
   await expect(row.getByText("Done")).toBeVisible();
   await expect(row.getByText("shop-src.tar.gz")).toBeVisible();

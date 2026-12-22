@@ -786,6 +786,34 @@ export interface components {
             /** Format: int64 */
             member_count: number;
             my_role: components["schemas"]["EffectiveProjectRole"];
+            last_scan?: components["schemas"]["ProjectLastScan"];
+            open_findings?: components["schemas"]["ProjectOpenFindings"];
+        };
+        /** @description The project's newest scan, whatever its status. Absent when it has none. */
+        ProjectLastScan: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            number: number;
+            mode: components["schemas"]["ScanMode"];
+            status: components["schemas"]["ScanStatus"];
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description Findings of the project's newest finished scan (done, failed or cancelled) by severity, rated in the project's CVSS version. Findings rated None are not counted. Every finding is open until triage arrives. Absent when the project has no finished scan. */
+        ProjectOpenFindings: {
+            /** Format: uuid */
+            scan_id: string;
+            /** Format: int64 */
+            scan_number: number;
+            /** Format: int64 */
+            critical: number;
+            /** Format: int64 */
+            high: number;
+            /** Format: int64 */
+            medium: number;
+            /** Format: int64 */
+            low: number;
         };
         ProjectList: {
             projects: components["schemas"]["Project"][];

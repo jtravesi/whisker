@@ -13,8 +13,9 @@ import { Icon } from "../../components/icons.tsx";
 import { Button, Chip, Notice } from "../../components/ui.tsx";
 import type { CurrentUser } from "../../session/session.ts";
 import a from "../users/admin.module.css";
-import { useProjectByName } from "./api.ts";
+import { useFinding } from "../findings/api.ts";
 import { useScan } from "../scans/api.ts";
+import { useProjectByName } from "./api.ts";
 import { canAnalyse, canManage, isArchived, type Project } from "./format.ts";
 import { ProjectDialogs, type ProjectDialogState } from "./ProjectDialogs.tsx";
 import { RoleChip } from "./parts.tsx";
@@ -31,29 +32,35 @@ export function useProjectContext(): ProjectContext {
 }
 
 type Page =
-  | { kind: "tab"; tab: "Scans" | "Members" | "Settings" }
+  | { kind: "tab"; tab: "Findings" | "Scans" | "Members" | "Settings" }
   | { kind: "newScan" }
-  | { kind: "scan"; scanId: string };
+  | { kind: "scan"; scanId: string }
+  | { kind: "finding"; findingId: string };
 
 /** Which project page the URL shows (routes.tsx). */
 function usePage(): Page {
+  const finding = useMatch("/projects/:name/findings/:findingId");
   const scan = useMatch("/projects/:name/scans/:scanId");
   const scans = useMatch("/projects/:name/scans");
+  const members = useMatch("/projects/:name/members");
   const settings = useMatch("/projects/:name/settings");
   const scanId = scan?.params.scanId;
+  const findingId = finding?.params.findingId;
+  if (findingId) return { kind: "finding", findingId };
   if (scanId === "new") return { kind: "newScan" };
   if (scanId) return { kind: "scan", scanId };
   if (scans) return { kind: "tab", tab: "Scans" };
+  if (members) return { kind: "tab", tab: "Members" };
   if (settings) return { kind: "tab", tab: "Settings" };
-  return { kind: "tab", tab: "Members" };
+  return { kind: "tab", tab: "Findings" };
 }
 
 /**
- * Project page (designs: ProjectPage, Scans, ScanNew, ScanDetail):
- * breadcrumb, header with the caller's role and New scan, the section tabs,
- * and the archived notice on every page. New scan and a scan's detail have
- * no tabs. The Findings tab arrives with its feature; Members is the landing
- * tab until then.
+ * Project page (designs: ProjectPage, Findings, FindingDetail, Scans,
+ * ScanNew, ScanDetail): breadcrumb, header with the caller's role and New
+ * scan, the section tabs, and the archived notice on every page. New scan,
+ * a scan's detail and a finding's detail have no tabs. Findings is the
+ * landing tab.
  */
 export function ProjectLayout({ me }: { me: CurrentUser }) {
   const { name = "" } = useParams();
@@ -108,6 +115,9 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
       </div>
       {page.kind === "tab" && (
         <nav className={a.tabs} aria-label="Project sections">
+          <NavLink to={`${base}/findings`} end className={tabClass}>
+            Findings
+          </NavLink>
           <NavLink to={`${base}/scans`} end className={tabClass}>
             Scans
           </NavLink>
@@ -143,7 +153,7 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
   );
 }
 
-/** The last breadcrumb parts: "Scans", "Scans / #13", "New scan"… */
+/** The last breadcrumb parts: "Scans", "Scans / #13", "Findings / <title>"… */
 function Crumb({ page, base, projectId }: { page: Page; base: string; projectId: string }) {
   switch (page.kind) {
     case "tab":
@@ -157,7 +167,20 @@ function Crumb({ page, base, projectId }: { page: Page; base: string; projectId:
           <ScanNumber projectId={projectId} id={page.scanId} />
         </>
       );
+    case "finding":
+      return (
+        <>
+          <Link to={`${base}/findings`}>Findings</Link> /{" "}
+          <FindingTitle projectId={projectId} id={page.findingId} />
+        </>
+      );
   }
+}
+
+/** Shares the detail page's query, so it adds no request. */
+function FindingTitle({ projectId, id }: { projectId: string; id: string }) {
+  const finding = useFinding(projectId, id);
+  return <>{finding.data?.title ?? ""}</>;
 }
 
 /** Shares the detail page's query, so it adds no request. */

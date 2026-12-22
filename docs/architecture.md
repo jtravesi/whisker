@@ -116,7 +116,7 @@ Modules talk through internal service interfaces, never through each other's tab
   - secret: `file, line, secret_type, redacted_match`
   - http: `method, url, path_template, parameter, evidence (request/response)`
   - plus `fingerprint` and `raw_ref`.
-- In 0.1 findings come from Opengrep only: code location (file, start and end line and column, snippet), no category, CAPEC, dataflow, fingerprint or raw reference yet. Severity is not stored: it is the rating of the score in the project's CVSS version.
+- In 0.1 findings come from Opengrep only: code location (file, start and end line and column, snippet), no category, CAPEC, dataflow, fingerprint or raw reference yet. Severity is not stored: it is the rating of the score in the project's CVSS version. The projects list's last scan and open-finding counts are not stored either: they are computed when projects are read, for the projects the caller may see, from the newest scan and the newest finished scan of each.
 - **Vulnerability** (what the dashboard shows): one or more findings deduplicated or correlated into one issue, with triage state, assignee, CVSS (tool-provided or analyst-adjusted), history.
 
 Fingerprints keep findings stable across scans so triage carries over (new / persistent / fixed).

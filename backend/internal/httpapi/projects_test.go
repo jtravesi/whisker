@@ -416,3 +416,34 @@ func TestCreateProjectAndListShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectScanSummaryShape(t *testing.T) {
+	at := time.Date(2026, 12, 19, 18, 2, 0, 0, time.UTC)
+	scan := uuid.New()
+	v := projects.View{ID: uuid.New(), Name: "acme-webshop", CVSSVersion: "4.0", MyRole: projects.RoleViewer}
+	body, err := json.Marshal(toProject(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "last_scan") || strings.Contains(string(body), "open_findings") {
+		t.Fatalf("summaries of a project without scans: %s", body)
+	}
+	v.LastScan = &projects.LastScan{ID: scan, Number: 13, Mode: "sast", Status: "done", CreatedAt: at}
+	v.OpenFindings = &projects.OpenFindings{ScanID: scan, ScanNumber: 13, Critical: 2, High: 5, Medium: 11, Low: 7}
+	body, err = json.Marshal(toProject(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		LastScan     map[string]any `json:"last_scan"`
+		OpenFindings map[string]any `json:"open_findings"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	wantLast := map[string]any{"id": scan.String(), "number": 13.0, "mode": "sast", "status": "done", "created_at": "2026-12-19T18:02:00Z"}
+	wantOpen := map[string]any{"scan_id": scan.String(), "scan_number": 13.0, "critical": 2.0, "high": 5.0, "medium": 11.0, "low": 7.0}
+	if fmt.Sprint(got.LastScan) != fmt.Sprint(wantLast) || fmt.Sprint(got.OpenFindings) != fmt.Sprint(wantOpen) {
+		t.Fatalf("summaries: %s", body)
+	}
+}

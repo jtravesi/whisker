@@ -105,6 +105,52 @@ describe("ProjectsPage", () => {
     );
   });
 
+  it("shows the last scan and the open findings of each project", async () => {
+    const scanned = project({
+      my_role: "manager",
+      last_scan: {
+        id: "5c1c2b1e-0000-4000-8000-0000000000c2",
+        number: 14,
+        mode: "sast",
+        status: "running",
+        created_at: "2026-12-20T09:00:00Z",
+      },
+      open_findings: {
+        scan_id: "5c1c2b1e-0000-4000-8000-0000000000c1",
+        scan_number: 13,
+        critical: 3,
+        high: 11,
+        medium: 0,
+        low: 17,
+      },
+    });
+    const running = project({
+      id: "7a1c2b1e-0000-4000-8000-0000000000a2",
+      name: "billing-api",
+      last_scan: {
+        id: "5c1c2b1e-0000-4000-8000-0000000000c3",
+        number: 1,
+        mode: "sast",
+        status: "running",
+        created_at: "2026-12-19T09:00:00Z",
+      },
+    });
+    setup(regularUser, { active: [scanned, running], archived: [] });
+    const acme = await row("acme-webshop");
+    expect(acme.getByText("20 Dec 2026")).toBeTruthy();
+    expect(acme.getByText("SAST only")).toBeTruthy();
+    const counts = ["Critical", "High", "Medium", "Low"].map((level) => acme.getByTitle(level));
+    expect(counts.map((c) => c.textContent)).toEqual([
+      "CCritical3",
+      "HHigh11",
+      "MMedium0",
+      "LLow17",
+    ]);
+    const billing = await row("billing-api");
+    expect(billing.getByText("19 Dec 2026")).toBeTruthy();
+    expect(billing.getByText("No findings")).toBeTruthy();
+  });
+
   it("hides archived projects until the Status filter asks for them", async () => {
     const { api, user } = setup(regularUser);
     await screen.findByRole("link", { name: "acme-webshop" });

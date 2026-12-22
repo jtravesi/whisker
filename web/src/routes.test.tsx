@@ -48,7 +48,7 @@ describe("route guards", () => {
     ["/projects", { ...adminUser, global_role: "user" }, "/projects"],
     ["/projects/acme/settings", null, "/login"],
     ["/projects/acme", { ...adminUser, restrictions: ["password_change"] }, "/setup/password"],
-    ["/projects/acme", { ...adminUser, global_role: "user" }, "/projects/acme/members"],
+    ["/projects/acme", { ...adminUser, global_role: "user" }, "/projects/acme/findings"],
     ["/users", { ...adminUser, restrictions: ["mfa_enrollment"] }, "/setup/mfa"],
   ];
   for (const [from, user, to] of cases) {

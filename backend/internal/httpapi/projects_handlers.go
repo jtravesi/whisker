@@ -113,12 +113,24 @@ func projectError(err error) (projectErrorResponse, bool) {
 var badProjectRequest = projectErrorResponse{status: http.StatusBadRequest, code: "invalid request"}
 
 func toProject(v projects.View) Project {
-	return Project{
+	p := Project{
 		Id: v.ID, Name: v.Name, Description: v.Description,
 		ReportLanguage: ReportLanguage(v.ReportLanguage), CvssVersion: CvssVersion(v.CVSSVersion),
 		CreatedAt: v.CreatedAt, CreatedBy: UserRef{Id: v.CreatedBy, Username: v.CreatedByUsername},
 		ArchivedAt: v.ArchivedAt, MemberCount: v.MemberCount, MyRole: EffectiveProjectRole(v.MyRole),
 	}
+	if s := v.LastScan; s != nil {
+		p.LastScan = &ProjectLastScan{
+			Id: s.ID, Number: s.Number, Mode: ScanMode(s.Mode), Status: ScanStatus(s.Status), CreatedAt: s.CreatedAt,
+		}
+	}
+	if o := v.OpenFindings; o != nil {
+		p.OpenFindings = &ProjectOpenFindings{
+			ScanId: o.ScanID, ScanNumber: o.ScanNumber,
+			Critical: o.Critical, High: o.High, Medium: o.Medium, Low: o.Low,
+		}
+	}
+	return p
 }
 
 func toMember(m projects.Member) ProjectMember {

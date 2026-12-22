@@ -53,7 +53,7 @@ function setup(
     [`GET ${base}/members`]: () => ({ status: 200, body: { members: list } }),
     ...extra,
   });
-  const app = renderApp(`/projects/${p.name}`);
+  const app = renderApp(`/projects/${p.name}/members`);
   return { api, ...app, user: userEvent.setup() };
 }
 
@@ -61,7 +61,7 @@ const rowOf = async (name: string) =>
   within((await screen.findByText(name)).closest("tr") as HTMLElement);
 
 describe("ProjectMembersPage", () => {
-  it("opens on Members with the project header and the members table", async () => {
+  it("shows the project header, the tabs and the members table", async () => {
     const { router } = setup(project());
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/projects/acme-webshop/members"),
@@ -73,12 +73,11 @@ describe("ProjectMembersPage", () => {
         "page",
       ),
     );
-    // Findings arrives with its feature: no placeholder tab.
     expect(
       within(tabs)
         .getAllByRole("link")
         .map((l) => l.textContent),
-    ).toEqual(["Scans", "Members", "Settings"]);
+    ).toEqual(["Findings", "Scans", "Members", "Settings"]);
     const c = await rowOf("Chris Park");
     expect(c.getByText("Disabled")).toBeTruthy();
     expect(c.getByText("cpark")).toBeTruthy();
