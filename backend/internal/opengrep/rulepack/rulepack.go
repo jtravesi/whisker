@@ -8,16 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
 
-	gocvss31 "github.com/pandatix/go-cvss/31"
-	gocvss40 "github.com/pandatix/go-cvss/40"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/jtravesi/whisker/backend/internal/scoring"
 	"github.com/jtravesi/whisker/backend/internal/taxonomy"
 )
 
@@ -30,10 +28,7 @@ const (
 )
 
 // Score is a CVSS vector and its base score.
-type Score struct {
-	Vector string  `json:"vector"`
-	Score  float64 `json:"score"`
-}
+type Score = scoring.Score
 
 // Rule is one checked rule.
 type Rule struct {
@@ -279,12 +274,12 @@ func check(raw rawRule, owasp *taxonomy.OWASP) (Rule, error) {
 	if !slices.Contains(confidences, md.Confidence) {
 		bad("confidence must be one of %v", confidences)
 	}
-	if s, err := score31(md.CVSS31); err != nil {
+	if s, err := score(scoring.V31, md.CVSS31); err != nil {
 		bad("cvss_v3_1: %v", err)
 	} else {
 		r.CVSS31 = s
 	}
-	if s, err := score40(md.CVSS40); err != nil {
+	if s, err := score(scoring.V40, md.CVSS40); err != nil {
 		bad("cvss_v4_0: %v", err)
 	} else {
 		r.CVSS40 = s
@@ -305,20 +300,15 @@ func decodeMetadata(m map[string]any) (metadata, error) {
 	return md, nil
 }
 
-func round1(x float64) float64 { return math.Round(x*10) / 10 }
-
-func score31(v string) (Score, error) {
-	c, err := gocvss31.ParseVector(v)
+// score parses a rule's vector, which must be written as it is stored: base
+// metrics only, in their usual order.
+func score(parse func(string) (Score, error), v string) (Score, error) {
+	s, err := parse(v)
 	if err != nil {
-		return Score{}, fmt.Errorf("invalid CVSS 3.1 vector %q: %w", v, err)
+		return Score{}, err
 	}
-	return Score{Vector: v, Score: round1(c.BaseScore())}, nil
-}
-
-func score40(v string) (Score, error) {
-	c, err := gocvss40.ParseVector(v)
-	if err != nil {
-		return Score{}, fmt.Errorf("invalid CVSS 4.0 vector %q: %w", v, err)
+	if s.Vector != v {
+		return Score{}, fmt.Errorf("write the base vector as %s", s.Vector)
 	}
-	return Score{Vector: v, Score: round1(c.Score())}, nil
+	return s, nil
 }

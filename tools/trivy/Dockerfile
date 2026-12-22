@@ -30,6 +30,23 @@ RUN cosign verify \
       "${TRIVY_IMAGE}" >/dev/null
 COPY --from=trivy /usr/local/bin/trivy /verified/trivy
 
+# The built-in secret rules of this version, from its source: the build
+# fails if taxonomy/trivy-secrets.json does not map one of them (F-006). IDs
+# nested deeper belong to exceptions, not to rules.
+FROM ${GO_IMAGE} AS rules
+ARG TRIVY_VERSION
+ARG TRIVY_RULES_SHA256=7f32f75783a8eafee0a1e51c08e39cf639d0914467faa96ba52fe8a52968cb34
+WORKDIR /rules
+COPY --from=taxonomy trivy-secrets.json .
+RUN set -eu; \
+    curl -fsSL --proto '=https' --tlsv1.2 -o rules.go \
+      "https://raw.githubusercontent.com/aquasecurity/trivy/v${TRIVY_VERSION}/pkg/fanal/secret/builtin-rules.go"; \
+    echo "${TRIVY_RULES_SHA256}  rules.go" | sha256sum -c -; \
+    sed -nE 's/^\t\tID:[[:space:]]+"([^"]+)",$/\1/p' rules.go | sort -u > builtin; \
+    sed -nE 's/^[[:space:]]*\{"id": "([^"]+)".*/\1/p' trivy-secrets.json | sort -u > mapped; \
+    test -s builtin; \
+    if ! diff builtin mapped; then echo "taxonomy/trivy-secrets.json does not match the built-in rules" >&2; exit 1; fi
+
 FROM ${GO_IMAGE} AS build
 ENV GOTOOLCHAIN=local GOFLAGS=-buildvcs=false CGO_ENABLED=0
 WORKDIR /src
@@ -44,6 +61,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM ${RUNTIME_IMAGE}
 COPY --from=verify --chown=0:0 --chmod=0555 /verified/trivy /usr/local/bin/trivy
 COPY --from=build --chown=0:0 --chmod=0555 /out/trivydb /usr/local/bin/trivydb
+COPY --from=rules --chown=0:0 --chmod=a=rX /rules/builtin /etc/trivy/secret-rules.txt
 COPY --chown=0:0 --chmod=a=rX secret.yaml /etc/trivy/secret.yaml
 # Database storage of the trivy-db service: a new volume takes this owner.
 # Readable by all, so scan jobs can mount it read-only.

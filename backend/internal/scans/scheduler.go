@@ -38,6 +38,10 @@ const (
 // tool's cap. The job fails with output_too_large.
 var ErrOutputTooLarge = errors.New("tool output is over the size limit")
 
+// ErrNotReady is returned by Tool.Spec when something the tool needs is
+// missing for now. The job goes back to the queue.
+var ErrNotReady = errors.New("tool is not ready")
+
 // ToolJob is a claimed job, as a Tool sees it.
 type ToolJob struct {
 	ID        uuid.UUID
@@ -61,6 +65,7 @@ const MaxFindings = 20000
 // field is plain text from the tool's adapter, which takes the metadata
 // from its own rule tables, never from the tool's output (SEC-15).
 type Finding struct {
+	Category     string
 	ToolVersion  string
 	RuleID       string
 	Title        string
@@ -72,13 +77,37 @@ type Finding struct {
 	CVSS31Score  float64
 	CVSS40Vector string
 	CVSS40Score  float64
-	// File is relative to the code root.
+	// The source did not publish that CVSS version (F-013).
+	CVSS31Estimated, CVSS40Estimated bool
+	// File is relative to the code root. Lines are set for code and
+	// secrets; columns and Snippet for code only.
 	File      string
 	StartLine int
 	StartCol  int
 	EndLine   int
 	EndCol    int
 	Snippet   string
+	// Dependency is set for CategorySCA only.
+	Dependency *Dependency
+	// SecretType is set for CategorySecrets only. The secret itself, and
+	// the line it is in, must never be part of a finding (SEC-42).
+	SecretType string
+}
+
+// Finding categories.
+const (
+	CategorySAST    = "sast"
+	CategorySCA     = "sca"
+	CategorySecrets = "secrets"
+)
+
+// Dependency is a vulnerable package in a lockfile or manifest.
+type Dependency struct {
+	Package          string
+	InstalledVersion string
+	// FixedVersion is empty when no version fixes it.
+	FixedVersion string
+	Ecosystem    string
 }
 
 // Files counts what the tool looked at.
@@ -89,19 +118,24 @@ type Files struct {
 // Outcome is what a finished tool job produced.
 type Outcome struct {
 	Findings []Finding
-	Files    *Files
+	// Files is nil for tools that do not report what they scanned.
+	Files *Files
+	// Manifests and DatabaseUpdatedAt are set by dependency scans.
+	Manifests         *int
+	DatabaseUpdatedAt *time.Time
 }
 
 // Tool is a scan tool's adapter (architecture.md §4). Spec builds the
 // sandboxed job; the scheduler adds the hardening, labels and read-only
-// mounts. Parse turns the job's result into an outcome, and decides which
+// mounts. Parse turns the job's result (with the spec it ran) into an
+// outcome, and decides which
 // exit codes mean success: an error fails the job with tool_error, or
 // output_too_large for ErrOutputTooLarge. Tool output is untrusted
 // (SEC-15).
 type Tool interface {
 	Name() string
 	Timeout() time.Duration
-	Spec(job ToolJob) jobs.Spec
+	Spec(job ToolJob) (jobs.Spec, error)
 	Parse(ctx context.Context, job ToolJob, res jobs.Result) (Outcome, error)
 }
 
@@ -256,8 +290,11 @@ func (s *Scheduler) Claim(ctx context.Context) (ToolJob, bool, error) {
 // spec is the tool's job with what the scheduler enforces: the tool's
 // kind and the scan job label, and read-only mounts (F-003: tools receive
 // the code read-only).
-func (s *Scheduler) spec(t Tool, job ToolJob) jobs.Spec {
-	spec := t.Spec(job)
+func (s *Scheduler) spec(t Tool, job ToolJob) (jobs.Spec, error) {
+	spec, err := t.Spec(job)
+	if err != nil {
+		return jobs.Spec{}, err
+	}
 	spec.Kind = t.Name()
 	labels := make(map[string]string, len(spec.Labels)+1)
 	for k, v := range spec.Labels {
@@ -274,7 +311,7 @@ func (s *Scheduler) spec(t Tool, job ToolJob) jobs.Spec {
 	if spec.Limits.Timeout <= 0 || spec.Limits.Timeout > t.Timeout() {
 		spec.Limits.Timeout = t.Timeout()
 	}
-	return spec
+	return spec, nil
 }
 
 // Process runs one claimed job and records the outcome.
@@ -356,6 +393,10 @@ func (s *Scheduler) Process(ctx context.Context, job ToolJob) {
 // (or the claim taken over) the job's context is cancelled, so the runner
 // kills and removes the container. voided reports that.
 func (s *Scheduler) run(ctx context.Context, t Tool, job ToolJob) (jobs.Result, bool, error) {
+	spec, err := s.spec(t, job)
+	if err != nil {
+		return jobs.Result{}, false, err
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var voided atomic.Bool
@@ -378,7 +419,11 @@ func (s *Scheduler) run(ctx context.Context, t Tool, job ToolJob) (jobs.Result, 
 			}
 		}
 	})
-	res, err := s.sandbox.Run(runCtx, s.spec(t, job))
+	res, err := s.sandbox.Run(runCtx, spec)
+	res.Spec = spec
+	if spec.DiscardStderr {
+		res.Stderr = nil
+	}
 	cancel()
 	wg.Wait()
 	if voided.Load() && ctx.Err() == nil {
@@ -431,6 +476,12 @@ func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, s
 			params.FilesSkipped = new(int32(files.Skipped)) //nolint:gosec // checked by CheckOutcome
 			params.FilesErrored = new(int32(files.Errored)) //nolint:gosec // checked by CheckOutcome
 		}
+		if out != nil {
+			if out.Manifests != nil {
+				params.Manifests = new(int32(*out.Manifests)) //nolint:gosec // checked by CheckOutcome
+			}
+			params.DatabaseUpdatedAt = out.DatabaseUpdatedAt
+		}
 		n, err := q.FinishScanJob(octx, params)
 		if err != nil || n == 0 {
 			return err
@@ -468,13 +519,28 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) []sqlc.InsertFindings
 		}
 		rows[i] = sqlc.InsertFindingsParams{
 			ProjectID: job.ProjectID, ScanID: job.ScanID, ScanJobID: job.ID, Tool: job.Tool,
-			ToolVersion: f.ToolVersion, RuleID: f.RuleID, Title: f.Title, Description: f.Description,
+			ToolVersion: f.ToolVersion, Category: f.Category, RuleID: f.RuleID, Title: f.Title, Description: f.Description,
 			Cwe: cwe, Owasp: owasp, Confidence: f.Confidence,
-			Cvss31Vector: f.CVSS31Vector, Cvss31Score: f.CVSS31Score,
-			Cvss40Vector: f.CVSS40Vector, Cvss40Score: f.CVSS40Score,
-			FilePath: f.File, StartLine: int32(f.StartLine), StartCol: int32(f.StartCol), //nolint:gosec // checked by CheckOutcome
-			EndLine: int32(f.EndLine), EndCol: int32(f.EndCol), //nolint:gosec // checked by CheckOutcome
-			Snippet: f.Snippet, CreatedAt: now,
+			Cvss31Vector: f.CVSS31Vector, Cvss31Score: f.CVSS31Score, Cvss31Estimated: f.CVSS31Estimated,
+			Cvss40Vector: f.CVSS40Vector, Cvss40Score: f.CVSS40Score, Cvss40Estimated: f.CVSS40Estimated,
+			FilePath: f.File, CreatedAt: now,
+		}
+		r := &rows[i]
+		if f.Category != CategorySCA {
+			r.StartLine, r.EndLine = new(int32(f.StartLine)), new(int32(f.EndLine)) //nolint:gosec // checked by CheckOutcome
+		}
+		switch f.Category {
+		case CategorySAST:
+			r.StartCol, r.EndCol = new(int32(f.StartCol)), new(int32(f.EndCol)) //nolint:gosec // checked by CheckOutcome
+			r.Snippet = new(f.Snippet)
+		case CategorySCA:
+			d := *f.Dependency
+			r.Package, r.InstalledVersion, r.Ecosystem = &d.Package, &d.InstalledVersion, &d.Ecosystem
+			if d.FixedVersion != "" {
+				r.FixedVersion = &d.FixedVersion
+			}
+		case CategorySecrets:
+			r.SecretType = new(f.SecretType)
 		}
 	}
 	return rows
@@ -490,6 +556,8 @@ func (s *Scheduler) retry(ctx context.Context, log *slog.Logger, job ToolJob, er
 	case ctx.Err() != nil:
 		s.requeue(ctx, log, job, s.now())
 		return
+	case errors.Is(err, ErrNotReady):
+		log.WarnContext(ctx, "scan job waits for something its tool needs", "error", err)
 	case errors.Is(err, jobs.ErrRefused):
 		if !s.refused.Swap(true) {
 			log.ErrorContext(ctx, "docker refused the scan job: check that the tool's image exists and that its limits fit the proxy's DOCKER_PROXY_MAX_*; the job retries", "error", err)

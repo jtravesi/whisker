@@ -104,9 +104,12 @@ type Job struct {
 	FailReason *string
 	Findings   *int32
 	// Files is set once the job is done.
-	Files      *Files
-	StartedAt  *time.Time
-	FinishedAt *time.Time
+	Files *Files
+	// Manifests and DatabaseUpdatedAt are set by done dependency scans.
+	Manifests         *int32
+	DatabaseUpdatedAt *time.Time
+	StartedAt         *time.Time
+	FinishedAt        *time.Time
 }
 
 // Launch is a request to launch a scan.
@@ -121,6 +124,19 @@ type Config struct {
 	// Available lists the tools the worker runs. A scan asking for any
 	// other is refused.
 	Available []string
+	// NeedDatabase lists the tools that need the vulnerability database:
+	// refused until there is one (F-005).
+	NeedDatabase []string
+}
+
+// ToolInfo is a tool the server knows, and whether a scan can use it now.
+type ToolInfo struct {
+	Name string
+	// DatabaseMissing: it waits for the first vulnerability database.
+	DatabaseMissing bool
+	// DatabaseUpdatedAt is the database's publication date, for tools
+	// that use it.
+	DatabaseUpdatedAt *time.Time
 }
 
 // Service implements the api side of scans.
@@ -160,6 +176,43 @@ func (s *Service) validate(l Launch) error {
 	return nil
 }
 
+// Tools lists the tools in the order they are offered.
+func (s *Service) Tools(ctx context.Context) ([]ToolInfo, error) {
+	return s.tools(ctx, sqlc.New(s.pool))
+}
+
+func (s *Service) tools(ctx context.Context, q *sqlc.Queries) ([]ToolInfo, error) {
+	var updated *time.Time
+	switch t, err := q.GetVulnerabilityDB(ctx); {
+	case err == nil:
+		updated = &t
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, err
+	}
+	out := make([]ToolInfo, len(s.cfg.Available))
+	for i, name := range s.cfg.Available {
+		out[i].Name = name
+		if slices.Contains(s.cfg.NeedDatabase, name) {
+			out[i].DatabaseMissing, out[i].DatabaseUpdatedAt = updated == nil, updated
+		}
+	}
+	return out, nil
+}
+
+// checkReady refuses tools that wait for the vulnerability database.
+func (s *Service) checkReady(ctx context.Context, q *sqlc.Queries, wanted []string) error {
+	infos, err := s.tools(ctx, q)
+	if err != nil {
+		return err
+	}
+	for _, t := range infos {
+		if t.DatabaseMissing && slices.Contains(wanted, t.Name) {
+			return ErrToolUnavailable
+		}
+	}
+	return nil
+}
+
 // Launch records a scan on one of the project's uploads, with one queued
 // job per tool, and audits it. p must be an Analyst, Manager or admin and
 // the project active, both checked under the project lock. The upload is
@@ -176,6 +229,9 @@ func (s *Service) Launch(ctx context.Context, p auth.Principal, projectID uuid.U
 			return projects.ErrArchived
 		}
 		if err := s.validate(l); err != nil {
+			return err
+		}
+		if err := s.checkReady(ctx, q, l.Tools); err != nil {
 			return err
 		}
 		now := s.now()
@@ -364,6 +420,7 @@ func attachJobs(ctx context.Context, q *sqlc.Queries, scans []Scan, ids []uuid.U
 		job := Job{
 			Tool: j.Tool, Status: Status(j.Status), FailReason: j.FailReason, Findings: j.Findings,
 			StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
+			Manifests: j.Manifests, DatabaseUpdatedAt: j.DatabaseUpdatedAt,
 		}
 		if j.FilesScanned != nil && j.FilesSkipped != nil && j.FilesErrored != nil {
 			job.Files = &Files{Scanned: int(*j.FilesScanned), Skipped: int(*j.FilesSkipped), Errored: int(*j.FilesErrored)}

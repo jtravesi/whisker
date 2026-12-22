@@ -90,7 +90,10 @@ func TestLogMaxBytesWithinProxyDefault(t *testing.T) {
 func TestSpec(t *testing.T) {
 	tool := newTestTool(t)
 	job := testJob()
-	spec := tool.Spec(job)
+	spec, err := tool.Spec(job)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if spec.Image != testCfg.Image || spec.Limits.Timeout != testCfg.Timeout || spec.Limits.MemoryBytes != testCfg.MemoryBytes ||
 		spec.Limits.NanoCPUs != testCfg.NanoCPUs || spec.MaxStdout != testCfg.MaxOutputBytes {
 		t.Fatalf("limits: %+v", spec)

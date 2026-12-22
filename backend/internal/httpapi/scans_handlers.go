@@ -16,6 +16,7 @@ import (
 // ScanService is the part of *scans.Service the handlers use. Every method
 // checks the caller's access again (the authorizer checked first).
 type ScanService interface {
+	Tools(ctx context.Context) ([]scans.ToolInfo, error)
 	Launch(ctx context.Context, p auth.Principal, projectID uuid.UUID, l scans.Launch, meta auth.RequestMeta) (scans.Scan, error)
 	List(ctx context.Context, p auth.Principal, projectID uuid.UUID, limit, offset int32) ([]scans.Scan, int64, error)
 	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (scans.Scan, error)
@@ -94,6 +95,7 @@ func toScan(s scans.Scan) Scan {
 		if j.Findings != nil {
 			job.Findings = new(int64(*j.Findings))
 		}
+		job.Manifests, job.DatabaseUpdatedAt = optInt64(j.Manifests), j.DatabaseUpdatedAt
 		if j.Files != nil {
 			job.Files = &struct {
 				Errors  int64 `json:"errors"`
@@ -104,6 +106,23 @@ func toScan(s scans.Scan) Scan {
 		out.Jobs = append(out.Jobs, job)
 	}
 	return out
+}
+
+// ListScanTools returns the tools a scan can run on this server.
+func (s *Server) ListScanTools(ctx context.Context, _ ListScanToolsRequestObject) (ListScanToolsResponseObject, error) {
+	tools, err := s.scans.Tools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ScanToolInfo, 0, len(tools))
+	for _, t := range tools {
+		info := ScanToolInfo{Tool: ScanTool(t.Name), Available: !t.DatabaseMissing, DatabaseUpdatedAt: t.DatabaseUpdatedAt}
+		if t.DatabaseMissing {
+			info.Reason = new(DatabaseMissing)
+		}
+		out = append(out, info)
+	}
+	return ListScanTools200JSONResponse{Tools: out}, nil
 }
 
 // LaunchScan launches a scan on one of the project's uploads.

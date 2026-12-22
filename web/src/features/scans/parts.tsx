@@ -131,7 +131,7 @@ export function JobCard({
           {job.files && (
             <>
               <span className={s.jobFiles}>{filesLine(job.files)}</span>
-              <span className={s.jobHint}>{tool.filesHint}</span>
+              {tool.filesHint && <span className={s.jobHint}>{tool.filesHint}</span>}
             </>
           )}
         </div>

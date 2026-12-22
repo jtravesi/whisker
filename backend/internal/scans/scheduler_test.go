@@ -1,6 +1,7 @@
 package scans
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,20 +26,26 @@ type fakeTool struct {
 	timeout time.Duration
 	// writable asks for a writable mount, which the scheduler must refuse.
 	writable bool
+	specErr  error
+	quiet    bool
 }
 
 func (t fakeTool) Name() string           { return t.name }
 func (t fakeTool) Timeout() time.Duration { return t.timeout }
 
-func (t fakeTool) Spec(job ToolJob) jobs.Spec {
-	return jobs.Spec{
-		Kind:   "spoofed",
-		Image:  "tool:1",
-		Cmd:    []string{"scan", CodePath},
-		Mounts: []jobs.Mount{{Volume: job.CodeVolume, Target: CodePath, ReadOnly: !t.writable}},
-		Labels: map[string]string{docker.LabelScanJob: "spoofed", "tool": t.name},
-		Limits: jobs.Limits{NanoCPUs: 1e9, MemoryBytes: 256 << 20, Timeout: 10 * t.timeout},
+func (t fakeTool) Spec(job ToolJob) (jobs.Spec, error) {
+	if t.specErr != nil {
+		return jobs.Spec{}, t.specErr
 	}
+	return jobs.Spec{
+		DiscardStderr: t.quiet,
+		Kind:          "spoofed",
+		Image:         "tool:1",
+		Cmd:           []string{"scan", CodePath},
+		Mounts:        []jobs.Mount{{Volume: job.CodeVolume, Target: CodePath, ReadOnly: !t.writable}},
+		Labels:        map[string]string{docker.LabelScanJob: "spoofed", "tool": t.name},
+		Limits:        jobs.Limits{NanoCPUs: 1e9, MemoryBytes: 256 << 20, Timeout: 10 * t.timeout},
+	}, nil
 }
 
 func (t fakeTool) Parse(_ context.Context, _ ToolJob, res jobs.Result) (Outcome, error) {
@@ -46,6 +53,12 @@ func (t fakeTool) Parse(_ context.Context, _ ToolJob, res jobs.Result) (Outcome,
 		return Outcome{}, fmt.Errorf("exit code %d", res.ExitCode)
 	}
 	out := strings.TrimSpace(string(res.Stdout))
+	switch out {
+	case "sca":
+		return Outcome{Findings: []Finding{sampleSCA()}, Manifests: new(3), DatabaseUpdatedAt: new(dbDate)}, nil
+	case "secret":
+		return Outcome{Findings: []Finding{sampleSecret()}}, nil
+	}
 	if out == "huge" {
 		return Outcome{}, ErrOutputTooLarge
 	}
@@ -65,8 +78,26 @@ func (t fakeTool) Parse(_ context.Context, _ ToolJob, res jobs.Result) (Outcome,
 	return Outcome{Findings: fs, Files: &Files{Scanned: 10, Skipped: 2, Errored: 1}}, nil
 }
 
+var dbDate = time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC)
+
+func sampleSCA() Finding {
+	f := sampleFinding(0)
+	f.Category, f.CVSS40Estimated = CategorySCA, true
+	f.StartLine, f.StartCol, f.EndLine, f.EndCol, f.Snippet = 0, 0, 0, 0, ""
+	f.Dependency = &Dependency{Package: "lodash", InstalledVersion: "4.17.15", Ecosystem: "npm"}
+	return f
+}
+
+func sampleSecret() Finding {
+	f := sampleFinding(0)
+	f.Category, f.SecretType = CategorySecrets, "npm access token"
+	f.StartCol, f.EndCol, f.Snippet = 0, 0, ""
+	return f
+}
+
 func sampleFinding(i int) Finding {
 	return Finding{
+		Category:    CategorySAST,
 		ToolVersion: "2.2.0", RuleID: "py-test-rule", Title: "Test", Description: "Desc",
 		CWE: []int{89}, OWASP: "A05:2025", Confidence: "medium",
 		CVSS31Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", CVSS31Score: 9.8,
@@ -283,8 +314,8 @@ func TestFindingsStoredWithTheJob(t *testing.T) {
 	r := rows[0]
 	if r.ScanJobID != j.ID || r.ProjectID != f.project || r.Tool != "opengrep" || r.ToolVersion != "2.2.0" ||
 		r.RuleID != "py-test-rule" || len(r.Cwe) != 1 || r.Cwe[0] != 89 || r.Owasp == nil || *r.Owasp != "A05:2025" ||
-		r.Cvss31Score != 9.8 || r.Cvss40Score != 9.3 || r.FilePath != "app/f0.py" || r.StartLine != 1 ||
-		r.Snippet != "eval(x)" || !r.CreatedAt.Equal(f.clock) {
+		r.Cvss31Score != 9.8 || r.Cvss40Score != 9.3 || r.FilePath != "app/f0.py" || *r.StartLine != 1 ||
+		*r.Snippet != "eval(x)" || r.Category != "sast" || !r.CreatedAt.Equal(f.clock) {
 		t.Fatalf("finding: %+v", r)
 	}
 }
@@ -322,8 +353,90 @@ func TestCheckOutcome(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
+	for name, tc := range map[string]struct {
+		ok     Finding
+		mutate func(*Finding)
+	}{
+		"no category":               {ok, func(f *Finding) { f.Category = "" }},
+		"code with a package":       {ok, func(f *Finding) { f.Dependency = &Dependency{} }},
+		"dependency without one":    {sampleSCA(), func(f *Finding) { f.Dependency = nil }},
+		"dependency with a snippet": {sampleSCA(), func(f *Finding) { f.Snippet = "x" }},
+		"no version":                {sampleSCA(), func(f *Finding) { f.Dependency = &Dependency{Package: "a", Ecosystem: "npm"} }},
+		"bad ecosystem":             {sampleSCA(), func(f *Finding) { f.Dependency = &Dependency{Package: "a", InstalledVersion: "1", Ecosystem: "<b>"} }},
+		"secret with a snippet":     {sampleSecret(), func(f *Finding) { f.Snippet = "password = 1" }},
+		"secret without type":       {sampleSecret(), func(f *Finding) { f.SecretType = "" }},
+		"secret without line":       {sampleSecret(), func(f *Finding) { f.StartLine, f.EndLine = 0, 0 }},
+	} {
+		if err := CheckOutcome(Outcome{Findings: []Finding{tc.ok}}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		tc.mutate(&tc.ok)
+		if err := CheckOutcome(Outcome{Findings: []Finding{tc.ok}}); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if err := CheckOutcome(Outcome{Manifests: new(-1)}); err == nil {
+		t.Error("negative manifest count accepted")
+	}
 	if err := CheckOutcome(Outcome{Files: &Files{Scanned: -1}}); err == nil {
 		t.Error("negative file count accepted")
+	}
+}
+
+func TestDependencyAndSecretFindingsStored(t *testing.T) {
+	f := newSchedFixture(t, fakeTool{name: "trivy-sca", timeout: time.Minute})
+	run := func(out string) (Scan, sqlc.Finding) {
+		t.Helper()
+		s := f.launch(f.upload(f.project, "ready"), "trivy-sca")
+		f.box.returns(stdout(out), nil)
+		f.sched.Process(f.ctx, f.claim())
+		rows, err := f.q.ListScanFindings(f.ctx, sqlc.ListScanFindingsParams{ProjectID: f.project, ScanID: s.ID, Lim: 10})
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%d findings, %v", len(rows), err)
+		}
+		return f.get(s.ID), rows[0]
+	}
+	s, r := run("sca")
+	if r.Category != "sca" || *r.Package != "lodash" || *r.InstalledVersion != "4.17.15" || *r.Ecosystem != "npm" || r.FixedVersion != nil ||
+		r.StartLine != nil || r.Snippet != nil || !r.Cvss40Estimated || r.Cvss31Estimated {
+		t.Fatalf("got %+v", r)
+	}
+	if j := s.Jobs[0]; j.Files != nil || j.Manifests == nil || *j.Manifests != 3 || j.DatabaseUpdatedAt == nil || !j.DatabaseUpdatedAt.Equal(dbDate) {
+		t.Fatalf("job %+v", j)
+	}
+	s, r = run("secret")
+	if r.Category != "secrets" || *r.SecretType != "npm access token" || *r.StartLine != 1 || r.StartCol != nil || r.Snippet != nil || r.Package != nil {
+		t.Fatalf("got %+v", r)
+	}
+	if j := s.Jobs[0]; j.Manifests != nil || j.DatabaseUpdatedAt != nil {
+		t.Fatalf("job %+v", j)
+	}
+	// The database refuses a secret's line even if the code lets it through.
+	if _, err := f.pool.Exec(f.ctx, `UPDATE findings SET snippet = 'x' WHERE id = $1`, r.ID); err == nil {
+		t.Fatal("a snippet was stored with a secret")
+	}
+}
+
+func TestNotReadyToolIsRequeued(t *testing.T) {
+	f := newSchedFixture(t, fakeTool{name: "trivy-sca", timeout: time.Minute, specErr: fmt.Errorf("%w: no database", ErrNotReady)})
+	s := f.launch(f.upload(f.project, "ready"), "trivy-sca")
+	f.sched.Process(f.ctx, f.claim())
+	if r := f.jobRow(s.ID, "trivy-sca"); r.Status != "queued" || r.RunAfter == nil {
+		t.Fatalf("job %+v", r)
+	}
+}
+
+func TestStderrDiscarded(t *testing.T) {
+	f := newSchedFixture(t, fakeTool{name: "trivy-sca", timeout: time.Minute, quiet: true})
+	var log bytes.Buffer
+	f.sched.logger = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	f.launch(f.upload(f.project, "ready"), "trivy-sca")
+	res := stdout("nonsense")
+	res.Stderr, res.ExitCode = []byte("hunter2"), 1
+	f.box.returns(res, nil)
+	f.sched.Process(f.ctx, f.claim())
+	if !strings.Contains(log.String(), "scan job failed") || strings.Contains(log.String(), "hunter2") {
+		t.Fatalf("log: %s", log.String())
 	}
 }
 

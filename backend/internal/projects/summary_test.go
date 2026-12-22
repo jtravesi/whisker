@@ -49,10 +49,10 @@ func (f *fixture) scan(t *testing.T, project uuid.UUID, by auth.Principal, n int
 		t.Fatal(err)
 	}
 	for i, s := range fs {
-		_, err := pool.Exec(f.ctx, `INSERT INTO findings (project_id, scan_id, scan_job_id, tool, tool_version, rule_id,
+		_, err := pool.Exec(f.ctx, `INSERT INTO findings (project_id, scan_id, scan_job_id, category, tool, tool_version, rule_id,
 				title, description, cwe, confidence, cvss31_vector, cvss31_score, cvss40_vector, cvss40_score,
 				file_path, start_line, start_col, end_line, end_col, snippet, created_at)
-			VALUES ($1, $2, $3, 'opengrep', '1.0', $4, 'T', '', '{89}', 'high', 'CVSS:3.1/AV:N', $5, 'CVSS:4.0/AV:N', $6,
+			VALUES ($1, $2, $3, 'sast', 'opengrep', '1.0', $4, 'T', '', '{89}', 'high', 'CVSS:3.1/AV:N', $5, 'CVSS:4.0/AV:N', $6,
 				'a.js', 1, 1, 1, 2, 'x', $7)`,
 			project, scan, job, "rule-"+string(rune('a'+i)), s[0], s[1], created)
 		if err != nil {

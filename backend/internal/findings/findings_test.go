@@ -122,7 +122,7 @@ func (f *fixture) scanWith(project uuid.UUID, by auth.Principal, rows ...row) uu
 			ProjectID: project, ScanID: s.ID, ScanJobID: jobs[0].ID, Tool: "opengrep", ToolVersion: "2.2.0",
 			RuleID: r.rule, Title: "Title " + r.rule, Description: "Desc", Cwe: []int32{89}, Owasp: new("A05:2025"),
 			Confidence: "medium", Cvss31Vector: "CVSS:3.1/AV:N", Cvss31Score: r.score31, Cvss40Vector: "CVSS:4.0/AV:N", Cvss40Score: r.score40,
-			FilePath: r.file, StartLine: r.line, StartCol: 1, EndLine: r.line, EndCol: 2, Snippet: "<b>x</b>", CreatedAt: now,
+			FilePath: r.file, Category: "sast", StartLine: new(r.line), StartCol: new(int32(1)), EndLine: new(r.line), EndCol: new(int32(2)), Snippet: new("<b>x</b>"), CreatedAt: now,
 		}
 	}
 	if _, err := f.q.InsertFindings(f.ctx, params); err != nil {
@@ -179,7 +179,8 @@ func TestListOrderFollowsTheProjectsCVSSVersion(t *testing.T) {
 		}
 	}
 	got := list[0]
-	if got.OWASP == nil || got.OWASP.Name != "Injection" || got.CWE[0] != 89 || got.Snippet != "<b>x</b>" || got.CVSS31.Score != 9.8 {
+	if got.OWASP == nil || got.OWASP.Name != "Injection" || got.CWE[0] != 89 || *got.Snippet != "<b>x</b>" || got.Category != "sast" ||
+		got.CVSS31.Estimated || got.Dependency != nil || got.SecretType != nil || got.CVSS31.Score != 9.8 {
 		t.Fatalf("finding: %+v", got)
 	}
 }

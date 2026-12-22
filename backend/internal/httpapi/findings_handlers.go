@@ -48,15 +48,15 @@ func findingError(err error) (findingErrorResponse, bool) {
 
 func toFinding(f findings.Finding) Finding {
 	out := Finding{
-		Id: f.ID, ScanId: f.ScanID, Tool: ScanTool(f.Tool), ToolVersion: f.ToolVersion, RuleId: f.RuleID,
+		Id: f.ID, ScanId: f.ScanID, Category: FindingCategory(f.Category), Tool: ScanTool(f.Tool), ToolVersion: f.ToolVersion, RuleId: f.RuleID,
 		Title: f.Title, Description: f.Description, Cwe: make([]int64, 0, len(f.CWE)),
 		Severity: Severity(f.Severity), Confidence: Confidence(f.Confidence), CreatedAt: f.CreatedAt,
 	}
 	for _, c := range f.CWE {
 		out.Cwe = append(out.Cwe, int64(c))
 	}
-	out.Cvss.V31 = CVSSScore{Vector: f.CVSS31.Vector, Score: f.CVSS31.Score}
-	out.Cvss.V40 = CVSSScore{Vector: f.CVSS40.Vector, Score: f.CVSS40.Score}
+	out.Cvss.V31 = CVSSScore{Vector: f.CVSS31.Vector, Score: f.CVSS31.Score, Estimated: f.CVSS31.Estimated}
+	out.Cvss.V40 = CVSSScore{Vector: f.CVSS40.Vector, Score: f.CVSS40.Score, Estimated: f.CVSS40.Estimated}
 	if f.OWASP != nil {
 		out.Owasp = &struct {
 			Id   string `json:"id"`
@@ -64,9 +64,29 @@ func toFinding(f findings.Finding) Finding {
 		}{Id: f.OWASP.ID, Name: f.OWASP.Name}
 	}
 	out.Location.File, out.Location.Snippet = f.File, f.Snippet
-	out.Location.StartLine, out.Location.StartColumn = int64(f.StartLine), int64(f.StartCol)
-	out.Location.EndLine, out.Location.EndColumn = int64(f.EndLine), int64(f.EndCol)
+	out.Location.StartLine, out.Location.StartColumn = optInt64(f.StartLine), optInt64(f.StartCol)
+	out.Location.EndLine, out.Location.EndColumn = optInt64(f.EndLine), optInt64(f.EndCol)
+	if d := f.Dependency; d != nil {
+		out.Location.Dependency = &struct {
+			Ecosystem        string  `json:"ecosystem"`
+			FixedVersion     *string `json:"fixed_version,omitempty"`
+			InstalledVersion string  `json:"installed_version"`
+			Package          string  `json:"package"`
+		}{Ecosystem: d.Ecosystem, FixedVersion: d.FixedVersion, InstalledVersion: d.InstalledVersion, Package: d.Package}
+	}
+	if f.SecretType != nil {
+		out.Location.Secret = &struct {
+			Type string `json:"type"`
+		}{Type: *f.SecretType}
+	}
 	return out
+}
+
+func optInt64(n *int32) *int64 {
+	if n == nil {
+		return nil
+	}
+	return new(int64(*n))
 }
 
 // ListScanFindings returns a page of a scan's findings, most severe first.

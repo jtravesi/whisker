@@ -22,4 +22,6 @@ To upgrade (a reviewed PR, SEC-74):
 1. Read the release notes and Trivy's security advisories, and prefer a release that has been out for a couple of weeks.
 2. Update `TRIVY_VERSION` and the digest in `TRIVY_IMAGE` together. The build fails if the image is not signed by the release workflow of that version; a new workflow identity needs its own review.
 3. Check `trivy/secret.yaml` against Trivy's built-in allow rules (`pkg/fanal/secret/builtin-allow-rules.go`): new path exclusions must be turned off too.
-4. Check the database schema is still the one `backend/internal/trivydb` expects, rebuild and run `make check`.
+4. Review the changes to the built-in secret rules (`pkg/fanal/secret/builtin-rules.go`), update that file's SHA-256 (`TRIVY_RULES_SHA256`) and bring `taxonomy/trivy-secrets.json` in line: the build prints the rules that differ. Run `make gen`.
+5. Update `Version` in `backend/internal/trivy/trivy.go` (a test checks it matches the Dockerfile).
+6. Check the database schema is still the one `backend/internal/trivydb` expects, rebuild and run `make check`, which also runs both jobs on sample code. If the JSON output changed, capture new files in `backend/internal/trivy/testdata` and check the parser tests still describe them.

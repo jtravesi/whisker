@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -282,5 +283,42 @@ func TestCancel(t *testing.T) {
 	}
 	if len(events) != 2 {
 		t.Errorf("audit events: %d (refused cancels must not be audited)", len(events))
+	}
+}
+
+func TestToolsAndDatabase(t *testing.T) {
+	f := newFixture(t)
+	f.svc = NewService(f.pool, Config{Available: testTools, NeedDatabase: []string{"trivy-sca"}})
+	launch := func(tools ...string) error {
+		_, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: f.upload(f.project, "ready"), Tools: tools}, testMeta)
+		return err
+	}
+	tools, err := f.svc.Tools(f.ctx)
+	if err != nil || len(tools) != 2 || tools[0].DatabaseMissing || !tools[1].DatabaseMissing || tools[1].DatabaseUpdatedAt != nil {
+		t.Fatalf("got %+v, %v", tools, err)
+	}
+	if err := launch("opengrep", "trivy-sca"); !errors.Is(err, ErrToolUnavailable) {
+		t.Fatalf("launched without a database: %v", err)
+	}
+	if err := launch("opengrep"); err != nil {
+		t.Fatalf("a tool that needs no database: %v", err)
+	}
+	for _, at := range []time.Time{f.clock.Add(-time.Hour), f.clock} {
+		if err := f.q.SetVulnerabilityDB(f.ctx, at); err != nil {
+			t.Fatal(err)
+		}
+		tools, err = f.svc.Tools(f.ctx)
+		if err != nil || tools[0].DatabaseUpdatedAt != nil || tools[1].DatabaseMissing || !tools[1].DatabaseUpdatedAt.Equal(at) {
+			t.Fatalf("got %+v, %v", tools, err)
+		}
+	}
+	if err := launch("trivy-sca"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.q.ClearVulnerabilityDB(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := launch("trivy-sca"); !errors.Is(err, ErrToolUnavailable) {
+		t.Fatalf("launched without a database: %v", err)
 	}
 }

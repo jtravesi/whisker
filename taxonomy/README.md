@@ -17,3 +17,43 @@ docker compose -f ../docker-compose.check.yml run --rm --no-deps \
 ```
 
 Then run `make gen` and `make check`: a CWE that moved to another category makes the rules that use it fail until their `owasp` is updated. Review the diff in the PR.
+
+## trivy-secrets.json
+
+Maps every built-in secret rule of the pinned Trivy version to the kind of secret shown to users, a CWE, a confidence and an impact level, which gives its default CVSS 3.1 and 4.0 vectors (F-006). The OWASP category is that of the CWE.
+
+- **CWE**: private keys are CWE-321 (A04:2025), every other credential CWE-798 (A07:2025).
+- **Confidence**: `high` when the format identifies the provider, `medium` for generic patterns.
+- **Impact**: `critical` when the credential usually gives control of an account, code or infrastructure; `high` when it gives access to data; `medium` for limited services; `low` for identifiers that are often public.
+
+Keep one rule per line. The Trivy image build reads the IDs and fails if they differ from the rules of its version (`tools/README.md`). The backend embeds a copy, refreshed by `make gen`.
+
+## CVSS estimates
+
+When a vulnerability is published with only one CVSS version, `backend/internal/scoring` estimates the other from the base metrics and flags it (F-013). A 3.0 vector is read as 3.1 and is not an estimate.
+
+| 3.1 → 4.0 | |
+|---|---|
+| `AV`, `AC`, `PR` | Same value |
+| `AT` | `N` |
+| `UI` | `N` → `N`, `R` → `P` |
+| `C`, `I`, `A` | `VC`, `VI`, `VA` |
+| `S:U` | `SC`, `SI`, `SA` are `N` |
+| `S:C` | `SC`, `SI`, `SA` are `L` where the matching impact is not `N` |
+
+| 4.0 → 3.1 | |
+|---|---|
+| `AV`, `PR` | Same value |
+| `AC` | `H` if `AC:H` or `AT:P` |
+| `UI` | `N` → `N`, `P` and `A` → `R` |
+| `S` | `C` if any of `SC`, `SI`, `SA` is not `N` |
+| `C`, `I`, `A` | The higher of the vulnerable and subsequent system impacts |
+
+With no vector at all, the 3.1 vector comes from the severity the source reports, medium when it reports none, and the 4.0 one is estimated from it:
+
+| Severity | CVSS 3.1 |
+|---|---|
+| Critical | `AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H` |
+| High | `AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N` |
+| Medium | `AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N` |
+| Low | `AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N` |

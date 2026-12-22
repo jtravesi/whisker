@@ -64,19 +64,27 @@ check-rules:
 		--security-opt no-new-privileges:true \
 		whisker-opengrep:local scan --test /rules
 
-# Same pattern as check-backend: every step runs, failure is reported at the end.
-# Builds the Trivy image (which verifies its signature) and runs the secret
-# scanner in the job sandbox, with the configuration baked in.
-check-trivy:
-	@docker build -q --build-context backend=./backend -t whisker-trivy:local tools/trivy >/dev/null
-	@docker run --rm --read-only --network none --cap-drop ALL \
-		--security-opt no-new-privileges:true --memory 1g --pids-limit 256 \
-		--tmpfs /tmp:size=67108864,mode=1777,noexec,nosuid,nodev \
-		-v "$(CURDIR)/tools:/src:ro" \
-		whisker-trivy:local fs --quiet --scanners secret --config= --ignorefile= \
-		--secret-config=/etc/trivy/secret.yaml --cache-backend memory --cache-dir /tmp/cache \
-		--skip-version-check --disable-telemetry --exit-code 1 /src
+# Builds the Trivy image, which verifies its signature and that every secret
+# rule is mapped, and runs both jobs as the worker does: the adapter's own
+# command in the job sandbox, on sample code and a small database made here
+# (nothing is downloaded). The adapter then reads the output.
+TRIVY_SANDBOX := --read-only --network none --cap-drop ALL --security-opt no-new-privileges:true \
+	--memory 1g --pids-limit 256 --tmpfs /tmp:size=134217728,mode=1777,noexec,nosuid,nodev
 
+check-trivy:
+	@docker build -q --build-context backend=./backend --build-context taxonomy=./taxonomy \
+		-t whisker-trivy:local tools/trivy >/dev/null
+	@dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; chmod 755 "$$dir"; \
+	check="$(CHECK) run --rm --no-deps -v $$dir:/work backend-dev go run ./internal/trivy/trivycheck"; \
+	$$check prepare /work && \
+	for tool in trivy-sca trivy-secrets; do \
+		xargs -d '\n' -a "$$dir/$$tool.args" docker run --rm $(TRIVY_SANDBOX) \
+			-v "$$dir/src:/src:ro" -v "$$dir/db:/trivy-db:ro" whisker-trivy:local \
+			> "$$dir/$$tool.json" || exit 1; \
+	done && \
+	$$check verify /work
+
+# Same pattern as check-backend: every step runs, failure is reported at the end.
 check-web:
 	@status=0; \
 	$(CHECK) build --quiet web-dev || exit 1; \

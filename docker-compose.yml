@@ -132,8 +132,16 @@ services:
       OPENGREP_MAX_OUTPUT_MB: ${OPENGREP_MAX_OUTPUT_MB:-32}
       OPENGREP_FILE_TIMEOUT: ${OPENGREP_FILE_TIMEOUT:-30s}
       OPENGREP_MAX_FILE_KB: ${OPENGREP_MAX_FILE_KB:-1024}
+      # Trivy tool jobs: dependencies and secrets (F-005, F-006).
+      TRIVY_IMAGE: whisker-trivy:local
+      TRIVY_TIMEOUT: ${TRIVY_TIMEOUT:-15m}
+      TRIVY_MEMORY_MB: ${TRIVY_MEMORY_MB:-2048}
+      TRIVY_CPUS: ${TRIVY_CPUS:-2}
+      TRIVY_MAX_OUTPUT_MB: ${TRIVY_MAX_OUTPUT_MB:-32}
+      TRIVY_DB_VOLUME: *trivy-db-volume
     volumes:
       - uploads:/var/lib/whisker/uploads
+      - trivy-db:/var/lib/whisker/trivy-db:ro
     networks: [backend, docker]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -142,7 +150,7 @@ services:
       docker-proxy: {condition: service_started}
     deploy:
       resources:
-        # Each finished tool job holds its output (OPENGREP_MAX_OUTPUT_MB)
+        # Each finished tool job holds its output (at most *_MAX_OUTPUT_MB)
         # while it is parsed: the worker refuses to start if this limit is
         # below SCAN_CONCURRENCY x 4 x that + 64 MiB.
         limits: {cpus: "1", memory: 768m, pids: 128}
@@ -201,6 +209,7 @@ services:
       context: ./tools/trivy
       additional_contexts:
         backend: ./backend
+        taxonomy: ./taxonomy
     image: whisker-trivy:local
     entrypoint: ["/usr/local/bin/trivydb"]
     environment:

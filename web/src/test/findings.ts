@@ -14,6 +14,7 @@ export function finding(overrides: Overrides<Finding> = {}): Finding {
     {
       id,
       scan_id: SCAN_ID,
+      category: "sast",
       tool: "opengrep",
       tool_version: "1.9.2",
       rule_id: "js.express.sqli.string-concat",
@@ -23,10 +24,15 @@ export function finding(overrides: Overrides<Finding> = {}): Finding {
       cwe: [89],
       owasp: { id: "A05:2025", name: "Injection" },
       cvss: {
-        v3_1: { vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", score: 9.8 },
+        v3_1: {
+          vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+          score: 9.8,
+          estimated: false,
+        },
         v4_0: {
           vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
           score: 9.3,
+          estimated: false,
         },
       },
       severity: "critical",

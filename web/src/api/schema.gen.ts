@@ -525,6 +525,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scan-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tools a scan can run on this server */
+        get: operations["listScanTools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/scans": {
         parameters: {
             query?: never;
@@ -978,7 +995,25 @@ export interface components {
          * @description A tool a scan can run. A tool the server does not offer yet is refused with `tool_unavailable`.
          * @enum {string}
          */
-        ScanTool: "opengrep";
+        ScanTool: "opengrep" | "trivy-sca" | "trivy-secrets";
+        ScanToolInfo: {
+            tool: components["schemas"]["ScanTool"];
+            /** @description Whether a scan can be launched with it now */
+            available: boolean;
+            /**
+             * @description Why it is not available. `database_missing`: the vulnerability database has not been downloaded yet.
+             * @enum {string}
+             */
+            reason?: "database_missing";
+            /**
+             * Format: date-time
+             * @description When the vulnerability database the tool uses was published (`trivy-sca`)
+             */
+            database_updated_at?: string;
+        };
+        ScanToolList: {
+            tools: components["schemas"]["ScanToolInfo"][];
+        };
         /**
          * @description Only SAST in 0.1
          * @enum {string}
@@ -1016,7 +1051,7 @@ export interface components {
              * @description Findings the job produced, once done
              */
             findings?: number;
-            /** @description What the tool looked at, once done */
+            /** @description What the tool looked at, once done; absent for tools that do not report it (`trivy-*`) */
             files?: {
                 /** Format: int64 */
                 scanned: number;
@@ -1031,6 +1066,16 @@ export interface components {
                  */
                 errors: number;
             };
+            /**
+             * Format: int64
+             * @description Lockfiles and manifests `trivy-sca` read, once done
+             */
+            manifests?: number;
+            /**
+             * Format: date-time
+             * @description When the vulnerability database `trivy-sca` used was published, once done
+             */
+            database_updated_at?: string;
             /**
              * Format: date-time
              * @description When the current run started, while running
@@ -1089,14 +1134,23 @@ export interface components {
             vector: string;
             /** Format: double */
             score: number;
+            /** @description Whether the source did not publish this version: it was derived from the other one, or from the published severity */
+            estimated: boolean;
         };
+        /**
+         * @description Code analysis, vulnerable dependency or hard-coded secret
+         * @enum {string}
+         */
+        FindingCategory: "sast" | "sca" | "secrets";
         Finding: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             scan_id: string;
+            category: components["schemas"]["FindingCategory"];
             tool: components["schemas"]["ScanTool"];
             tool_version: string;
+            /** @description The tool's rule, or for dependencies the vulnerability ID (CVE or advisory) */
             rule_id: string;
             title: string;
             description: string;
@@ -1114,19 +1168,33 @@ export interface components {
             };
             severity: components["schemas"]["Severity"];
             confidence: components["schemas"]["Confidence"];
+            /** @description Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or manifest and `dependency`; `secrets` the lines and `secret`. */
             location: {
                 /** @description Path relative to the code root */
                 file: string;
                 /** Format: int64 */
-                start_line: number;
+                start_line?: number;
                 /** Format: int64 */
-                start_column: number;
+                start_column?: number;
                 /** Format: int64 */
-                end_line: number;
+                end_line?: number;
                 /** Format: int64 */
-                end_column: number;
+                end_column?: number;
                 /** @description Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed. */
-                snippet: string;
+                snippet?: string;
+                dependency?: {
+                    package: string;
+                    installed_version: string;
+                    /** @description Versions that fix it, comma-separated; absent when there is none yet */
+                    fixed_version?: string;
+                    /** @example npm */
+                    ecosystem: string;
+                };
+                /** @description The secret itself is never stored (SEC-42) */
+                secret?: {
+                    /** @example AWS Access Key ID */
+                    type: string;
+                };
             };
             /** Format: date-time */
             created_at: string;
@@ -2080,6 +2148,27 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listScanTools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every tool, in the order they are offered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanToolList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     listScans: {

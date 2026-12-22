@@ -5,7 +5,7 @@
 
 import type { components } from "../../api/schema.gen.ts";
 import type { CvssVersion, Project } from "../projects/format.ts";
-import { TOOLS, type ScanTool } from "../scans/format.ts";
+import { TOOLS } from "../scans/format.ts";
 
 export type Finding = components["schemas"]["Finding"];
 export type Severity = components["schemas"]["Severity"];
@@ -36,11 +36,15 @@ export const CONFIDENCE_LABELS: Record<Confidence, string> = {
   low: "Low",
 };
 
-/** "SAST · Opengrep": the tool's category and name. */
-export const TOOL_CATEGORY: Record<ScanTool, string> = { opengrep: "SAST" };
+export const CATEGORY_LABELS: Record<Finding["category"], string> = {
+  sast: "SAST",
+  sca: "SCA",
+  secrets: "Secrets",
+};
 
-export function toolLine(f: Pick<Finding, "tool">): string {
-  return `${TOOL_CATEGORY[f.tool]} · ${TOOLS[f.tool].name}`;
+/** "SAST · Opengrep": the finding's category and tool. */
+export function toolLine(f: Pick<Finding, "category" | "tool">): string {
+  return `${CATEGORY_LABELS[f.category]} · ${TOOLS[f.tool].name}`;
 }
 
 export function cweLabel(id: number): string {
@@ -57,14 +61,17 @@ export function owaspShort(owasp: NonNullable<Finding["owasp"]>): string {
   return `${owaspCode(owasp.id)} ${owasp.name}`.trim();
 }
 
-/** "src/routes/products.js:42". */
+/** "src/routes/products.js:42", or the file alone when there is no line. */
 export function locationText(f: Pick<Finding, "location">): string {
-  return `${f.location.file}:${f.location.start_line}`;
+  const { file, start_line } = f.location;
+  return start_line === undefined ? file : `${file}:${start_line}`;
 }
 
-/** "line 42 · columns 15–72", or "lines 42–45" (design: FindingDetail). */
+/** "line 42 · columns 15–72", "line 42" or "lines 42–45" (design: FindingDetail). */
 export function linesText(l: Finding["location"]): string {
+  if (l.start_line === undefined) return "";
   if (l.start_line !== l.end_line) return `lines ${l.start_line}–${l.end_line}`;
+  if (l.start_column === undefined) return `line ${l.start_line}`;
   if (l.start_column === l.end_column) return `line ${l.start_line} · column ${l.start_column}`;
   return `line ${l.start_line} · columns ${l.start_column}–${l.end_column}`;
 }
@@ -98,7 +105,8 @@ export function rating(score: number): Severity {
 
 /** The snippet's lines, numbered from the finding's first line. */
 export function snippetLines(l: Finding["location"]): { n: number; text: string }[] {
-  const text = l.snippet.replace(/\r?\n$/, "");
-  if (!text) return [];
-  return text.split(/\r?\n/).map((line, i) => ({ n: l.start_line + i, text: line }));
+  const first = l.start_line;
+  const text = l.snippet?.replace(/\r?\n$/, "");
+  if (!text || first === undefined) return [];
+  return text.split(/\r?\n/).map((line, i) => ({ n: first + i, text: line }));
 }
