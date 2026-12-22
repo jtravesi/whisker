@@ -4,13 +4,14 @@
 
 **whisker** is an open source, self-hosted aggregator of security tools for web applications. It runs SAST (code with Opengrep, dependencies and secrets with Trivy) and DAST (OWASP ZAP and targeted tools) in black box, gray box and white box modes, verifies exploitability, and unifies every finding in one web dashboard for triage and reporting. Findings are mapped to CWE, CAPEC and OWASP Top 10:2025 and scored with CVSS 3.1 and 4.0.
 
-> Status: pre-release, under active development. See [docs/roadmap.md](docs/roadmap.md).
+> Status: early development. Version 0.1 scans source code (code analysis, dependencies and secrets); scans of running applications start in 0.3. See the [changelog](CHANGELOG.md) and the [roadmap](docs/roadmap.md).
 
 ## Documentation
 - [Specifications](docs/specs.md)
 - [Architecture](docs/architecture.md)
 - [Security requirements](docs/security.md)
 - [Roadmap](docs/roadmap.md)
+- [Changelog](CHANGELOG.md)
 - [UI design handoff](docs/ui/README.md)
 - [Brand assets](docs/brand/)
 - [API contract](docs/api/openapi.yaml)

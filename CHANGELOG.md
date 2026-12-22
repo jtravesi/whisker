@@ -1,0 +1,30 @@
+# Changelog
+
+Notable changes to whisker, for the people who run it. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Before 1.0, any version may change behaviour, settings or the API.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-22
+
+First release. whisker scans the source code of a web application and shows every finding in one place. Scans of running applications (DAST) are not included yet: they start in 0.3 of the [roadmap](docs/roadmap.md).
+
+### Added
+- **Code scans**: upload a `.zip` or `.tar.gz` and scan it with up to three tools. Launch, follow, cancel and review past scans of each project.
+  - **Opengrep**: code analysis with whisker's own generic rules for JavaScript/TypeScript, Python, Java, PHP and Go.
+  - **Trivy, dependencies**: known vulnerabilities in lockfiles and manifests, development dependencies included.
+  - **Trivy, secrets**: hard-coded credentials. The secret itself is never stored, logged or shown.
+- **Findings**: one list for all tools, most severe first, with a page for each finding. Each one has its CWE, OWASP Top 10:2025 category, confidence, and CVSS 3.1 and 4.0 scores. A score that its source did not publish is marked as estimated.
+- **Projects** with Manager, Analyst and Viewer roles, a choice of CVSS version, and archiving.
+- **Accounts**: local users, two-factor authentication (required for admins), account lockout, user administration and an audit log.
+- **Isolation**: archives are extracted and scanned in containers with no network, no privileges and a read-only file system. Uploaded code is never executed, and it is deleted after a configurable number of days.
+- **Offline vulnerability database**: a separate service downloads it and keeps it up to date, so dependency scans run without internet access.
+- Dark and light themes.
+
+### Known limitations
+- Findings cannot be searched, filtered or grouped yet, and each vulnerability of a package is its own finding. An old lockfile can produce a long list. Planned for 0.2, with triage.
+- Dependencies are only found when their exact versions are written down: a `package.json` without a lockfile gives no results. Maven dependencies that need the network to be resolved are missed, and a lockfile Trivy cannot read is skipped without a warning.
+- There are no prebuilt images: `make up` builds them on your machine.
+- The vulnerability database takes about 2 GB of disk, twice that while it is being replaced, and needs 4 GB free to download.
+
+[Unreleased]: https://github.com/jtravesi/whisker/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jtravesi/whisker/releases/tag/v0.1.0
