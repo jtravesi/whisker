@@ -7,13 +7,16 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jtravesi/whisker/backend/internal/auth"
+	"github.com/jtravesi/whisker/backend/internal/db"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/taxonomy"
@@ -22,6 +25,8 @@ import (
 var (
 	// ErrNotFound: no such vulnerability in this project.
 	ErrNotFound = errors.New("vulnerability not found")
+	// ErrInvalidQuery: the search is not text.
+	ErrInvalidQuery = errors.New("invalid search")
 	// ErrScanNotFound: no such scan in this project.
 	ErrScanNotFound = errors.New("scan not found")
 )
@@ -198,15 +203,84 @@ func (s *Service) read(ctx context.Context, p auth.Principal, projectID uuid.UUI
 	})
 }
 
-// List returns a page of the project's open vulnerabilities or, with a
-// scan, of every one it found, most severe first in the CVSS version the
-// project displays, and how many there are.
-func (s *Service) List(ctx context.Context, p auth.Principal, projectID uuid.UUID, scanID *uuid.UUID, limit, offset int32) ([]Vulnerability, int64, error) {
-	var out []Vulnerability
-	var total int64
+// Filter selects vulnerabilities. Each one must match every field set.
+type Filter struct {
+	// ScanID keeps what that scan found.
+	ScanID *uuid.UUID
+	// Query is text in the title, path, package, or any rule ID, CVE or
+	// advisory.
+	Query string
+	// Severity and CVSS are in the version the project displays.
+	Severity *Severity
+	CVSS     *Range
+	// Status is a status or StatusAll. Empty: open, or all with ScanID.
+	Status         string
+	Category, Tool *string
+	CWE            *int32
+	// OWASP is a category ID, e.g. "A05:2025".
+	OWASP *string
+	New   bool
+	// Limit and Offset choose the page.
+	Limit, Offset int32
+}
+
+// StatusAll is every status, in a Filter.
+const StatusAll = "all"
+
+// Range is a range of CVSS scores, both ends included. Scores have one
+// decimal.
+type Range struct{ Min, Max float64 }
+
+var allScores = Range{0, 10}
+
+// severityScores are the scores of each rating, as in Rating.
+var severityScores = map[Severity]Range{
+	SeverityCritical: {9.0, 10}, SeverityHigh: {7.0, 8.9}, SeverityMedium: {4.0, 6.9}, SeverityLow: {0.1, 3.9}, SeverityNone: {0, 0},
+}
+
+// Page is what a Filter selects.
+type Page struct {
+	Vulnerabilities []Vulnerability
+	// Total counts what matches the filter.
+	Total int64
+	// Severities counts what matches it without its Severity.
+	Severities map[Severity]int64
+	// CWEs are those of all the vulnerabilities, without a filter.
+	CWEs []int32
+}
+
+// List returns a page of the project's vulnerabilities, most severe first
+// in the CVSS version the project displays.
+func (s *Service) List(ctx context.Context, p auth.Principal, projectID uuid.UUID, f Filter) (Page, error) {
+	if !utf8.ValidString(f.Query) || strings.ContainsRune(f.Query, 0) {
+		// PostgreSQL text holds neither.
+		return Page{}, ErrInvalidQuery
+	}
+	arg := sqlc.SearchVulnerabilitiesParams{
+		ProjectID: projectID, ScanID: f.ScanID, OnlyNew: f.New, Category: f.Category, Tool: f.Tool, Owasp: f.OWASP, Cwe: f.CWE,
+		MinScore: allScores.Min, MaxScore: allScores.Max, MinSeverity: allScores.Min, MaxSeverity: allScores.Max,
+		Lim: f.Limit, Off: f.Offset,
+	}
+	switch {
+	case f.Status == "" && f.ScanID == nil:
+		arg.Status = new(StatusOpen)
+	case f.Status != "" && f.Status != StatusAll:
+		arg.Status = &f.Status
+	}
+	if text := strings.TrimSpace(f.Query); text != "" {
+		arg.Pattern = new(db.Contains(text))
+	}
+	if f.CVSS != nil {
+		arg.MinScore, arg.MaxScore = f.CVSS.Min, f.CVSS.Max
+	}
+	if f.Severity != nil {
+		r := severityScores[*f.Severity]
+		arg.MinSeverity, arg.MaxSeverity = r.Min, r.Max
+	}
+	var out Page
 	err := s.read(ctx, p, projectID, func(q *sqlc.Queries, by31 bool) error {
-		if scanID != nil {
-			ok, err := q.ScanInProject(ctx, sqlc.ScanInProjectParams{ProjectID: projectID, ID: *scanID})
+		if f.ScanID != nil {
+			ok, err := q.ScanInProject(ctx, sqlc.ScanInProjectParams{ProjectID: projectID, ID: *f.ScanID})
 			if err != nil {
 				return err
 			}
@@ -214,30 +288,56 @@ func (s *Service) List(ctx context.Context, p auth.Principal, projectID uuid.UUI
 				return ErrScanNotFound
 			}
 		}
-		rows, err := q.ListVulnerabilities(ctx, sqlc.ListVulnerabilitiesParams{
-			ProjectID: projectID, ScanID: scanID, ByCvss31: by31, Lim: limit, Off: offset,
-		})
+		arg.ByCvss31 = by31
+		if f.New {
+			newest, err := newestScan(ctx, q, projectID)
+			if err != nil {
+				return err
+			}
+			arg.NewestScanID = newest
+		}
+		found, err := q.SearchVulnerabilities(ctx, arg)
 		if err != nil {
 			return err
 		}
-		total, err = q.CountVulnerabilities(ctx, sqlc.CountVulnerabilitiesParams{ProjectID: projectID, ScanID: scanID})
+		rows, err := q.ListVulnerabilities(ctx, sqlc.ListVulnerabilitiesParams{ProjectID: projectID, ByCvss31: by31, Ids: found.Ids})
 		if err != nil {
 			return err
 		}
-		out = make([]Vulnerability, len(rows))
+		out = Page{
+			Vulnerabilities: make([]Vulnerability, len(rows)), Total: found.Total,
+			Severities: map[Severity]int64{
+				SeverityCritical: found.Critical, SeverityHigh: found.High, SeverityMedium: found.Medium, SeverityLow: found.Low, SeverityNone: found.None,
+			},
+		}
 		for i, r := range rows {
-			out[i] = Vulnerability{
+			out.Vulnerabilities[i] = Vulnerability{
 				ID: r.ID, Status: r.Status, Lead: fromRow(r.Finding, by31),
 				First: ScanRef{ID: r.FirstScanID, Number: r.FirstScanNumber}, Last: ScanRef{ID: r.LastScanID, Number: r.LastScanNumber},
 			}
 		}
-		_, err = complete(ctx, q, projectID, by31, out)
+		if _, err := complete(ctx, q, projectID, by31, out.Vulnerabilities); err != nil {
+			return err
+		}
+		out.CWEs, err = q.ListVulnerabilityCWEs(ctx, projectID)
 		return err
 	})
 	if err != nil {
-		return nil, 0, err
+		return Page{}, err
 	}
-	return out, total, nil
+	return out, nil
+}
+
+// newestScan is the scan whose first-time vulnerabilities are new, or nil.
+func newestScan(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID) (*uuid.UUID, error) {
+	id, err := q.NewestComparableScan(ctx, projectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
 }
 
 // Get returns one vulnerability of the project.
@@ -290,8 +390,8 @@ func complete(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, by31 bo
 	if len(vs) == 0 {
 		return nil, nil
 	}
-	newest, err := q.NewestComparableScan(ctx, projectID)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	newest, err := newestScan(ctx, q, projectID)
+	if err != nil {
 		return nil, err
 	}
 	ids := make([]uuid.UUID, len(vs))
@@ -299,7 +399,7 @@ func complete(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, by31 bo
 	for i := range vs {
 		v := &vs[i]
 		ids[i], byID[v.ID] = v.ID, v
-		v.New = v.First.ID == newest
+		v.New = newest != nil && v.First.ID == *newest
 		v.CWE = slices.Clone(v.Lead.CWE)
 	}
 	last, err := q.ListLastFindings(ctx, sqlc.ListLastFindingsParams{ProjectID: projectID, Ids: ids, ByCvss31: by31})

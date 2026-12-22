@@ -318,10 +318,50 @@ test("a second scan marks what is new and what was fixed", async () => {
   await sara.keyboard.press("Escape");
   await shot(sara, "findings-first-scan");
   await row("src/calc.js:2").getByRole("link").click();
+  // The list's Status filter says "Fixed" too: wait for the finding's page.
+  await expect(sara.getByRole("region", { name: "Occurrences · 1" })).toBeVisible();
   await expect(sara.getByText("Fixed", { exact: true })).toBeVisible();
   await shot(sara, "finding-fixed");
   await sara.getByRole("link", { name: "← Back to findings" }).click();
   await expect(sara).toHaveURL(/\/findings\?scan=[0-9a-f-]{36}$/);
+});
+
+test("findings are searched and filtered, and the URL keeps it", async () => {
+  await sara.goto("/projects/scan-demo/findings");
+  const link = (name: string) => sara.getByRole("link", { name });
+  const summary = sara.getByLabel("Vulnerabilities by severity");
+  await expect(summary).toHaveText("Critical3High1Medium0Low0None0");
+
+  // A CVE that is not the one the row shows.
+  await sara.getByRole("searchbox").fill("cve-2020-28500");
+  await expect(sara.getByText(/^Showing 1–1 of 1 vulnerabilities · Open · /)).toBeVisible();
+  await expect(link("Prototype pollution in lodash")).toBeVisible();
+  await expect(sara).toHaveURL(/\/findings\?q=cve-2020-28500$/);
+  await sara.reload();
+  await expect(sara.getByRole("searchbox")).toHaveValue("cve-2020-28500");
+  await expect(sara.getByText(/^Showing 1–1 of 1 vulnerabilities · Open · /)).toBeVisible();
+
+  await sara.getByRole("combobox", { name: "Severity" }).selectOption("Critical");
+  await expect(sara.getByText("No vulnerabilities match these filters")).toBeVisible();
+  // The summary still says where the match is.
+  await expect(summary).toHaveText("Critical0High1Medium0Low0None0");
+  await shot(sara, "findings-no-match");
+  await sara.getByRole("button", { name: "Clear filters" }).click();
+  await expect(sara.getByText(/^Showing 1–4 of 4 vulnerabilities · Open · /)).toBeVisible();
+
+  await sara.getByRole("combobox", { name: "Status" }).selectOption("All");
+  await sara.getByRole("combobox", { name: "CWE" }).selectOption("CWE-95");
+  await expect(
+    sara.getByText("Showing 1–2 of 2 vulnerabilities · All statuses · most severe first"),
+  ).toBeVisible();
+  await shot(sara, "findings-filtered");
+  await sara.getByRole("checkbox", { name: "New in latest scan" }).check();
+  await expect(sara.getByText(/^Showing 1–1 of 1 vulnerabilities · /)).toBeVisible();
+  await link("Code evaluated from a variable").click();
+  await expect(sara.getByRole("region", { name: "Occurrences · 1" })).toBeVisible();
+  await link("← Back to findings").click();
+  await expect(sara).toHaveURL(/\?status=all&cwe=95&new=true$/);
+  await expect(sara.getByRole("checkbox", { name: "New in latest scan" })).toBeChecked();
 });
 
 test("the Scans tab lists the scans, and a Manager deletes the uploaded code", async () => {

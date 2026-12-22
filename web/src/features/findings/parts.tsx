@@ -12,12 +12,14 @@ import {
   STATUS_LABELS,
   type Advisory,
   type FindingLocation,
+  type SeverityCounts as Counts,
   type ShownScore,
   type OpenFindings,
   type Severity,
   type VulnerabilityStatus,
 } from "./format.ts";
 import type { CvssVersion } from "../projects/format.ts";
+import { formatCount } from "../scans/format.ts";
 
 const SEVERITY_CLASS: Record<Severity, string | undefined> = {
   critical: s.critical,
@@ -76,6 +78,28 @@ export function SeverityCounts({ counts }: { counts: OpenFindings }) {
         </span>
       ))}
     </span>
+  );
+}
+
+const CARD_CLASS: Record<Severity, string | undefined> = {
+  critical: s.cardCritical,
+  high: s.cardHigh,
+  medium: s.cardMedium,
+  low: s.cardLow,
+  none: s.cardNone,
+};
+
+/** How many vulnerabilities each severity has (design: Findings, severity summary). */
+export function SeveritySummary({ counts }: { counts: Counts }) {
+  return (
+    <dl className={s.summary} aria-label="Vulnerabilities by severity">
+      {(Object.keys(SEVERITY_LABELS) as Severity[]).map((key) => (
+        <div key={key} className={cx(s.summaryCard, CARD_CLASS[key])}>
+          <dt className={s.summaryLabel}>{SEVERITY_LABELS[key]}</dt>
+          <dd className={s.summaryCount}>{formatCount(counts[key])}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

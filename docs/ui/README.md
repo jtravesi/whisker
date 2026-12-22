@@ -195,6 +195,14 @@ Implementation notes for the 0.2 findings screens, first part: grouping into vul
 - The projects list's Open findings counts open vulnerabilities.
 - Not in this part: the severity summary, search, filters and the global Findings page (filters item); the triage, report texts and history panels (triage item).
 
+Implementation notes for the 0.2 findings screens, second part: search and filters in the project (F-011):
+- The severity summary, search box, filters and "No vulnerabilities match these filters" state are as designed. The Scan filter now uses the design's short numbers (#21); the footer keeps the scan's date. With a scan chosen, the Scan details link of the 0.1 frame shows under the filters.
+- The filters offer what exists: Status has Open, All and Fixed until triage; Category and Tool have no DAST, ZAP or Nuclei yet; Tool tells the two Trivy tools apart. The CWE list has those of the project's vulnerabilities.
+- Status shows "All" when a scan is chosen, unless the user chose one. The footer names the status: "Open", "Fixed" or "All statuses".
+- The search runs 0.3 s after typing stops and does not add steps to the browser's history; the other filters and the pages do. While the next rows load, the previous ones stay.
+- The summary shows the counts without the Severity filter; its cards are not buttons.
+- The global Findings page is the next part.
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.

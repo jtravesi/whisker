@@ -89,22 +89,90 @@
 }
 
 /* Findings tab */
-.scanBar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: center;
+.summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
 }
-.scanField {
+@media (max-width: 900px) {
+  .summary {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  }
+}
+.summaryCard {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13.5px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left-width: 4px;
+}
+.cardCritical {
+  border-left-color: var(--severity-critical-dot);
+}
+.cardHigh {
+  border-left-color: var(--severity-high-dot);
+}
+.cardMedium {
+  border-left-color: var(--severity-medium-dot);
+}
+.cardLow {
+  border-left-color: var(--severity-low-dot);
+}
+.cardNone {
+  border-left-color: var(--severity-none-dot);
+}
+.summaryLabel {
+  font-size: 13px;
+  font-weight: 600;
   color: var(--color-text-2);
 }
-.scanSelect {
-  width: 330px;
-  max-width: 100%;
+.summaryCount {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+}
+.filters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.filterRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.filterField {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.onlyNew {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  box-sizing: border-box;
+  font-size: 13px;
+  color: var(--color-text-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.onlyNew input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--color-accent);
 }
 .link {
   font-size: 13.5px;

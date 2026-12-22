@@ -1,9 +1,16 @@
-import { useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { Icon } from "../components/icons.tsx";
 import { Button, Chip, Notice } from "../components/ui.tsx";
-import { useVulnerabilities } from "../features/findings/api.ts";
+import { useVulnerabilities, type VulnerabilityList } from "../features/findings/api.ts";
+import { FilterBar } from "../features/findings/FilterBar.tsx";
+import {
+  filterParams,
+  isFiltered,
+  parseFilters,
+  shownStatus,
+  type Filters,
+} from "../features/findings/filters.ts";
 import s from "../features/findings/findings.module.css";
 import {
   cweLabel,
@@ -12,22 +19,26 @@ import {
   owaspShort,
   PAGE_SIZE,
   scores,
+  STATUS_LABELS,
   toolLine,
   type FromList,
   type Vulnerability,
 } from "../features/findings/format.ts";
-import { EstimatedTag, SeverityChip, StatusChip } from "../features/findings/parts.tsx";
+import {
+  EstimatedTag,
+  SeverityChip,
+  SeveritySummary,
+  StatusChip,
+} from "../features/findings/parts.tsx";
 import { canAnalyse, isArchived, type Project } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import p from "../features/projects/projects.module.css";
-import { Select } from "../features/projects/parts.tsx";
 import { useScan, useScans } from "../features/scans/api.ts";
 import {
   formatAbsolute,
   formatCount,
   isActive,
   listNames,
-  STATUS_LABELS,
   TOOLS,
   type Scan,
   type ScanJob,
@@ -37,14 +48,15 @@ import a from "../features/users/admin.module.css";
 /**
  * Findings tab, the project's landing tab (design: Findings): the project's
  * open vulnerabilities, or all those one scan found when ?scan= names it,
- * most severe first (docs/specs.md, F-011).
+ * most severe first, with search and filters (docs/specs.md, F-011).
  */
 export function FindingsPage() {
   const { project, me } = useProjectContext();
   const [params, setParams] = useSearchParams();
-  // The selector offers the newest page of scans (50).
+  // The Scan filter offers the newest page of scans (50).
   const scans = useScans(project.id, 0);
-  const requested = params.get("scan");
+  const filters = parseFilters(params);
+  const requested = filters.scan;
   const list = scans.data?.scans ?? [];
   const listed = requested ? list.find((x) => x.id === requested) : undefined;
   // A scan older than the newest page, from a link.
@@ -52,6 +64,14 @@ export function FindingsPage() {
     project.id,
     requested ?? "",
     Boolean(requested) && scans.isSuccess && !listed,
+  );
+  const known = listed ?? older.data ?? null;
+  const findings = useVulnerabilities(
+    project.id,
+    filters,
+    scanProgress(list),
+    // Nothing to list before a scan finishes, nor for one that is missing.
+    requested ? known !== null && !isActive(known.status) : list.some((x) => !isActive(x.status)),
   );
 
   if (scans.isPending || (older.isLoading && !listed)) return null;
@@ -82,7 +102,7 @@ export function FindingsPage() {
   const finished = list.filter((x) => !isActive(x.status));
   const latest = finished[0] ?? null;
   // Null: any scan, that is, what is open now.
-  const selected = listed ?? older.data ?? null;
+  const selected = known;
   // Active scans are listed newest first.
   const newestActive = list.find((x) => isActive(x.status)) ?? null;
 
@@ -98,42 +118,55 @@ export function FindingsPage() {
   const pending =
     newestActive && (!selected || newestActive.number > selected.number) ? newestActive : null;
 
+  const change = (next: Partial<Filters>) =>
+    setParams(filterParams({ ...filters, page: 0, ...next }), {
+      // Typing a search does not fill the browser's history.
+      replace: next.q !== undefined,
+      // At once: the controls show the URL's values, and would go back to the
+      // old one for a moment after each click.
+      flushSync: true,
+    });
+
   return (
     <>
-      <div className={s.scanBar}>
-        <Select
-          label="Scan"
-          fieldClassName={s.scanField}
-          width={330}
-          value={selected?.id ?? ""}
-          onChange={(e) => setParams(e.target.value ? { scan: e.target.value } : {})}
-        >
-          <option value="">Any</option>
-          {options.map((x) => (
-            <option key={x.id} value={x.id}>
-              {scanOption(x)}
-            </option>
-          ))}
-        </Select>
-        {selected && (
-          <Link to={`${base}/scans/${selected.id}`} className={s.link}>
-            Scan details
-          </Link>
-        )}
-      </div>
+      {findings.data && !(selected && isActive(selected.status)) && (
+        <SeveritySummary counts={findings.data.severities} />
+      )}
+      <FilterBar
+        filters={filters}
+        scans={options}
+        cwes={findings.data?.cwes ?? []}
+        onChange={change}
+      />
+      {selected && (
+        <Link to={`${base}/scans/${selected.id}`} className={s.link}>
+          Scan details
+        </Link>
+      )}
       {selected && isActive(selected.status) ? (
         <ActiveNotice scan={selected} base={base} first />
       ) : (
         <>
           {pending && <ActiveNotice scan={pending} base={base} showing={selected} />}
           {shown && <OutcomeNotice scan={shown} selected={selected !== null} />}
-          <VulnerabilityTable
-            key={`${project.id} ${selected?.id ?? ""}`}
-            project={project}
-            scan={selected}
-            latest={latest}
-            progress={scanProgress(list)}
-          />
+          {findings.isError && !findings.data ? (
+            <Notice tone="error" icon="alert">
+              The findings could not be loaded. Reload the page to try again.
+            </Notice>
+          ) : (
+            findings.data && (
+              <VulnerabilityTable
+                project={project}
+                filters={filters}
+                scan={selected}
+                latest={latest}
+                data={findings.data}
+                loading={findings.isPlaceholderData}
+                onChange={change}
+                onClear={() => setParams({})}
+              />
+            )
+          )}
         </>
       )}
     </>
@@ -147,50 +180,60 @@ function scanProgress(scans: Scan[]): string {
   return `${finished[0]?.id ?? ""} ${finished.length} ${jobs.length}`;
 }
 
-/** "Scan #13 · 19 Dec 2026, 18:02 · Done" (design: Findings, 0.1 frame). */
-function scanOption(scan: Scan): string {
-  return `Scan #${scan.number} · ${formatAbsolute(scan.created_at)} · ${STATUS_LABELS[scan.status]}`;
-}
-
-/** The open vulnerabilities, or those of a scan. latest is the newest finished scan. */
+/** The page of vulnerabilities. latest is the newest finished scan. */
 function VulnerabilityTable({
   project,
+  filters,
   scan,
   latest,
-  progress,
+  data,
+  loading,
+  onChange,
+  onClear,
 }: {
   project: Project;
+  filters: Filters;
   scan: Scan | null;
   latest: Scan | null;
-  progress: string;
+  data: VulnerabilityList;
+  /** data is still that of the previous filters or page. */
+  loading: boolean;
+  onChange: (change: Partial<Filters>) => void;
+  onClear: () => void;
 }) {
-  const [page, setPage] = useState(0);
-  const findings = useVulnerabilities(project.id, scan?.id ?? null, progress, page);
   const base = `/projects/${project.name}`;
-
-  if (findings.isPending) return null;
-  if (!findings.data) {
-    return (
-      <Notice tone="error" icon="alert">
-        The findings could not be loaded. Reload the page to try again.
-      </Notice>
-    );
-  }
-  const { vulnerabilities: rows, total } = findings.data;
+  const { vulnerabilities: rows, total } = data;
+  const { page } = filters;
   const empty = scan ?? latest;
-  if (total === 0 && page === 0 && empty) {
+  if (total === 0 && empty) {
+    if (loading) return null;
+    if (isFiltered(filters)) return <NoMatch onClear={onClear} />;
     // The newest finished scan did find some: a later job has fixed them.
     if (!scan && empty.jobs.some((j) => (j.findings ?? 0) > 0)) return <NothingOpen />;
     return <NoFindings scan={empty} base={base} />;
   }
 
+  const lastPage = Math.ceil(total / PAGE_SIZE) - 1;
+  if (!loading && page > lastPage) {
+    // The list has got shorter since the link was made.
+    const search = new URLSearchParams(filterParams({ ...filters, page: lastPage })).toString();
+    return <Navigate to={{ search }} replace />;
+  }
+
   const first = rows.length ? page * PAGE_SIZE + 1 : 0;
   const last = page * PAGE_SIZE + rows.length;
-  const which = scan ? `scan #${scan.number} · ${formatAbsolute(scan.created_at)}` : "Open";
+  const status = shownStatus(filters);
+  const which = [
+    ...(scan ? [`scan #${scan.number} · ${formatAbsolute(scan.created_at)}`] : []),
+    // Every status is what a scan's list shows unless told otherwise.
+    ...(scan && status === "all"
+      ? []
+      : [status === "all" ? "All statuses" : STATUS_LABELS[status]]),
+  ].join(" · ");
   const count = rows.length ? `${first}–${last}` : "0";
   return (
     <>
-      <div className={a.tableWrap}>
+      <div className={a.tableWrap} aria-busy={loading}>
         <table className={a.table}>
           <thead>
             <tr>
@@ -209,7 +252,6 @@ function VulnerabilityTable({
                 vulnerability={f}
                 project={project}
                 href={`${base}/findings/${f.id}`}
-                scanId={scan?.id ?? null}
               />
             ))}
           </tbody>
@@ -224,7 +266,7 @@ function VulnerabilityTable({
             variant="secondary"
             className={a.pagerButton}
             disabled={page === 0}
-            onClick={() => setPage((n) => n - 1)}
+            onClick={() => onChange({ page: page - 1 })}
           >
             Previous
           </Button>
@@ -232,7 +274,7 @@ function VulnerabilityTable({
             variant="secondary"
             className={a.pagerButton}
             disabled={last >= total}
-            onClick={() => setPage((n) => n + 1)}
+            onClick={() => onChange({ page: page + 1 })}
           >
             Next
           </Button>
@@ -246,13 +288,12 @@ function VulnerabilityRow({
   vulnerability: f,
   project,
   href,
-  scanId,
 }: {
   vulnerability: Vulnerability;
   project: Project;
   href: string;
-  scanId: string | null;
 }) {
+  const { search } = useLocation();
   const location = locationText(f);
   const { shown } = scores(f, project.cvss_version);
   return (
@@ -263,8 +304,8 @@ function VulnerabilityRow({
       <td className={s.findingCell}>
         <div className={s.findingText}>
           <span className={s.findingTitle}>
-            {/* The scan lets the page's back link return to this list. */}
-            <Link to={href} state={{ scanId } satisfies FromList} className={s.findingLink}>
+            {/* Lets the page's back link return to this list. */}
+            <Link to={href} state={{ search } satisfies FromList} className={s.findingLink}>
               {f.title}
             </Link>
             {f.new && <Chip tone="accent">New</Chip>}
@@ -405,6 +446,22 @@ function nothingFound(scan: Scan): string | null {
     text += ` ${formatCount(skipped)} ${skipped === 1 ? "file was" : "files were"} skipped.`;
   }
   return text;
+}
+
+/** Design: Findings, No filter matches. */
+function NoMatch({ onClear }: { onClear: () => void }) {
+  return (
+    <div className={p.empty}>
+      <span className={p.emptyIcon}>
+        <Icon name="search" size={20} />
+      </span>
+      <span className={p.emptyTitle}>No vulnerabilities match these filters</span>
+      <span className={p.emptyText}>Try fewer filters, or include other triage statuses.</span>
+      <Button variant="secondary" onClick={onClear}>
+        Clear filters
+      </Button>
+    </div>
+  );
 }
 
 /** Everything found so far is fixed (not drawn). */

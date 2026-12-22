@@ -15,7 +15,7 @@ import (
 // FindingService is the part of *findings.Service the handlers use. Every
 // method checks the caller's access again (the authorizer checked first).
 type FindingService interface {
-	List(ctx context.Context, p auth.Principal, projectID uuid.UUID, scanID *uuid.UUID, limit, offset int32) ([]findings.Vulnerability, int64, error)
+	List(ctx context.Context, p auth.Principal, projectID uuid.UUID, f findings.Filter) (findings.Page, error)
 	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (findings.Detail, error)
 }
 
@@ -38,6 +38,7 @@ func findingError(err error) (findingErrorResponse, bool) {
 		{projects.ErrNotFound, http.StatusNotFound, "not found"},
 		{findings.ErrNotFound, http.StatusNotFound, "not found"},
 		{findings.ErrScanNotFound, http.StatusNotFound, "not found"},
+		{findings.ErrInvalidQuery, http.StatusBadRequest, "invalid request"},
 		{projects.ErrForbidden, http.StatusForbidden, "forbidden"},
 	}
 	for _, c := range cases {
@@ -129,32 +130,66 @@ func optInt64(n *int32) *int64 {
 	return new(int64(*n))
 }
 
-// ListVulnerabilities returns a page of the project's open vulnerabilities,
-// or of those a scan found, most severe first.
+// ListVulnerabilities returns a page of the project's vulnerabilities that
+// match the filters, most severe first.
 func (s *Server) ListVulnerabilities(ctx context.Context, req ListVulnerabilitiesRequestObject) (ListVulnerabilitiesResponseObject, error) {
 	p, err := principal(ctx)
 	if err != nil {
 		return nil, err
 	}
-	limit, offset := 50, 0
-	if req.Params.Limit != nil {
-		limit = *req.Params.Limit
-	}
-	if req.Params.Offset != nil {
-		offset = *req.Params.Offset
-	}
-	list, total, err := s.findings.List(ctx, p, req.ProjectId, req.Params.ScanId, int32(limit), int32(offset)) //nolint:gosec // bounded by the spec (100, 100000)
+	page, err := s.findings.List(ctx, p, req.ProjectId, toFilter(req.Params))
 	if r, ok := findingError(err); ok {
 		return r, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Vulnerability, 0, len(list))
-	for _, v := range list {
-		out = append(out, toVulnerability(v))
+	out := VulnerabilityList{
+		Vulnerabilities: make([]Vulnerability, 0, len(page.Vulnerabilities)), Total: page.Total,
+		Severities: SeverityCounts{
+			Critical: page.Severities[findings.SeverityCritical], High: page.Severities[findings.SeverityHigh],
+			Medium: page.Severities[findings.SeverityMedium], Low: page.Severities[findings.SeverityLow], None: page.Severities[findings.SeverityNone],
+		},
+		Cwes: make([]int64, 0, len(page.CWEs)),
 	}
-	return ListVulnerabilities200JSONResponse{Vulnerabilities: out, Total: total}, nil
+	for _, v := range page.Vulnerabilities {
+		out.Vulnerabilities = append(out.Vulnerabilities, toVulnerability(v))
+	}
+	for _, c := range page.CWEs {
+		out.Cwes = append(out.Cwes, int64(c))
+	}
+	return ListVulnerabilities200JSONResponse(out), nil
+}
+
+var cvssRanges = map[CVSSRange]findings.Range{
+	"9.0-10": {Min: 9.0, Max: 10}, "7.0-8.9": {Min: 7.0, Max: 8.9}, "4.0-6.9": {Min: 4.0, Max: 6.9}, "0.1-3.9": {Min: 0.1, Max: 3.9},
+}
+
+// toFilter converts parameters that the spec has already validated.
+func toFilter(r ListVulnerabilitiesParams) findings.Filter {
+	f := findings.Filter{
+		ScanID: r.ScanId, Severity: (*findings.Severity)(r.Severity), Category: (*string)(r.Category), Tool: (*string)(r.Tool), CWE: r.Cwe,
+		New: r.New != nil && *r.New, Limit: 50,
+	}
+	if r.Q != nil {
+		f.Query = *r.Q
+	}
+	if r.Cvss != nil {
+		f.CVSS = new(cvssRanges[*r.Cvss])
+	}
+	if r.Status != nil {
+		f.Status = string(*r.Status)
+	}
+	if r.Owasp != nil {
+		f.OWASP = new(string(*r.Owasp) + ":2025")
+	}
+	if r.Limit != nil {
+		f.Limit = int32(*r.Limit) //nolint:gosec // bounded by the spec (100)
+	}
+	if r.Offset != nil {
+		f.Offset = int32(*r.Offset) //nolint:gosec // bounded by the spec (100000)
+	}
+	return f
 }
 
 // GetVulnerability returns one vulnerability with its occurrences.

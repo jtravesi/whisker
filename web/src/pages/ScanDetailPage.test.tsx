@@ -6,6 +6,7 @@ import { setSession } from "../api/client.ts";
 import type { Project } from "../features/projects/format.ts";
 import type { CodeUpload, Scan } from "../features/scans/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
+import { vulnerabilityList } from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
 import { job, scaJob, scan, secretsJob, SCAN_ID, upload, UPLOAD_ID } from "../test/scans.ts";
@@ -114,7 +115,7 @@ describe("ScanDetailPage", () => {
         [`GET ${base}/scans`]: () => ({ status: 200, body: { scans: [scan()], total: 1 } }),
         [`GET ${base}/vulnerabilities`]: () => ({
           status: 200,
-          body: { vulnerabilities: [], total: 0 },
+          body: vulnerabilityList([]),
         }),
       },
     });

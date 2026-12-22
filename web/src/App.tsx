@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { RouterProvider } from "react-router";
+// This one supports flushSync navigations (the findings filters).
+import { RouterProvider } from "react-router/dom";
 
 import { setSessionExpiredHandler } from "./api/client.ts";
 import { createAppRouter } from "./routes.tsx";

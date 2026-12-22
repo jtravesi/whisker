@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,12 +20,11 @@ import (
 )
 
 // fakeFindings implements FindingService for HTTP tests and records the
-// last page and scan requested.
+// last filter requested.
 type fakeFindings struct {
-	mu            sync.Mutex
-	err           error
-	limit, offset int32
-	scan          *uuid.UUID
+	mu     sync.Mutex
+	err    error
+	filter findings.Filter
 }
 
 func cannedFinding(scanID uuid.UUID) findings.Finding {
@@ -47,11 +47,14 @@ func cannedVulnerability(lead findings.Finding) findings.Vulnerability {
 	}
 }
 
-func (f *fakeFindings) List(_ context.Context, _ auth.Principal, _ uuid.UUID, scan *uuid.UUID, limit, offset int32) ([]findings.Vulnerability, int64, error) {
+func (f *fakeFindings) List(_ context.Context, _ auth.Principal, _ uuid.UUID, filter findings.Filter) (findings.Page, error) {
 	f.mu.Lock()
-	f.limit, f.offset, f.scan = limit, offset, scan
+	f.filter = filter
 	f.mu.Unlock()
-	return []findings.Vulnerability{cannedVulnerability(cannedFinding(uuid.New()))}, 7, f.err
+	return findings.Page{
+		Vulnerabilities: []findings.Vulnerability{cannedVulnerability(cannedFinding(uuid.New()))}, Total: 7,
+		Severities: map[findings.Severity]int64{"critical": 1, "high": 2, "medium": 3, "low": 4, "none": 5}, CWEs: []int32{79, 95},
+	}, f.err
 }
 
 func (f *fakeFindings) Get(_ context.Context, _ auth.Principal, _, _ uuid.UUID) (findings.Detail, error) {
@@ -72,15 +75,18 @@ func TestListVulnerabilities(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list: %d %s", rec.Code, rec.Body)
 	}
-	if w.ff.limit != 10 || w.ff.offset != 20 || w.ff.scan == nil || *w.ff.scan != scan {
-		t.Errorf("page %d/%d of scan %v", w.ff.limit, w.ff.offset, w.ff.scan)
+	if want := (findings.Filter{ScanID: &scan, Limit: 10, Offset: 20}); !reflect.DeepEqual(w.ff.filter, want) {
+		t.Errorf("filter %+v", w.ff.filter)
 	}
 	var list VulnerabilityList
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || list.Total != 7 || len(list.Vulnerabilities) != 1 {
 		t.Fatalf("list: %+v %v", list, err)
 	}
+	if list.Severities != (SeverityCounts{Critical: 1, High: 2, Medium: 3, Low: 4, None: 5}) || !slices.Equal(list.Cwes, []int64{79, 95}) {
+		t.Errorf("counts %+v, CWEs %v", list.Severities, list.Cwes)
+	}
 	v := list.Vulnerabilities[0]
-	if v.Status != Open || !v.New || v.FirstScan.Number != 3 || v.LastScan.Number != 5 ||
+	if v.Status != VulnerabilityStatusOpen || !v.New || v.FirstScan.Number != 3 || v.LastScan.Number != 5 ||
 		v.Tool != Opengrep || v.RuleId != "py-code-injection-eval" || !slices.Equal(v.Cwe, []int64{95, 94}) ||
 		v.Owasp == nil || v.Owasp.Id != "A05:2025" || v.Owasp.Name != "Injection" || v.Cvss.V31.Score != 9.8 ||
 		v.Cvss.V40.Vector == "" || v.Severity != SeverityCritical || v.Confidence != ConfidenceMedium || v.Location.File != "app/views.py" ||
@@ -94,10 +100,21 @@ func TestListVulnerabilities(t *testing.T) {
 	}
 
 	rec = serve(w.h, http.MethodGet, w.vulnerabilitiesPath(), "", w.as("viewer")...)
-	if rec.Code != http.StatusOK || w.ff.limit != 50 || w.ff.offset != 0 || w.ff.scan != nil {
-		t.Errorf("defaults: %d, %d/%d of scan %v", rec.Code, w.ff.limit, w.ff.offset, w.ff.scan)
+	if rec.Code != http.StatusOK || !reflect.DeepEqual(w.ff.filter, findings.Filter{Limit: 50}) {
+		t.Errorf("defaults: %d, %+v", rec.Code, w.ff.filter)
 	}
-	for _, query := range []string{"?limit=101", "?limit=0", "?offset=-1", "?scan_id=1"} {
+	rec = serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"?q=a%25%20b&severity=none&cvss=7.0-8.9&status=all&category=sca&tool=trivy-sca&cwe=79&owasp=A05&new=true", "", w.as("viewer")...)
+	want := findings.Filter{
+		Query: "a% b", Severity: new(findings.SeverityNone), CVSS: &findings.Range{Min: 7, Max: 8.9}, Status: "all", Category: new("sca"),
+		Tool: new("trivy-sca"), CWE: new(int32(79)), OWASP: new("A05:2025"), New: true, Limit: 50,
+	}
+	if rec.Code != http.StatusOK || !reflect.DeepEqual(w.ff.filter, want) {
+		t.Errorf("filters: %d, %+v", rec.Code, w.ff.filter)
+	}
+	for _, query := range []string{
+		"?limit=101", "?limit=0", "?offset=-1", "?scan_id=1", "?q=" + strings.Repeat("a", 201), "?severity=info", "?cvss=0-10", "?status=confirmed",
+		"?category=dast", "?tool=zap", "?cwe=0", "?cwe=x", "?cwe=2147483648", "?owasp=A11", "?new=maybe",
+	} {
 		if rec := serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", query, rec.Code)
 		}
@@ -134,6 +151,7 @@ func TestFindingErrors(t *testing.T) {
 		{projects.ErrNotFound, 404, "not found"},
 		{findings.ErrScanNotFound, 404, "not found"},
 		{findings.ErrNotFound, 404, "not found"},
+		{findings.ErrInvalidQuery, 400, "invalid request"},
 		{projects.ErrForbidden, 403, "forbidden"},
 		{errors.New("db on fire"), 500, "internal error"},
 	}

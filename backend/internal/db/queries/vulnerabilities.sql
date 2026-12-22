@@ -77,8 +77,54 @@ WHERE s.project_id = @project_id AND s.status IN ('done', 'failed', 'cancelled')
   AND EXISTS (SELECT 1 FROM scans o JOIN scan_jobs j ON j.scan_id = o.id
               WHERE o.project_id = @project_id AND o.number < s.number AND j.status = 'done');
 
--- A page of the open vulnerabilities or, with scan_id, of those the scan
--- found, most severe first in the displayed CVSS version, then by location.
+-- The vulnerabilities that match the filters: a page of their IDs, most
+-- severe first in the displayed CVSS version, then by location, and how many
+-- there are. The severity bounds apply to the page and the total, not to the
+-- count of each severity (thresholds of findings.Rating).
+-- name: SearchVulnerabilities :one
+WITH matched AS MATERIALIZED (
+    SELECT v.id, f.file_path, f.start_line, f.start_col, f.package, f.rule_id,
+        CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_score ELSE v.cvss40_score END AS score
+    FROM vulnerabilities v
+    JOIN findings f ON f.id = CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
+    WHERE v.project_id = @project_id
+      AND (sqlc.narg(status)::text IS NULL OR v.status = sqlc.narg(status)::text)
+      AND (sqlc.narg(scan_id)::uuid IS NULL OR v.fingerprint IN (
+          SELECT x.fingerprint FROM findings x WHERE x.project_id = @project_id AND x.scan_id = sqlc.narg(scan_id)::uuid))
+      AND (NOT sqlc.arg(only_new)::bool OR v.first_scan_id = sqlc.narg(newest_scan_id)::uuid)
+      AND (sqlc.narg(category)::text IS NULL OR v.category = sqlc.narg(category)::text)
+      AND (sqlc.narg(tool)::text IS NULL OR v.tool = sqlc.narg(tool)::text)
+      AND (sqlc.narg(owasp)::text IS NULL OR f.owasp = sqlc.narg(owasp)::text)
+      AND CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_score ELSE v.cvss40_score END
+          BETWEEN sqlc.arg(min_score)::float8 AND sqlc.arg(max_score)::float8
+      AND (sqlc.narg(cwe)::int IS NULL OR EXISTS (
+          SELECT 1 FROM findings x
+          WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id
+            AND sqlc.narg(cwe)::int = ANY(x.cwe)))
+      AND (sqlc.narg(pattern)::text IS NULL
+          OR f.title ILIKE sqlc.narg(pattern)::text OR f.file_path ILIKE sqlc.narg(pattern)::text
+          OR f.package ILIKE sqlc.narg(pattern)::text
+          OR EXISTS (
+              SELECT 1 FROM findings x
+              WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id
+                AND x.rule_id ILIKE sqlc.narg(pattern)::text))
+), page AS (
+    SELECT id, row_number() OVER (ORDER BY score DESC, file_path, start_line, start_col, package, rule_id, id) AS n
+    FROM matched
+    WHERE score BETWEEN sqlc.arg(min_severity)::float8 AND sqlc.arg(max_severity)::float8
+    ORDER BY n
+    LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(off)::int
+)
+SELECT ARRAY(SELECT id FROM page ORDER BY n)::uuid[] AS ids,
+    count(*) FILTER (WHERE score BETWEEN sqlc.arg(min_severity)::float8 AND sqlc.arg(max_severity)::float8) AS total,
+    count(*) FILTER (WHERE score >= 9.0) AS critical,
+    count(*) FILTER (WHERE score >= 7.0 AND score < 9.0) AS high,
+    count(*) FILTER (WHERE score >= 4.0 AND score < 7.0) AS medium,
+    count(*) FILTER (WHERE score > 0 AND score < 4.0) AS low,
+    count(*) FILTER (WHERE score = 0) AS none
+FROM matched;
+
+-- The vulnerabilities of a page, in the order of ids.
 -- name: ListVulnerabilities :many
 SELECT v.id, v.status, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
     sqlc.embed(f)
@@ -86,18 +132,16 @@ FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
 JOIN scans a ON a.id = v.first_scan_id
 JOIN scans b ON b.id = v.last_scan_id
-WHERE v.project_id = @project_id
-  AND CASE WHEN sqlc.narg(scan_id)::uuid IS NULL THEN v.status = 'open'
-      ELSE v.fingerprint IN (SELECT x.fingerprint FROM findings x WHERE x.project_id = @project_id AND x.scan_id = sqlc.narg(scan_id)::uuid) END
-ORDER BY CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_score ELSE v.cvss40_score END DESC,
-    f.file_path, f.start_line, f.start_col, f.package, f.rule_id, v.id
-LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(off)::int;
+WHERE v.project_id = @project_id AND v.id = ANY(@ids::uuid[])
+ORDER BY array_position(@ids::uuid[], v.id);
 
--- name: CountVulnerabilities :one
-SELECT count(*) FROM vulnerabilities v
+-- The CWE IDs of all the project's vulnerabilities, for the filter.
+-- name: ListVulnerabilityCWEs :many
+SELECT DISTINCT unnest(f.cwe)::int AS cwe
+FROM vulnerabilities v
+JOIN findings f ON f.project_id = v.project_id AND f.fingerprint = v.fingerprint AND f.scan_id = v.last_scan_id
 WHERE v.project_id = @project_id
-  AND CASE WHEN sqlc.narg(scan_id)::uuid IS NULL THEN v.status = 'open'
-      ELSE v.fingerprint IN (SELECT x.fingerprint FROM findings x WHERE x.project_id = @project_id AND x.scan_id = sqlc.narg(scan_id)::uuid) END;
+ORDER BY cwe;
 
 -- name: GetVulnerability :one
 SELECT v.id, v.status, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,

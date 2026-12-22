@@ -619,7 +619,7 @@ export interface paths {
         };
         /**
          * List a project's vulnerabilities, most severe first
-         * @description The open ones or, with `scan_id`, every one that scan found, whatever its status (F-011). Ordered by the CVSS score in the version the project displays (F-002 setting), then by location. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
+         * @description The open ones or, with `scan_id`, every one that scan found, whatever its status, unless `status` says otherwise (F-011). A vulnerability must match every filter given. They compare what the vulnerability shows, with severity and score in the CVSS version the project displays. Ordered by the CVSS score in the version the project displays (F-002 setting), then by location. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
          */
         get: operations["listVulnerabilities"];
         put?: never;
@@ -1236,9 +1236,40 @@ export interface components {
         };
         VulnerabilityList: {
             vulnerabilities: components["schemas"]["Vulnerability"][];
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description How many match every filter
+             */
             total: number;
+            severities: components["schemas"]["SeverityCounts"];
+            /** @description The CWE IDs of all the vulnerabilities, without filters, in order. Values for `cwe`. */
+            cwes: number[];
         };
+        /** @description How many vulnerabilities of each severity match the filters other than `severity` */
+        SeverityCounts: {
+            /** Format: int64 */
+            critical: number;
+            /** Format: int64 */
+            high: number;
+            /** Format: int64 */
+            medium: number;
+            /** Format: int64 */
+            low: number;
+            /** Format: int64 */
+            none: number;
+        };
+        /**
+         * @description A range of scores, both ends included
+         * @enum {string}
+         */
+        CVSSRange: "9.0-10" | "7.0-8.9" | "4.0-6.9" | "0.1-3.9";
+        /** @enum {string} */
+        VulnerabilityStatusFilter: "open" | "fixed" | "all";
+        /**
+         * @description A category of the OWASP Top 10:2025
+         * @enum {string}
+         */
+        OWASPCode: "A01" | "A02" | "A03" | "A04" | "A05" | "A06" | "A07" | "A08" | "A09" | "A10";
     };
     responses: {
         /** @description The scan */
@@ -1351,6 +1382,19 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Text in the title, file path, rule ID, package, or any CVE or advisory ID. Any part matches, ignoring case; every character is literal. */
+        VulnerabilityQuery: string;
+        VulnerabilitySeverity: components["schemas"]["Severity"];
+        VulnerabilityCVSS: components["schemas"]["CVSSRange"];
+        /** @description Without it, `open`, or `all` when `scan_id` is given */
+        VulnerabilityStatusFilter: components["schemas"]["VulnerabilityStatusFilter"];
+        VulnerabilityCategory: components["schemas"]["FindingCategory"];
+        VulnerabilityTool: components["schemas"]["ScanTool"];
+        /** @description Any of its CWE IDs */
+        VulnerabilityCWE: number;
+        VulnerabilityOWASP: components["schemas"]["OWASPCode"];
+        /** @description Only the new ones */
+        VulnerabilityNew: boolean;
         UserId: string;
         ProjectId: string;
         MemberUserId: string;
@@ -2300,6 +2344,19 @@ export interface operations {
             query?: {
                 /** @description A scan of the project */
                 scan_id?: string;
+                /** @description Text in the title, file path, rule ID, package, or any CVE or advisory ID. Any part matches, ignoring case; every character is literal. */
+                q?: components["parameters"]["VulnerabilityQuery"];
+                severity?: components["parameters"]["VulnerabilitySeverity"];
+                cvss?: components["parameters"]["VulnerabilityCVSS"];
+                /** @description Without it, `open`, or `all` when `scan_id` is given */
+                status?: components["parameters"]["VulnerabilityStatusFilter"];
+                category?: components["parameters"]["VulnerabilityCategory"];
+                tool?: components["parameters"]["VulnerabilityTool"];
+                /** @description Any of its CWE IDs */
+                cwe?: components["parameters"]["VulnerabilityCWE"];
+                owasp?: components["parameters"]["VulnerabilityOWASP"];
+                /** @description Only the new ones */
+                new?: components["parameters"]["VulnerabilityNew"];
                 limit?: number;
                 offset?: number;
             };

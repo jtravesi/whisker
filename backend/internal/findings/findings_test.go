@@ -3,6 +3,7 @@ package findings_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -178,14 +179,14 @@ func (f *fixture) scanWith(project uuid.UUID, by auth.Principal, rows ...row) uu
 // list returns the vulnerabilities an admin sees.
 func (f *fixture) list(project uuid.UUID, scan *uuid.UUID) []findings.Vulnerability {
 	f.t.Helper()
-	list, total, err := f.svc.List(f.ctx, f.admin, project, scan, 100, 0)
+	page, err := f.svc.List(f.ctx, f.admin, project, findings.Filter{ScanID: scan, Limit: 100})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if total != int64(len(list)) {
-		f.t.Fatalf("%d of %d", len(list), total)
+	if page.Total != int64(len(page.Vulnerabilities)) {
+		f.t.Fatalf("%d of %d", len(page.Vulnerabilities), page.Total)
 	}
-	return list
+	return page.Vulnerabilities
 }
 
 func (f *fixture) get(rule string) findings.Detail {
@@ -227,12 +228,13 @@ func rules(fs []findings.Vulnerability) string {
 func TestListOrderFollowsTheProjectsCVSSVersion(t *testing.T) {
 	f := newFixture(t)
 	// Default: CVSS 4.0.
-	list, total, err := f.svc.List(f.ctx, f.viewer, f.project, &f.scan, 10, 0)
+	page, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{ScanID: &f.scan, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 4 || rules(list) != "sqli,hash,tls,cookie" {
-		t.Fatalf("4.0 order: %s (%d)", rules(list), total)
+	list := page.Vulnerabilities
+	if page.Total != 4 || rules(list) != "sqli,hash,tls,cookie" {
+		t.Fatalf("4.0 order: %s (%d)", rules(list), page.Total)
 	}
 	want := map[string]findings.Severity{"sqli": "critical", "hash": "high", "tls": "high", "cookie": "low"}
 	for _, x := range list {
@@ -241,10 +243,11 @@ func TestListOrderFollowsTheProjectsCVSSVersion(t *testing.T) {
 		}
 	}
 	f.displayCVSS31()
-	list, _, err = f.svc.List(f.ctx, f.viewer, f.project, &f.scan, 10, 0)
+	page, err = f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{ScanID: &f.scan, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
+	list = page.Vulnerabilities
 	if rules(list) != "sqli,tls,hash,cookie" {
 		t.Fatalf("3.1 order: %s", rules(list))
 	}
@@ -263,12 +266,12 @@ func TestListOrderFollowsTheProjectsCVSSVersion(t *testing.T) {
 
 func TestListPages(t *testing.T) {
 	f := newFixture(t)
-	page, total, err := f.svc.List(f.ctx, f.viewer, f.project, &f.scan, 2, 2)
+	page, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{ScanID: &f.scan, Limit: 2, Offset: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 4 || rules(page) != "tls,cookie" {
-		t.Fatalf("page: %s (%d)", rules(page), total)
+	if page.Total != 4 || rules(page.Vulnerabilities) != "tls,cookie" {
+		t.Fatalf("page: %s (%d)", rules(page.Vulnerabilities), page.Total)
 	}
 }
 
@@ -276,7 +279,7 @@ func TestRolesAndIDOR(t *testing.T) {
 	f := newFixture(t)
 	otherScan := f.scanWith(f.other, f.outsider, row{rule: "foreign", score31: 9.0, score40: 9.0, file: "x.py", line: 1})
 	for _, p := range []auth.Principal{f.viewer, f.analyst, f.manager, f.admin} {
-		if _, _, err := f.svc.List(f.ctx, p, f.project, &f.scan, 10, 0); err != nil {
+		if _, err := f.svc.List(f.ctx, p, f.project, findings.Filter{ScanID: &f.scan, Limit: 10}); err != nil {
 			t.Errorf("%s list: %v", p.Username, err)
 		}
 		if _, err := f.svc.Get(f.ctx, p, f.project, f.ids["sqli"]); err != nil {
@@ -284,17 +287,17 @@ func TestRolesAndIDOR(t *testing.T) {
 		}
 	}
 	// A non-member does not see the project.
-	if _, _, err := f.svc.List(f.ctx, f.outsider, f.project, nil, 10, 0); !errors.Is(err, projects.ErrNotFound) {
+	if _, err := f.svc.List(f.ctx, f.outsider, f.project, findings.Filter{Limit: 10}); !errors.Is(err, projects.ErrNotFound) {
 		t.Errorf("outsider open list: %v", err)
 	}
-	if _, _, err := f.svc.List(f.ctx, f.outsider, f.project, &f.scan, 10, 0); !errors.Is(err, projects.ErrNotFound) {
+	if _, err := f.svc.List(f.ctx, f.outsider, f.project, findings.Filter{ScanID: &f.scan, Limit: 10}); !errors.Is(err, projects.ErrNotFound) {
 		t.Errorf("outsider list: %v", err)
 	}
 	if _, err := f.svc.Get(f.ctx, f.outsider, f.project, f.ids["sqli"]); !errors.Is(err, projects.ErrNotFound) {
 		t.Errorf("outsider get: %v", err)
 	}
 	// Another project's scan and vulnerability, through a project the caller can read.
-	if _, _, err := f.svc.List(f.ctx, f.viewer, f.project, &otherScan, 10, 0); !errors.Is(err, findings.ErrScanNotFound) {
+	if _, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{ScanID: &otherScan, Limit: 10}); !errors.Is(err, findings.ErrScanNotFound) {
 		t.Errorf("foreign scan: %v", err)
 	}
 	if _, err := f.svc.Get(f.ctx, f.viewer, f.project, f.ids["foreign"]); !errors.Is(err, findings.ErrNotFound) {
@@ -303,7 +306,7 @@ func TestRolesAndIDOR(t *testing.T) {
 	if _, err := f.svc.Get(f.ctx, f.viewer, f.project, uuid.New()); !errors.Is(err, findings.ErrNotFound) {
 		t.Errorf("unknown vulnerability: %v", err)
 	}
-	if _, _, err := f.svc.List(f.ctx, f.viewer, f.project, new(uuid.New()), 10, 0); !errors.Is(err, findings.ErrScanNotFound) {
+	if _, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{ScanID: new(uuid.New()), Limit: 10}); !errors.Is(err, findings.ErrScanNotFound) {
 		t.Errorf("unknown scan: %v", err)
 	}
 }
@@ -389,6 +392,137 @@ func TestDependencyWithSeveralAdvisories(t *testing.T) {
 	d = f.get("lodash")
 	if d.Lead.RuleID != "CVE-1" || d.Advisories[0].ID != "CVE-1" || d.Advisories[0].Severity != findings.SeverityHigh || !slices.Equal(d.CWE, []int{1321, 20, 1333}) {
 		t.Fatalf("3.1: %+v", d)
+	}
+}
+
+func TestFilters(t *testing.T) {
+	f := newFixture(t) // sqli 9.8/9.3 b.py, cookie 3.1/2.3 a.py, tls 6.8/7.6 a.py, hash 5.9/8.2 c.py
+	second := f.scanWith(f.project, f.analyst,
+		row{rule: "sqli", score31: 9.8, score40: 9.3, file: "b.py", line: 1},
+		row{rule: "tls", score31: 6.8, score40: 7.6, file: "a.py", line: 2, cwe: []int32{295, 297}},
+		row{rule: "info", score31: 0, score40: 0, file: `dir/100%_done\x.py`, line: 1, cwe: []int32{200}},
+		row{rule: "CVE-1", score31: 7.0, score40: 6.9, file: "package-lock.json", fixed: "2", cwe: []int32{1321}},
+		row{rule: "CVE-2", score31: 4.0, score40: 4.0, file: "package-lock.json", fixed: "none", cwe: []int32{1333}},
+	)
+	// A foreign project, whose data must never count.
+	f.scanWith(f.other, f.outsider, row{rule: "sqli", score31: 9.8, score40: 9.3, file: "b.py", line: 1, cwe: []int32{666}})
+
+	severity := func(s findings.Severity) *findings.Severity { return &s }
+	cases := []struct {
+		name string
+		f    findings.Filter
+		v40  string
+		v31  string // as v40 when empty
+	}{
+		{"none", findings.Filter{}, "sqli,tls,CVE-1,info", "sqli,CVE-1,tls,info"},
+		{"all", findings.Filter{Status: "all"}, "sqli,hash,tls,CVE-1,cookie,info", "sqli,CVE-1,tls,hash,cookie,info"},
+		{"fixed", findings.Filter{Status: "fixed"}, "hash,cookie", ""},
+		{"scan", findings.Filter{ScanID: &f.scan}, "sqli,hash,tls,cookie", "sqli,tls,hash,cookie"},
+		{"scan and open", findings.Filter{ScanID: &f.scan, Status: "open"}, "sqli,tls", ""},
+		{"critical", findings.Filter{Severity: severity("critical")}, "sqli", ""},
+		{"high", findings.Filter{Severity: severity("high")}, "tls", "CVE-1"},
+		{"medium", findings.Filter{Severity: severity("medium")}, "CVE-1", "tls"},
+		{"low", findings.Filter{Severity: severity("low"), Status: "all"}, "cookie", ""},
+		{"no severity", findings.Filter{Severity: severity("none")}, "info", ""},
+		{"range up to 6.9", findings.Filter{CVSS: &findings.Range{Min: 4, Max: 6.9}}, "CVE-1", "tls"},
+		{"range from 7.0", findings.Filter{CVSS: &findings.Range{Min: 7, Max: 8.9}}, "tls", "CVE-1"},
+		{"range and another severity", findings.Filter{CVSS: &findings.Range{Min: 9, Max: 10}, Severity: severity("low")}, "", ""},
+		{"category", findings.Filter{Category: new("sca")}, "CVE-1", ""},
+		{"tool", findings.Filter{Tool: new("opengrep")}, "sqli,tls,CVE-1,info", "sqli,CVE-1,tls,info"},
+		{"another tool", findings.Filter{Tool: new("trivy-sca")}, "", ""},
+		{"second CWE", findings.Filter{CWE: new(int32(297))}, "tls", ""},
+		{"CWE of another CVE", findings.Filter{CWE: new(int32(1333))}, "CVE-1", ""},
+		{"CWE of another project", findings.Filter{CWE: new(int32(666))}, "", ""},
+		{"OWASP", findings.Filter{OWASP: new("A05:2025"), Severity: severity("critical")}, "sqli", ""},
+		{"another OWASP", findings.Filter{OWASP: new("A01:2025")}, "", ""},
+		{"new", findings.Filter{New: true}, "CVE-1,info", ""},
+		{"new in an older scan", findings.Filter{New: true, ScanID: &f.scan}, "", ""},
+		{"title", findings.Filter{Query: " tITLE sq "}, "sqli", ""},
+		{"path", findings.Filter{Query: "A.py", Status: "all"}, "tls,cookie", ""},
+		{"package", findings.Filter{Query: "LODASH"}, "CVE-1", ""},
+		{"CVE that is not the lead", findings.Filter{Query: "cve-2"}, "CVE-1", ""},
+		{"percent", findings.Filter{Query: "0%"}, "info", ""},
+		{"percent is literal", findings.Filter{Query: "1%done"}, "", ""},
+		{"underscore is literal", findings.Filter{Query: "a_py"}, "", ""},
+		{"backslash", findings.Filter{Query: `done\x`}, "info", ""},
+		{"quote", findings.Filter{Query: `' OR 1=1 --`}, "", ""},
+		{"not the snippet", findings.Filter{Query: "<b>"}, "", ""},
+		{"not the description", findings.Filter{Query: "Desc"}, "", ""},
+		{"blank", findings.Filter{Query: "  ", Severity: severity("critical")}, "sqli", ""},
+		{"several", findings.Filter{Query: "py", Severity: severity("high"), CWE: new(int32(295)), ScanID: &second}, "tls", "-"},
+	}
+	check := func(version string, want func(i int) string) {
+		for i, c := range cases {
+			if want(i) == "-" {
+				continue
+			}
+			c.f.Limit = 100
+			page, err := f.svc.List(f.ctx, f.viewer, f.project, c.f)
+			if err != nil {
+				t.Fatalf("%s %s: %v", version, c.name, err)
+			}
+			if got := rules(page.Vulnerabilities); got != want(i) || page.Total != int64(len(page.Vulnerabilities)) {
+				t.Errorf("%s %s: %q of %d, want %q", version, c.name, got, page.Total, want(i))
+			}
+			// The counts follow every filter but the severity.
+			c.f.Severity = nil
+			all, err := f.svc.List(f.ctx, f.viewer, f.project, c.f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			counted := map[findings.Severity]int64{"critical": 0, "high": 0, "medium": 0, "low": 0, "none": 0}
+			for _, v := range all.Vulnerabilities {
+				counted[v.Lead.Severity]++
+			}
+			if !maps.Equal(page.Severities, counted) {
+				t.Errorf("%s %s: counts %v, want %v", version, c.name, page.Severities, counted)
+			}
+			// tls and sqli are now of the second scan; the fixed ones keep theirs.
+			if !slices.Equal(page.CWEs, []int32{89, 200, 295, 297, 1321, 1333}) {
+				t.Errorf("%s %s: CWEs %v", version, c.name, page.CWEs)
+			}
+		}
+	}
+	check("4.0", func(i int) string { return cases[i].v40 })
+	f.displayCVSS31()
+	check("3.1", func(i int) string {
+		if cases[i].v31 != "" {
+			return cases[i].v31
+		}
+		return cases[i].v40
+	})
+}
+
+func TestFiltersPageAndInvalidText(t *testing.T) {
+	f := newFixture(t)
+	page, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{Query: "title", Limit: 1, Offset: 9})
+	if err != nil || len(page.Vulnerabilities) != 0 || page.Total != 4 || page.Severities["critical"] != 1 {
+		t.Fatalf("past the last page: %+v, %v", page, err)
+	}
+	for _, q := range []string{"a\x00b", "\xff"} {
+		if _, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{Query: q, Limit: 1}); !errors.Is(err, findings.ErrInvalidQuery) {
+			t.Errorf("%q: %v", q, err)
+		}
+	}
+	// In the first scan nothing is new.
+	page, err = f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{New: true, Limit: 10})
+	if err != nil || page.Total != 0 {
+		t.Fatalf("new in the first scan: %+v, %v", page, err)
+	}
+}
+
+func TestSeverityScoresAgreeWithRating(t *testing.T) {
+	f := newFixture(t)
+	for i := range 101 {
+		score := float64(i) / 10
+		if _, err := f.pool.Exec(f.ctx, `UPDATE vulnerabilities SET cvss40_score = $1 WHERE id = $2`, score, f.ids["sqli"]); err != nil {
+			t.Fatal(err)
+		}
+		want := findings.Rating(score)
+		page, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{Query: "sqli", Severity: &want, Limit: 1})
+		if err != nil || page.Total != 1 || page.Severities[want] != 1 {
+			t.Fatalf("%.1f is %s: %+v, %v", score, want, page, err)
+		}
 	}
 }
 
