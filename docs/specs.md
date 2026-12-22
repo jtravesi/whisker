@@ -259,7 +259,7 @@ F-005 and F-006 are two tools of a scan, `trivy-sca` and `trivy-secrets`. Each r
 - One finding per vulnerability, package, installed version and manifest. It carries: the vulnerability ID (the CVE, or the advisory's ID when there is no CVE), package, installed version, fixed versions if any, ecosystem, and the manifest's path. Grouping several vulnerabilities of one package is deduplication (0.2).
 - CWE: the ones published for the vulnerability, or CWE-1395 (dependency on a vulnerable third-party component) when there are none. OWASP category: always A03:2025 Software Supply Chain Failures, the category of CWE-1395, because the weakness to fix is the dependency.
 - Confidence is `high`: the installed version is in the affected range. It does not say that the project uses the vulnerable code.
-- CVSS vectors come from NVD, then GitHub, then Red Hat, the first that has one, separately for each version. Scores are calculated from the vector, never taken from the output. Missing versions follow F-013.
+- CVSS vectors come from NVD, then GitHub, then Red Hat, the first that has one, separately for each version. A CVSS 3.0 vector, common in older CVEs, is stored as 3.1 (the base metrics are the same), scored as 3.1 and not flagged as estimated. An invalid vector counts as missing. Scores are calculated from the vector, never taken from the output. Missing versions follow F-013.
 
 ### F-006 SAST: secrets detection
 - Detect hard-coded secrets with **Trivy**'s secret scanner; store them redacted. No live validation of secrets against providers.
@@ -320,7 +320,7 @@ The Trivy image, sandbox and limits are those of F-005.
 ### F-013 Taxonomy and scoring
 - Every finding has CWE and OWASP Top 10:2025 category; plus **CAPEC** attack patterns derived from MITRE's CWE↔CAPEC relationships. CAPEC is shown in the finding detail and the technical report, and verifiers record which CAPEC pattern they exercised. ATT&CK is not used.
 - **CVSS 3.1 and 4.0** vectors and scores are stored for every finding. Each project chooses which version is shown in the UI and used in reports (default: 4.0).
-- Score source: SCA findings take the CVE's published vectors (when only one version exists, the other is derived from it metric by metric and flagged as estimated; when none exists, both come from a default per severity reported by the source and are flagged as estimated). Other findings get a default vector per rule or CWE, in both versions.
+- Score source: SCA findings take the CVE's published vectors (when only one version exists, the other is derived from it metric by metric and flagged as estimated; when none exists, both come from a default per severity reported by the source, medium when it reports none or unknown, and are flagged as estimated). Other findings get a default vector per rule or CWE, in both versions.
 - Analysts can adjust the vector during triage with a justification (F-012); the original value is kept in the history.
 
 #### Acceptance criteria (0.1)
