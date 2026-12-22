@@ -9,7 +9,9 @@
 package docker
 
 import (
+	"fmt"
 	"regexp"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -37,6 +39,11 @@ const (
 	JobContainerPrefix = "whisker-job-"
 	// CodeVolumePrefix starts every extracted-code volume name.
 	CodeVolumePrefix = "whisker-code-"
+	// trivyDBPrefix starts every version directory of the vulnerability
+	// database volume.
+	trivyDBPrefix = "db-"
+	// TmpfsTarget is the only path a job may have a tmpfs at.
+	TmpfsTarget = "/tmp"
 )
 
 // JobContainerName is the name of the container for job id.
@@ -50,6 +57,7 @@ var uuidPattern = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
 var (
 	jobContainerRE = regexp.MustCompile(`^` + JobContainerPrefix + uuidPattern + `$`)
 	codeVolumeRE   = regexp.MustCompile(`^` + CodeVolumePrefix + uuidPattern + `$`)
+	trivyDBRE      = regexp.MustCompile(`^` + trivyDBPrefix + `[0-9]{10}$`)
 	uuidRE         = regexp.MustCompile(`^` + uuidPattern + `$`)
 )
 
@@ -58,6 +66,23 @@ func IsJobContainerName(name string) bool { return jobContainerRE.MatchString(na
 
 // IsCodeVolumeName reports whether name is an extracted-code volume name.
 func IsCodeVolumeName(name string) bool { return codeVolumeRE.MatchString(name) }
+
+// TrivyDBVersion names the directory of the vulnerability database
+// published at t: its Unix time, in ten digits so names sort by date. It
+// reports false for a time outside that range.
+func TrivyDBVersion(t time.Time) (string, bool) {
+	name := fmt.Sprintf("%s%010d", trivyDBPrefix, t.Unix())
+	return name, t.Unix() > 0 && IsTrivyDBVersion(name)
+}
+
+// IsTrivyDBVersion reports whether name is a database version directory.
+func IsTrivyDBVersion(name string) bool { return trivyDBRE.MatchString(name) }
+
+// TmpfsOptions are the mount options of a job's tmpfs of size bytes: the
+// proxy accepts exactly these.
+func TmpfsOptions(size int64) string {
+	return fmt.Sprintf("size=%d,mode=1777,noexec,nosuid,nodev", size)
+}
 
 // IsUUID reports whether s is a lowercase canonical UUID.
 func IsUUID(s string) bool { return uuidRE.MatchString(s) }
@@ -85,10 +110,12 @@ type HostConfig struct {
 	PidsLimit      int64     `json:"PidsLimit"`
 	Mounts         []Mount   `json:"Mounts,omitempty"`
 	LogConfig      LogConfig `json:"LogConfig"`
+	// Tmpfs maps a path to its mount options (TmpfsTarget, TmpfsOptions).
+	Tmpfs map[string]string `json:"Tmpfs,omitempty"`
 }
 
-// Mount is a volume mount. Bind and tmpfs mounts are not part of the
-// subset.
+// Mount is a volume mount. Bind mounts are not part of the subset; a tmpfs
+// is requested through HostConfig.Tmpfs.
 type Mount struct {
 	Type          string         `json:"Type"`
 	Source        string         `json:"Source"`

@@ -68,6 +68,12 @@
   <text x="301" y="587" text-anchor="middle" class="t">Source workspace (read-only mount)</text>
   <text x="301" y="605" text-anchor="middle" class="s">uploaded archive · ephemeral</text>
 
+  <!-- Vulnerability database -->
+  <rect x="40" y="652" width="180" height="58" class="box" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="130" y="677" text-anchor="middle" class="t">trivy-db</text>
+  <text x="130" y="695" text-anchor="middle" class="s">CVE database · egress only</text>
+  <path d="M50,652 L50,554 L301,554 L301,548" class="ln"/>
+
   <!-- DAST egress -->
   <rect x="600" y="452" width="550" height="190" class="zone" stroke="#dc2626"/>
   <text x="614" y="470" class="zl" fill="#dc2626">DAST JOBS · SCAN NETWORK</text>

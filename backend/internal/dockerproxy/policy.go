@@ -31,6 +31,9 @@ type Policy struct {
 	// stack's id (docker.LabelStack): the proxy only creates, lists and
 	// touches objects labelled with it.
 	UploadsVolume string
+	// TrivyDBVolume is the volume of vulnerability databases. Jobs may
+	// mount one version of it, read-only. Empty: none.
+	TrivyDBVolume string
 	// Upper bounds for the resource limits every job must set.
 	MaxMemory   int64
 	MaxNanoCPUs int64
@@ -39,12 +42,18 @@ type Policy struct {
 	MaxLogBytes int64
 }
 
-// maxCreateBody bounds a create request body.
-const maxCreateBody = 64 << 10
+const (
+	// maxCreateBody bounds a create request body.
+	maxCreateBody = 64 << 10
+	// maxTmpfsBytes bounds a job's tmpfs, which also counts towards its
+	// memory limit.
+	maxTmpfsBytes = 256 << 20
+)
 
 var (
 	nonRootUser = regexp.MustCompile(`^[1-9][0-9]{0,9}:[1-9][0-9]{0,9}$`)
 	logMaxSize  = regexp.MustCompile(`^[1-9][0-9]{0,6}[kmg]?$`)
+	tmpfsSize   = regexp.MustCompile(`^size=([1-9][0-9]{0,11}),`)
 	logMaxFile  = regexp.MustCompile(`^[1-9][0-9]?$`)
 )
 
@@ -111,6 +120,9 @@ func (p Policy) CheckCreate(c docker.ContainerCreate) error {
 	if err := checkLogConfig(h.LogConfig, p.MaxLogBytes); err != nil {
 		return err
 	}
+	if err := checkTmpfs(h.Tmpfs); err != nil {
+		return err
+	}
 	for _, m := range h.Mounts {
 		if err := p.checkMount(m); err != nil {
 			return err
@@ -169,6 +181,24 @@ func logSize(s string) (int64, bool) {
 	return n * unit, true
 }
 
+// checkTmpfs allows no tmpfs, or one at /tmp with exactly the options the
+// runner sets (no executables, setuid files or devices) and a bounded size.
+func checkTmpfs(t map[string]string) error {
+	for target, opts := range t {
+		if target != docker.TmpfsTarget {
+			return errors.New("tmpfs is only allowed at " + docker.TmpfsTarget)
+		}
+		var size int64
+		if m := tmpfsSize.FindStringSubmatch(opts); m != nil {
+			size, _ = strconv.ParseInt(m[1], 10, 64)
+		}
+		if size <= 0 || size > maxTmpfsBytes || opts != docker.TmpfsOptions(size) {
+			return errors.New("tmpfs options are not allowed")
+		}
+	}
+	return nil
+}
+
 func (p Policy) checkMount(m docker.Mount) error {
 	if m.Type != "volume" {
 		return errors.New("only volume mounts are allowed")
@@ -189,6 +219,10 @@ func (p Policy) checkMount(m docker.Mount) error {
 		// One archive, read-only. Its name is an upload id: no "/" or "..".
 		if !m.ReadOnly || !docker.IsUUID(subpath) {
 			return errors.New("the uploads volume is mounted read-only, one archive at a time")
+		}
+	case m.Source == p.TrivyDBVolume && p.TrivyDBVolume != "":
+		if !m.ReadOnly || !docker.IsTrivyDBVersion(subpath) {
+			return errors.New("the vulnerability database volume is mounted read-only, one version at a time")
 		}
 	default:
 		return errors.New("volume is not allowed")

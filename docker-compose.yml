@@ -13,6 +13,11 @@ x-hardening: &hardening
 # UPLOADS_VOLUME to run a second stack on the same Docker host.
 x-uploads-volume: &uploads-volume ${UPLOADS_VOLUME:-whisker_uploads}
 
+# The vulnerability database volume, written by trivy-db and mounted
+# read-only by dependency scan jobs. Like UPLOADS_VOLUME, set
+# TRIVY_DB_VOLUME for a second stack on the same Docker host.
+x-trivy-db-volume: &trivy-db-volume ${TRIVY_DB_VOLUME:-whisker_trivy-db}
+
 x-backend-env: &backend-env
   POSTGRES_HOST: postgres
   POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
@@ -156,9 +161,10 @@ services:
     user: "0:0"
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      DOCKER_PROXY_IMAGES: whisker-backend:local,whisker-opengrep:local
+      DOCKER_PROXY_IMAGES: whisker-backend:local,whisker-opengrep:local,whisker-trivy:local
       DOCKER_PROXY_MAX_LOG_MB: ${DOCKER_PROXY_MAX_LOG_MB:-512}
       DOCKER_PROXY_UPLOADS_VOLUME: *uploads-volume
+      DOCKER_PROXY_TRIVY_DB_VOLUME: *trivy-db-volume
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
     networks: [docker]
@@ -184,6 +190,30 @@ services:
     image: whisker-opengrep:local
     pull_policy: never
     profiles: [tools]
+
+  # Keeps Trivy's vulnerability database up to date (F-005), so dependency
+  # scans run offline. The only service that needs to reach the internet: it
+  # shares no network with the others and has no access to code, PostgreSQL
+  # or Docker (SEC-11). Its image also runs the Trivy scan jobs.
+  trivy-db:
+    <<: *hardening
+    build:
+      context: ./tools/trivy
+      additional_contexts:
+        backend: ./backend
+    image: whisker-trivy:local
+    entrypoint: ["/usr/local/bin/trivydb"]
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRIVY_DB_REPOSITORY: ${TRIVY_DB_REPOSITORY:-}
+      TRIVY_DB_CHECK_INTERVAL: ${TRIVY_DB_CHECK_INTERVAL:-6h}
+    volumes:
+      - trivy-db:/var/lib/whisker/trivy-db
+    networks: [egress]
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 512m, pids: 128}
+    restart: unless-stopped
 
   # SPA + reverse proxy to the api. The only published port of the stack.
   web:
@@ -218,8 +248,12 @@ networks:
   # worker <-> docker-proxy only.
   docker:
     internal: true
+  # Outbound only, for trivy-db alone.
+  egress: {}
 
 volumes:
   pgdata:
+  trivy-db:
+    name: *trivy-db-volume
   uploads:
     name: *uploads-volume

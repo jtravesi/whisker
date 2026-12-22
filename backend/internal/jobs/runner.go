@@ -82,6 +82,10 @@ type Spec struct {
 	Mounts     []Mount
 	Labels     map[string]string
 	Limits     Limits
+	// TmpfsBytes gives the job a writable /tmp of this size, in memory and
+	// without executables, for tools that need one. None by default. It
+	// counts towards the memory limit.
+	TmpfsBytes int64
 	// Output caps; 64 KiB each by default.
 	MaxStdout, MaxStderr int
 	// LogMaxBytes is the size of the log file the daemon keeps for the
@@ -181,6 +185,10 @@ func ContainerSpec(stack string, spec Spec) docker.ContainerCreate {
 		}
 		mounts = append(mounts, dm)
 	}
+	var tmpfs map[string]string
+	if spec.TmpfsBytes > 0 {
+		tmpfs = map[string]string{docker.TmpfsTarget: docker.TmpfsOptions(spec.TmpfsBytes)}
+	}
 	return docker.ContainerCreate{
 		Image:      spec.Image,
 		Entrypoint: spec.Entrypoint,
@@ -198,6 +206,7 @@ func ContainerSpec(stack string, spec Spec) docker.ContainerCreate {
 			NanoCpus:       spec.Limits.NanoCPUs,
 			PidsLimit:      pids,
 			Mounts:         mounts,
+			Tmpfs:          tmpfs,
 			LogConfig: docker.LogConfig{Type: "json-file", Config: map[string]string{
 				// In KiB, rounded up: the daemon's units are powers of 1024.
 				"max-size": strconv.FormatInt((logMaxBytes(spec)+1023)/1024, 10) + "k", "max-file": "1",

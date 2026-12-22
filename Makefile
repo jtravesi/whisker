@@ -11,7 +11,7 @@ COMPOSE := docker compose
 CHECK   := docker compose -f docker-compose.check.yml
 E2E     := docker compose -f docker-compose.e2e.yml
 
-.PHONY: help up down logs ps gen check check-backend check-rules check-web test-targets secret-key e2e
+.PHONY: help up down logs ps gen check check-backend check-rules check-trivy check-web test-targets secret-key e2e
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -50,6 +50,8 @@ check-backend:
 	$(CHECK) run --rm backend-dev go test -race -count=1 ./... || status=1; \
 	echo "==> opengrep rules"; \
 	$(MAKE) --no-print-directory check-rules || status=1; \
+	echo "==> trivy image"; \
+	$(MAKE) --no-print-directory check-trivy || status=1; \
 	$(CHECK) down --remove-orphans >/dev/null 2>&1; \
 	if [ $$status -ne 0 ]; then echo "check-backend: FAILED" >&2; else echo "check-backend: OK"; fi; \
 	exit $$status
@@ -63,6 +65,18 @@ check-rules:
 		whisker-opengrep:local scan --test /rules
 
 # Same pattern as check-backend: every step runs, failure is reported at the end.
+# Builds the Trivy image (which verifies its signature) and runs the secret
+# scanner in the job sandbox, with the configuration baked in.
+check-trivy:
+	@docker build -q --build-context backend=./backend -t whisker-trivy:local tools/trivy >/dev/null
+	@docker run --rm --read-only --network none --cap-drop ALL \
+		--security-opt no-new-privileges:true --memory 1g --pids-limit 256 \
+		--tmpfs /tmp:size=67108864,mode=1777,noexec,nosuid,nodev \
+		-v "$(CURDIR)/tools:/src:ro" \
+		whisker-trivy:local fs --quiet --scanners secret --config= --ignorefile= \
+		--secret-config=/etc/trivy/secret.yaml --cache-backend memory --cache-dir /tmp/cache \
+		--skip-version-check --disable-telemetry --exit-code 1 /src
+
 check-web:
 	@status=0; \
 	$(CHECK) build --quiet web-dev || exit 1; \
