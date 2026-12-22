@@ -68,6 +68,12 @@ export function locationText(f: Pick<Finding, "location">): string {
   return start_line === undefined ? file : `${file}:${start_line}`;
 }
 
+/** "config/aws.js:7", or "certs/server.pem:1–27" for a secret of several lines. */
+export function secretPlace(l: Finding["location"]): string {
+  const range = l.end_line === l.start_line ? "" : `–${l.end_line}`;
+  return `${l.file}:${l.start_line}${range}`;
+}
+
 /** "line 42 · columns 15–72", "line 42" or "lines 42–45" (design: FindingDetail). */
 export function linesText(l: Finding["location"]): string {
   if (l.start_line === undefined) return "";

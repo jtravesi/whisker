@@ -8,10 +8,10 @@ import {
   cweLabel,
   formatScore,
   linesText,
-  locationText,
   owaspCode,
   rating,
   scores,
+  secretPlace,
   toolLine,
   type Finding,
 } from "../features/findings/format.ts";
@@ -116,7 +116,7 @@ function LocationSection({ finding: f }: { finding: Finding }) {
       {dependency ? (
         <DependencyPanel id={f.rule_id} file={file} dependency={dependency} />
       ) : secret ? (
-        <SecretPanel place={locationText(f)} type={secret.type} />
+        <SecretPanel place={secretPlace(f.location)} type={secret.type} />
       ) : (
         <>
           <div className={s.pathRow}>
