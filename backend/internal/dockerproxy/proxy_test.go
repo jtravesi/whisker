@@ -21,10 +21,11 @@ import (
 const (
 	image   = "whisker-backend:local"
 	uploads = "whisker_uploads"
+	trivyDB = "whisker_trivy-db"
 )
 
 var policy = dockerproxy.Policy{
-	Images: []string{image}, UploadsVolume: uploads,
+	Images: []string{image}, UploadsVolume: uploads, TrivyDBVolume: trivyDB,
 	MaxMemory: 1 << 30, MaxNanoCPUs: 2e9, MaxPids: 256, MaxLogBytes: 64 << 20,
 }
 
@@ -133,6 +134,43 @@ func mutate(t *testing.T, fn func(spec map[string]any, host map[string]any)) str
 	return encode(t, m)
 }
 
+func tmpfs(target, opts string) func(_, h map[string]any) {
+	return func(_, h map[string]any) { h["Tmpfs"] = map[string]string{target: opts} }
+}
+
+func dbMount(volume, subpath string, readOnly bool) func(_, h map[string]any) {
+	return func(_, h map[string]any) {
+		h["Mounts"] = append(h["Mounts"].([]any), map[string]any{
+			"Type": "volume", "Source": volume, "Target": "/trivy-cache", "ReadOnly": readOnly,
+			"VolumeOptions": map[string]any{"Subpath": subpath},
+		})
+	}
+}
+
+// What a Trivy job asks for on top of the usual sandbox (F-005).
+func TestCreateTmpfsAndDatabaseAllowed(t *testing.T) {
+	w := newWorld(t)
+	body := mutate(t, func(s, h map[string]any) {
+		tmpfs("/tmp", docker.TmpfsOptions(256<<20))(s, h)
+		dbMount(trivyDB, "db-1800000000", true)(s, h)
+	})
+	if status, out := w.do(t, http.MethodPost, createPath(), body); status != http.StatusCreated {
+		t.Fatalf("status %d: %s", status, out)
+	}
+}
+
+func TestDatabaseVolumeUnset(t *testing.T) {
+	p := policy
+	p.TrivyDBVolume = ""
+	c := validSpec()
+	c.HostConfig.Mounts = append(c.HostConfig.Mounts, docker.Mount{
+		Type: "volume", Target: "/x", ReadOnly: true, VolumeOptions: &docker.VolumeOptions{Subpath: "db-1800000000"},
+	})
+	if p.CheckCreate(c) == nil {
+		t.Fatal("a volume without a name was allowed")
+	}
+}
+
 func TestCreateDenied(t *testing.T) {
 	cases := map[string]func(spec, host map[string]any){
 		"privileged":          func(_, h map[string]any) { h["Privileged"] = true },
@@ -219,7 +257,21 @@ func TestCreateDenied(t *testing.T) {
 		"relative target": func(_, h map[string]any) {
 			h["Mounts"].([]any)[1].(map[string]any)["Target"] = "code"
 		},
-		"tmpfs": func(_, h map[string]any) { h["Tmpfs"] = map[string]string{"/tmp": ""} },
+		"tmpfs without options": tmpfs("/tmp", ""),
+		"tmpfs elsewhere":       tmpfs("/etc", docker.TmpfsOptions(1<<20)),
+		"tmpfs exec":            tmpfs("/tmp", "size=1048576,mode=1777,exec,nosuid,nodev"),
+		"tmpfs extra option":    tmpfs("/tmp", docker.TmpfsOptions(1<<20)+",exec"),
+		"tmpfs size twice":      tmpfs("/tmp", "size=1048576,size=99999999999,mode=1777,noexec,nosuid,nodev"),
+		"tmpfs over cap":        tmpfs("/tmp", docker.TmpfsOptions(256<<20+1)),
+		"tmpfs size zero":       tmpfs("/tmp", docker.TmpfsOptions(0)),
+		"second tmpfs": func(_, h map[string]any) {
+			h["Tmpfs"] = map[string]string{"/tmp": docker.TmpfsOptions(1 << 20), "/run": docker.TmpfsOptions(1 << 20)}
+		},
+		"writable database":       dbMount(trivyDB, "db-1800000000", false),
+		"whole database volume":   dbMount(trivyDB, "", true),
+		"database work directory": dbMount(trivyDB, "work", true),
+		"database escape":         dbMount(trivyDB, "db-1800000000/../work", true),
+		"other database volume":   dbMount("other_trivy-db", "db-1800000000", true),
 	}
 	for name, fn := range cases {
 		t.Run(name, func(t *testing.T) {

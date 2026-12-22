@@ -138,6 +138,8 @@ type Proxy struct {
 	// Images jobs may run, compared exactly.
 	Images        []string
 	UploadsVolume string
+	// TrivyDBVolume holds the vulnerability databases (F-005).
+	TrivyDBVolume string
 	MaxMemory     int64
 	MaxNanoCPUs   int64
 	MaxPids       int64
@@ -154,6 +156,7 @@ func LoadProxy(getenv func(string) string) (Proxy, error) {
 		Listen:        get("DOCKER_PROXY_LISTEN", ":2375"),
 		Socket:        get("DOCKER_PROXY_SOCKET", "/var/run/docker.sock"),
 		UploadsVolume: get("DOCKER_PROXY_UPLOADS_VOLUME", "whisker_uploads"),
+		TrivyDBVolume: get("DOCKER_PROXY_TRIVY_DB_VOLUME", "whisker_trivy-db"),
 		MaxMemory:     int64(number("DOCKER_PROXY_MAX_MEMORY_MB", 8192, 64, 1024*1024)) * mib,
 		MaxNanoCPUs:   int64(number("DOCKER_PROXY_MAX_CPUS", 4, 1, 256)) * 1e9,
 		MaxPids:       int64(number("DOCKER_PROXY_MAX_PIDS", 1024, 16, 65536)),
@@ -184,10 +187,54 @@ func LoadProxy(getenv func(string) string) (Proxy, error) {
 	if !validVolumeName(p.UploadsVolume) {
 		errs = append(errs, errors.New("DOCKER_PROXY_UPLOADS_VOLUME must be a Docker volume name"))
 	}
+	if !validVolumeName(p.TrivyDBVolume) || p.TrivyDBVolume == p.UploadsVolume {
+		errs = append(errs, errors.New("DOCKER_PROXY_TRIVY_DB_VOLUME must be a Docker volume name, other than the uploads volume"))
+	}
 	if len(errs) > 0 {
 		return Proxy{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))
 	}
 	return p, nil
+}
+
+// TrivyDB holds the trivy-db service settings (F-005).
+type TrivyDB struct {
+	LogLevel slog.Level
+	// Dir is where the database volume is mounted.
+	Dir string
+	// Repositories are the OCI repositories to download from, in order;
+	// Trivy's own when empty.
+	Repositories  []string
+	CheckInterval time.Duration
+}
+
+// LoadTrivyDB reads the TRIVY_DB_* variables.
+func LoadTrivyDB(getenv func(string) string) (TrivyDB, error) {
+	var errs []error
+	get := envGetter(getenv)
+	t := TrivyDB{
+		Dir:           get("TRIVY_DB_DIR", "/var/lib/whisker/trivy-db"),
+		CheckInterval: duration(get, &errs, "TRIVY_DB_CHECK_INTERVAL", "6h", 10*time.Minute, 7*24*time.Hour),
+	}
+	if err := t.LogLevel.UnmarshalText([]byte(get("LOG_LEVEL", "info"))); err != nil {
+		errs = append(errs, errors.New("LOG_LEVEL must be one of debug, info, warn, error"))
+	}
+	if !strings.HasPrefix(t.Dir, "/") {
+		errs = append(errs, errors.New("TRIVY_DB_DIR must be an absolute path"))
+	}
+	for _, ref := range strings.Split(get("TRIVY_DB_REPOSITORY", ""), ",") {
+		if ref = strings.TrimSpace(ref); ref == "" {
+			continue
+		}
+		if !validImageRef(ref) {
+			errs = append(errs, errors.New("TRIVY_DB_REPOSITORY must be a comma-separated list of OCI repositories"))
+			break
+		}
+		t.Repositories = append(t.Repositories, ref)
+	}
+	if len(errs) > 0 {
+		return TrivyDB{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))
+	}
+	return t, nil
 }
 
 // ProxyHealthURL validates the proxy listen address (":port" or a host

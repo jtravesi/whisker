@@ -25,7 +25,7 @@ const (
 )
 
 var policy = dockerproxy.Policy{
-	Images: []string{image}, UploadsVolume: "whisker_uploads",
+	Images: []string{image}, UploadsVolume: "whisker_uploads", TrivyDBVolume: "whisker_trivy-db",
 	MaxMemory: 1 << 30, MaxNanoCPUs: 2e9, MaxPids: 256, MaxLogBytes: 64 << 20,
 }
 
@@ -74,6 +74,22 @@ func TestSandboxAlwaysApplied(t *testing.T) {
 	}
 	if err := policy.CheckCreate(jobs.ContainerSpec(stack, spec())); err != nil {
 		t.Fatalf("runner spec breaks the proxy policy: %v", err)
+	}
+}
+
+func TestTmpfsAndDatabaseFitPolicy(t *testing.T) {
+	if c := jobs.ContainerSpec(stack, spec()); c.HostConfig.Tmpfs != nil {
+		t.Fatalf("tmpfs nobody asked for: %v", c.HostConfig.Tmpfs)
+	}
+	s := spec()
+	s.TmpfsBytes = 64 << 20
+	s.Mounts = append(s.Mounts, jobs.Mount{Volume: "whisker_trivy-db", Subpath: "db-1800000000", Target: "/trivy-cache", ReadOnly: true})
+	c := jobs.ContainerSpec(stack, s)
+	if got := c.HostConfig.Tmpfs["/tmp"]; got != "size=67108864,mode=1777,noexec,nosuid,nodev" {
+		t.Fatalf("tmpfs options %q", got)
+	}
+	if err := policy.CheckCreate(c); err != nil {
+		t.Fatal(err)
 	}
 }
 
