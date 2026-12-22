@@ -16,6 +16,8 @@ type Schemas = components["schemas"];
 
 /** Null: not filtered. */
 export interface Filters {
+  /** A project's name, on the page of all projects only. */
+  project: string | null;
   q: string;
   severity: Schemas["Severity"] | null;
   /** Null: the default, open ones, or every status with a scan. */
@@ -37,6 +39,7 @@ const MAX_PAGE = 2000;
 const MAX_CWE = 2 ** 31 - 1;
 
 export const NO_FILTERS: Filters = {
+  project: null,
   q: "",
   severity: null,
   status: null,
@@ -68,9 +71,14 @@ export function cleanQuery(text: string): string {
     .trim();
 }
 
-/** Reads the URL. Values that are not valid are ignored. */
-export function parseFilters(params: URLSearchParams): Filters {
+/**
+ * Reads the URL. Values that are not valid are ignored. With all, it is that
+ * of the page of all projects, where a scan needs its project.
+ */
+export function parseFilters(params: URLSearchParams, all = false): Filters {
+  const project = (all && params.get("project")) || null;
   return {
+    project,
     q: cleanQuery(params.get("q") ?? ""),
     severity: oneOf(params.get("severity"), SEVERITY_LABELS),
     status: oneOf(params.get("status"), { ...STATUS_LABELS, all: "" }),
@@ -79,7 +87,7 @@ export function parseFilters(params: URLSearchParams): Filters {
     cwe: positive(params.get("cwe"), MAX_CWE),
     owasp: oneOf(params.get("owasp"), OWASP_NAMES),
     cvss: oneOf(params.get("cvss"), CVSS_LABELS),
-    scan: params.get("scan") || null,
+    scan: ((!all || project) && params.get("scan")) || null,
     isNew: params.get("new") === "true",
     page: (positive(params.get("page"), MAX_PAGE) ?? 1) - 1,
   };
@@ -89,6 +97,7 @@ export function parseFilters(params: URLSearchParams): Filters {
 export function filterParams(f: Filters): Record<string, string> {
   const out: Record<string, string> = {};
   for (const key of [
+    "project",
     "q",
     "severity",
     "status",

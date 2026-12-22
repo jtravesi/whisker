@@ -630,6 +630,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/vulnerabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the vulnerabilities of every project visible to the caller
+         * @description Members see those of their projects; admins, those of every project. Archived projects are left out unless `project_id` names one (F-011). The filters are those of a project's list. Each vulnerability is rated, filtered and ordered in the CVSS version its own project displays, and is new when its project's newest finished scan is the first that found it. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
+         */
+        get: operations["listAllVulnerabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}": {
         parameters: {
             query?: never;
@@ -1243,6 +1263,33 @@ export interface components {
             total: number;
             severities: components["schemas"]["SeverityCounts"];
             /** @description The CWE IDs of all the vulnerabilities, without filters, in order. Values for `cwe`. */
+            cwes: number[];
+        };
+        /** @description A vulnerability with its project */
+        ProjectVulnerability: components["schemas"]["Vulnerability"] & {
+            project: {
+                /** Format: uuid */
+                id: string;
+                name: components["schemas"]["ProjectName"];
+                cvss_version: components["schemas"]["CvssVersion"];
+            };
+        };
+        AllVulnerabilityList: {
+            vulnerabilities: components["schemas"]["ProjectVulnerability"][];
+            /**
+             * Format: int64
+             * @description How many match every filter
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description How many projects those belong to
+             */
+            projects: number;
+            /** @description The CVSS versions those projects display */
+            cvss_versions: components["schemas"]["CvssVersion"][];
+            severities: components["schemas"]["SeverityCounts"];
+            /** @description The CWE IDs of all the vulnerabilities, without filters other than `project_id`, in order. Values for `cwe`. */
             cwes: number[];
         };
         /** @description How many vulnerabilities of each severity match the filters other than `severity` */
@@ -2375,6 +2422,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VulnerabilityList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAllVulnerabilities: {
+        parameters: {
+            query?: {
+                /** @description One project, archived or not. 404 when the caller cannot see it. */
+                project_id?: string;
+                /** @description A scan of the project. Needs `project_id`. */
+                scan_id?: string;
+                /** @description Text in the title, file path, rule ID, package, or any CVE or advisory ID. Any part matches, ignoring case; every character is literal. */
+                q?: components["parameters"]["VulnerabilityQuery"];
+                severity?: components["parameters"]["VulnerabilitySeverity"];
+                cvss?: components["parameters"]["VulnerabilityCVSS"];
+                /** @description Without it, `open`, or `all` when `scan_id` is given */
+                status?: components["parameters"]["VulnerabilityStatusFilter"];
+                category?: components["parameters"]["VulnerabilityCategory"];
+                tool?: components["parameters"]["VulnerabilityTool"];
+                /** @description Any of its CWE IDs */
+                cwe?: components["parameters"]["VulnerabilityCWE"];
+                owasp?: components["parameters"]["VulnerabilityOWASP"];
+                /** @description Only the new ones */
+                new?: components["parameters"]["VulnerabilityNew"];
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of vulnerabilities */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllVulnerabilityList"];
                 };
             };
             400: components["responses"]["BadRequest"];

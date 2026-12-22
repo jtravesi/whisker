@@ -364,7 +364,65 @@ test("findings are searched and filtered, and the URL keeps it", async () => {
   await expect(sara.getByRole("checkbox", { name: "New in latest scan" })).toBeChecked();
 });
 
+test("the Findings page lists the vulnerabilities of every project of the user", async () => {
+  await sara.getByRole("navigation", { name: "Main" }).getByText("Projects").click();
+  await sara.getByRole("button", { name: "New project" }).first().click();
+  const form = sara.getByRole("form", { name: "New project" });
+  await form.getByLabel("Name").fill("scan-other");
+  await form.getByRole("combobox", { name: "CVSS version shown" }).selectOption("CVSS 3.1");
+  await form.getByRole("button", { name: "Create project" }).click();
+  await expect(sara).toHaveURL(/\/projects\/scan-other\/members$/);
+  await sara.goto("/projects/scan-other/scans/new");
+  await sara.getByLabel("Source archive").setInputFiles({
+    name: "other-src.tar.gz",
+    mimeType: "application/gzip",
+    buffer: SOURCE,
+  });
+  await expect(sara.getByText("Ready", { exact: true })).toBeVisible({ timeout: 120_000 });
+  await sara.getByRole("button", { name: "Launch scan" }).click();
+  await expect(sara.getByRole("heading", { name: "Scan #1" })).toBeVisible();
+  await expect(sara.getByRole("button", { name: "Cancel scan" })).toHaveCount(0, {
+    timeout: 240_000,
+  });
+
+  await sara.getByRole("navigation", { name: "Main" }).getByText("Findings").click();
+  await expect(sara).toHaveURL(/\/findings$/);
+  await expect(
+    sara.getByText("Showing 1–8 of 8 vulnerabilities in 2 projects · Open · most severe first"),
+  ).toBeVisible();
+  // The projects show different CVSS versions.
+  await expect(sara.getByText("CVSS 3.1")).toHaveCount(4);
+  await expect(sara.getByText("CVSS 4.0")).toHaveCount(4);
+  await expect(sara.getByRole("combobox", { name: "Scan" })).toBeDisabled();
+  // Every column fits.
+  const table = sara.getByRole("table").locator("..");
+  expect(await table.evaluate((x) => x.scrollWidth - x.clientWidth)).toBe(0);
+  await shot(sara, "all-findings");
+  await sara.getByRole("button", { name: /Sara Molina/ }).click();
+  await sara.getByRole("button", { name: "Light" }).click();
+  await sara.keyboard.press("Escape");
+  await shot(sara, "all-findings-light");
+  await sara.getByRole("button", { name: /Sara Molina/ }).click();
+  await sara.getByRole("button", { name: "Dark" }).click();
+  await sara.keyboard.press("Escape");
+
+  await sara.getByRole("combobox", { name: "Project" }).selectOption("scan-other");
+  await sara.getByRole("combobox", { name: "Scan" }).selectOption("#1");
+  await sara.getByRole("combobox", { name: "Category" }).selectOption("SCA");
+  await expect(
+    sara.getByText(/^Showing 1–1 of 1 vulnerabilities in 1 project · scan #1 · /),
+  ).toBeVisible();
+  await expect(sara.getByRole("columnheader", { name: "CVSS 3.1" })).toBeVisible();
+  await sara.reload();
+  await sara.getByRole("link", { name: "Prototype pollution in lodash" }).click();
+  await expect(sara).toHaveURL(/\/projects\/scan-other\/findings\/[0-9a-f-]{36}$/);
+  await sara.getByRole("link", { name: "← Back to findings" }).click();
+  await expect(sara).toHaveURL(/\/findings\?project=scan-other&category=sca&scan=[0-9a-f-]{36}$/);
+  await expect(sara.getByText(/^Showing 1–1 of 1 vulnerabilities in 1 project · /)).toBeVisible();
+});
+
 test("the Scans tab lists the scans, and a Manager deletes the uploaded code", async () => {
+  await sara.goto("/projects/scan-demo");
   await sara.getByRole("navigation", { name: "Project sections" }).getByText("Scans").click();
   const row = sara.getByRole("row").filter({ has: sara.getByRole("link", { name: "#1" }) });
   await expect(row.getByText("Done")).toBeVisible();

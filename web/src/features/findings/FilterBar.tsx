@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "../../components/icons.tsx";
 import { SrOnly } from "../../components/ui.tsx";
+import { isArchived, type Project } from "../projects/format.ts";
 import { Select } from "../projects/parts.tsx";
 import { TOOLS, type Scan } from "../scans/format.ts";
 import a from "../users/admin.module.css";
@@ -24,11 +25,14 @@ const SEARCH_MS = 300;
  */
 export function FilterBar({
   filters: f,
+  projects,
   scans,
   cwes,
   onChange,
 }: {
   filters: Filters;
+  /** Adds the Project filter, for the page of all projects. */
+  projects?: Project[];
   /** The scans to offer, newest first. */
   scans: Scan[];
   cwes: number[];
@@ -70,6 +74,27 @@ export function FilterBar({
         />
       </div>
       <div className={s.filterRow}>
+        {projects && (
+          <Select
+            label="Project"
+            fieldClassName={s.filterField}
+            small
+            width={150}
+            value={f.project ?? ""}
+            // Scans belong to a project.
+            onChange={(e) => onChange({ project: e.target.value || null, scan: null })}
+          >
+            <option value="">All projects</option>
+            {[...projects]
+              .sort((x, y) => Number(isArchived(x)) - Number(isArchived(y)))
+              .map((x) => (
+                <option key={x.id} value={x.name}>
+                  {x.name}
+                  {isArchived(x) && " (archived)"}
+                </option>
+              ))}
+          </Select>
+        )}
         <FilterSelect
           label="Tool"
           width={190}
@@ -114,6 +139,7 @@ export function FilterBar({
           fieldClassName={s.filterField}
           small
           width={90}
+          disabled={projects !== undefined && f.project === null}
           value={f.scan ?? ""}
           onChange={(e) => onChange({ scan: e.target.value || null })}
         >

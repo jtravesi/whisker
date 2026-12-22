@@ -4,6 +4,7 @@ import { createBrowserRouter, Navigate, type RouteObject } from "react-router";
 import { ProjectLayout } from "./features/projects/ProjectLayout.tsx";
 import { AppShell } from "./layout/AppShell.tsx";
 import { AccountPage } from "./pages/AccountPage.tsx";
+import { AllFindingsPage } from "./pages/AllFindingsPage.tsx";
 import { AuditLogPage } from "./pages/AuditLogPage.tsx";
 import { FindingDetailPage } from "./pages/FindingDetailPage.tsx";
 import { FindingsPage } from "./pages/FindingsPage.tsx";
@@ -81,6 +82,10 @@ export const routes: RouteObject[] = [
           { path: "members", element: <ProjectMembersPage /> },
           { path: "settings", element: <ProjectSettingsPage /> },
         ],
+      },
+      {
+        path: "/findings",
+        element: <Guard access="full" render={() => <AllFindingsPage />} />,
       },
       {
         path: "/account",

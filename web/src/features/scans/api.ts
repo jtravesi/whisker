@@ -22,7 +22,7 @@ const SCAN_POLL_MS = 3000;
 const UPLOAD_POLL_MS = 2000;
 const TOOLS_POLL_MS = 10_000;
 
-export function useScans(projectId: string, page: number) {
+export function useScans(projectId: string, page: number, enabled = true) {
   return useQuery({
     queryKey: [...SCANS_KEY, projectId, "list", page],
     queryFn: async (): Promise<{ scans: Scan[]; total: number }> => {
@@ -32,6 +32,7 @@ export function useScans(projectId: string, page: number) {
       if (!data) throw new Error(`GET scans failed: ${response.status}`);
       return data;
     },
+    enabled,
     placeholderData: keepPreviousData,
     refetchInterval: (q) =>
       q.state.data?.scans.some((s) => isActive(s.status)) ? LIST_POLL_MS : false,

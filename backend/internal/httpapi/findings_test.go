@@ -22,9 +22,10 @@ import (
 // fakeFindings implements FindingService for HTTP tests and records the
 // last filter requested.
 type fakeFindings struct {
-	mu     sync.Mutex
-	err    error
-	filter findings.Filter
+	mu      sync.Mutex
+	err     error
+	filter  findings.Filter
+	project *uuid.UUID // of ListAll
 }
 
 func cannedFinding(scanID uuid.UUID) findings.Finding {
@@ -55,6 +56,16 @@ func (f *fakeFindings) List(_ context.Context, _ auth.Principal, _ uuid.UUID, fi
 		Vulnerabilities: []findings.Vulnerability{cannedVulnerability(cannedFinding(uuid.New()))}, Total: 7,
 		Severities: map[findings.Severity]int64{"critical": 1, "high": 2, "medium": 3, "low": 4, "none": 5}, CWEs: []int32{79, 95},
 	}, f.err
+}
+
+func (f *fakeFindings) ListAll(ctx context.Context, p auth.Principal, project *uuid.UUID, filter findings.Filter) (findings.Page, error) {
+	page, err := f.List(ctx, p, uuid.Nil, filter)
+	f.mu.Lock()
+	f.project = project
+	f.mu.Unlock()
+	page.Vulnerabilities[0].Project = findings.Project{ID: uuid.New(), Name: "webshop", CVSSVersion: "3.1"}
+	page.Projects, page.CVSSVersions = 3, []string{"3.1", "4.0"}
+	return page, err
 }
 
 func (f *fakeFindings) Get(_ context.Context, _ auth.Principal, _, _ uuid.UUID) (findings.Detail, error) {
@@ -121,6 +132,50 @@ func TestListVulnerabilities(t *testing.T) {
 	}
 }
 
+func TestListAllVulnerabilities(t *testing.T) {
+	w := newProjectWorld(t)
+	const path = "/api/v1/vulnerabilities"
+	rec := serve(w.h, http.MethodGet, path, "", w.as("viewer")...)
+	var list AllVulnerabilityList
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || list.Total != 7 || list.Projects != 3 ||
+		!slices.Equal(list.CvssVersions, []CvssVersion{"3.1", "4.0"}) || list.Severities.Medium != 3 || !slices.Equal(list.Cwes, []int64{79, 95}) ||
+		len(list.Vulnerabilities) != 1 {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	v := list.Vulnerabilities[0]
+	if v.Project.Name != "webshop" || v.Project.CvssVersion != "3.1" || v.Title != "Code evaluated from a variable" || !v.New ||
+		v.FirstScan.Number != 3 || v.Location.File != "app/views.py" || v.Severity != SeverityCritical || len(v.Cwe) != 2 || v.Owasp == nil {
+		t.Errorf("vulnerability: %+v", v)
+	}
+	if w.ff.project != nil || !reflect.DeepEqual(w.ff.filter, findings.Filter{Limit: 50}) {
+		t.Errorf("defaults: %v, %+v", w.ff.project, w.ff.filter)
+	}
+
+	project, scan := uuid.New(), uuid.New()
+	rec = serve(w.h, http.MethodGet, path+"?project_id="+project.String()+"&scan_id="+scan.String()+
+		"&q=a%25%20b&severity=none&cvss=7.0-8.9&status=all&category=sca&tool=trivy-sca&cwe=79&owasp=A05&new=true&limit=10&offset=20", "", w.as("viewer")...)
+	want := findings.Filter{
+		ScanID: &scan, Query: "a% b", Severity: new(findings.SeverityNone), CVSS: &findings.Range{Min: 7, Max: 8.9}, Status: "all", Category: new("sca"),
+		Tool: new("trivy-sca"), CWE: new(int32(79)), OWASP: new("A05:2025"), New: true, Limit: 10, Offset: 20,
+	}
+	if rec.Code != http.StatusOK || w.ff.project == nil || *w.ff.project != project || !reflect.DeepEqual(w.ff.filter, want) {
+		t.Errorf("filters: %d, %v, %+v", rec.Code, w.ff.project, w.ff.filter)
+	}
+	for _, query := range []string{"?limit=101", "?offset=-1", "?project_id=webshop", "?severity=info", "?q=" + strings.Repeat("a", 201)} {
+		if rec := serve(w.h, http.MethodGet, path+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", query, rec.Code)
+		}
+	}
+	for err, status := range map[error]int{
+		projects.ErrNotFound: 404, findings.ErrScanNotFound: 404, findings.ErrScanNeedsProject: 400, findings.ErrInvalidQuery: 400, errors.New("db on fire"): 500,
+	} {
+		w.ff.err = err
+		if rec := serve(w.h, http.MethodGet, path, "", w.as("viewer")...); rec.Code != status {
+			t.Errorf("%v: %d", err, rec.Code)
+		}
+	}
+}
+
 func TestGetVulnerability(t *testing.T) {
 	w := newProjectWorld(t)
 	rec := serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"/"+uuid.NewString(), "", w.as("viewer")...)
@@ -134,7 +189,7 @@ func TestGetVulnerability(t *testing.T) {
 
 func TestVulnerabilitiesNeedASession(t *testing.T) {
 	w := newProjectWorld(t)
-	for _, path := range []string{w.vulnerabilitiesPath(), w.vulnerabilitiesPath() + "/" + uuid.NewString()} {
+	for _, path := range []string{"/api/v1/vulnerabilities", w.vulnerabilitiesPath(), w.vulnerabilitiesPath() + "/" + uuid.NewString()} {
 		if rec := serve(w.h, http.MethodGet, path, ""); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s: %d", path, rec.Code)
 		}

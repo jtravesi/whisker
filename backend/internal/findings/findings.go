@@ -1,6 +1,6 @@
-// Package findings serves a project's vulnerabilities (F-011): the open
-// ones or those of a scan, most severe first, and one with its occurrences.
-// Every read checks the caller's role in the project (SEC-30, SEC-31).
+// Package findings serves vulnerabilities (F-011): those of a project or of
+// every project the caller can see, most severe first, and one with its
+// occurrences. Every read checks what the caller may see (SEC-30, SEC-31).
 package findings
 
 import (
@@ -27,6 +27,8 @@ var (
 	ErrNotFound = errors.New("vulnerability not found")
 	// ErrInvalidQuery: the search is not text.
 	ErrInvalidQuery = errors.New("invalid search")
+	// ErrScanNeedsProject: a scan was given without its project.
+	ErrScanNeedsProject = errors.New("a scan needs its project")
 	// ErrScanNotFound: no such scan in this project.
 	ErrScanNotFound = errors.New("scan not found")
 )
@@ -116,6 +118,9 @@ func NewService(pool *pgxpool.Pool) *Service {
 	return &Service{pool: pool}
 }
 
+// cvss31 is the CVSS version of projects that do not display 4.0.
+const cvss31 = "3.1"
+
 // viewer checks that p may read the project and returns the CVSS version
 // it displays.
 func viewer(ctx context.Context, q *sqlc.Queries, p auth.Principal, projectID uuid.UUID) (bool, error) {
@@ -133,7 +138,7 @@ func viewer(ctx context.Context, q *sqlc.Queries, p auth.Principal, projectID uu
 	if err != nil {
 		return false, err
 	}
-	return v == "3.1", nil
+	return v == cvss31, nil
 }
 
 // Statuses of a vulnerability. Those users set arrive with triage (F-012).
@@ -151,10 +156,18 @@ type ScanRef struct {
 	Number int32
 }
 
+// Project is the project of a listed vulnerability.
+type Project struct {
+	ID                uuid.UUID
+	Name, CVSSVersion string
+}
+
 // Vulnerability is one issue of a project, across scans.
 type Vulnerability struct {
-	ID     uuid.UUID
-	Status string
+	ID uuid.UUID
+	// Project has only its ID outside lists.
+	Project Project
+	Status  string
 	// New: the newest finished scan is the first that found it.
 	New         bool
 	First, Last ScanRef
@@ -190,11 +203,16 @@ type Detail struct {
 	OccurrencesTotal int64
 }
 
-// read runs fn in one snapshot, so what it reads agrees, once p is known to
-// be able to read the project. by31 is whether the project displays CVSS 3.1.
-func (s *Service) read(ctx context.Context, p auth.Principal, projectID uuid.UUID, fn func(q *sqlc.Queries, by31 bool) error) error {
+// snapshot runs fn in one snapshot, so what it reads agrees.
+func (s *Service) snapshot(ctx context.Context, fn func(q *sqlc.Queries) error) error {
 	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		q := sqlc.New(tx)
+		return fn(sqlc.New(tx))
+	})
+}
+
+// read is snapshot, once p is known to be able to read the project. by31 is whether the project displays CVSS 3.1.
+func (s *Service) read(ctx context.Context, p auth.Principal, projectID uuid.UUID, fn func(q *sqlc.Queries, by31 bool) error) error {
+	return s.snapshot(ctx, func(q *sqlc.Queries) error {
 		by31, err := viewer(ctx, q, p, projectID)
 		if err != nil {
 			return err
@@ -205,7 +223,7 @@ func (s *Service) read(ctx context.Context, p auth.Principal, projectID uuid.UUI
 
 // Filter selects vulnerabilities. Each one must match every field set.
 type Filter struct {
-	// ScanID keeps what that scan found.
+	// ScanID keeps what that scan found. It needs a project.
 	ScanID *uuid.UUID
 	// Query is text in the title, path, package, or any rule ID, CVE or
 	// advisory.
@@ -243,21 +261,41 @@ type Page struct {
 	Vulnerabilities []Vulnerability
 	// Total counts what matches the filter.
 	Total int64
+	// Projects counts the projects of those, and CVSSVersions has the
+	// versions they display.
+	Projects     int64
+	CVSSVersions []string
 	// Severities counts what matches it without its Severity.
 	Severities map[Severity]int64
-	// CWEs are those of all the vulnerabilities, without a filter.
+	// CWEs are those of all the vulnerabilities of the project, or of every
+	// project listed, without a filter.
 	CWEs []int32
 }
 
 // List returns a page of the project's vulnerabilities, most severe first
 // in the CVSS version the project displays.
 func (s *Service) List(ctx context.Context, p auth.Principal, projectID uuid.UUID, f Filter) (Page, error) {
+	return s.list(ctx, p, &projectID, f)
+}
+
+// ListAll returns a page of the vulnerabilities of every project p can see
+// and is not archived, or of one of them, archived or not. Each one is rated
+// in the CVSS version of its project.
+func (s *Service) ListAll(ctx context.Context, p auth.Principal, projectID *uuid.UUID, f Filter) (Page, error) {
+	return s.list(ctx, p, projectID, f)
+}
+
+func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UUID, f Filter) (Page, error) {
 	if !utf8.ValidString(f.Query) || strings.ContainsRune(f.Query, 0) {
 		// PostgreSQL text holds neither.
 		return Page{}, ErrInvalidQuery
 	}
+	if f.ScanID != nil && projectID == nil {
+		return Page{}, ErrScanNeedsProject
+	}
 	arg := sqlc.SearchVulnerabilitiesParams{
-		ProjectID: projectID, ScanID: f.ScanID, OnlyNew: f.New, Category: f.Category, Tool: f.Tool, Owasp: f.OWASP, Cwe: f.CWE,
+		UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID,
+		ScanID: f.ScanID, OnlyNew: f.New, Category: f.Category, Tool: f.Tool, Owasp: f.OWASP, Cwe: f.CWE,
 		MinScore: allScores.Min, MaxScore: allScores.Max, MinSeverity: allScores.Min, MaxSeverity: allScores.Max,
 		Lim: f.Limit, Off: f.Offset,
 	}
@@ -278,9 +316,16 @@ func (s *Service) List(ctx context.Context, p auth.Principal, projectID uuid.UUI
 		arg.MinSeverity, arg.MaxSeverity = r.Min, r.Max
 	}
 	var out Page
-	err := s.read(ctx, p, projectID, func(q *sqlc.Queries, by31 bool) error {
+	err := s.snapshot(ctx, func(q *sqlc.Queries) error {
+		var of []uuid.UUID // nil: every project
+		if projectID != nil {
+			if _, err := viewer(ctx, q, p, *projectID); err != nil {
+				return err
+			}
+			of = []uuid.UUID{*projectID}
+		}
 		if f.ScanID != nil {
-			ok, err := q.ScanInProject(ctx, sqlc.ScanInProjectParams{ProjectID: projectID, ID: *f.ScanID})
+			ok, err := q.ScanInProject(ctx, sqlc.ScanInProjectParams{ProjectID: *projectID, ID: *f.ScanID})
 			if err != nil {
 				return err
 			}
@@ -288,56 +333,44 @@ func (s *Service) List(ctx context.Context, p auth.Principal, projectID uuid.UUI
 				return ErrScanNotFound
 			}
 		}
-		arg.ByCvss31 = by31
 		if f.New {
-			newest, err := newestScan(ctx, q, projectID)
+			newest, err := q.NewestComparableScans(ctx, of)
 			if err != nil {
 				return err
 			}
-			arg.NewestScanID = newest
+			arg.NewestScanIds = newest
 		}
 		found, err := q.SearchVulnerabilities(ctx, arg)
 		if err != nil {
 			return err
 		}
-		rows, err := q.ListVulnerabilities(ctx, sqlc.ListVulnerabilitiesParams{ProjectID: projectID, ByCvss31: by31, Ids: found.Ids})
+		rows, err := q.ListVulnerabilities(ctx, found.Ids)
 		if err != nil {
 			return err
 		}
 		out = Page{
-			Vulnerabilities: make([]Vulnerability, len(rows)), Total: found.Total,
+			Vulnerabilities: make([]Vulnerability, len(rows)), Total: found.Total, Projects: found.Projects, CVSSVersions: found.CvssVersions,
 			Severities: map[Severity]int64{
 				SeverityCritical: found.Critical, SeverityHigh: found.High, SeverityMedium: found.Medium, SeverityLow: found.Low, SeverityNone: found.None,
 			},
 		}
 		for i, r := range rows {
 			out.Vulnerabilities[i] = Vulnerability{
-				ID: r.ID, Status: r.Status, Lead: fromRow(r.Finding, by31),
-				First: ScanRef{ID: r.FirstScanID, Number: r.FirstScanNumber}, Last: ScanRef{ID: r.LastScanID, Number: r.LastScanNumber},
+				ID: r.ID, Status: r.Status, Lead: fromRow(r.Finding, r.CvssVersion == cvss31),
+				Project: Project{ID: r.ProjectID, Name: r.ProjectName, CVSSVersion: r.CvssVersion},
+				First:   ScanRef{ID: r.FirstScanID, Number: r.FirstScanNumber}, Last: ScanRef{ID: r.LastScanID, Number: r.LastScanNumber},
 			}
 		}
-		if _, err := complete(ctx, q, projectID, by31, out.Vulnerabilities); err != nil {
+		if _, err := complete(ctx, q, out.Vulnerabilities); err != nil {
 			return err
 		}
-		out.CWEs, err = q.ListVulnerabilityCWEs(ctx, projectID)
+		out.CWEs, err = q.ListVulnerabilityCWEs(ctx, sqlc.ListVulnerabilityCWEsParams{UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID})
 		return err
 	})
 	if err != nil {
 		return Page{}, err
 	}
 	return out, nil
-}
-
-// newestScan is the scan whose first-time vulnerabilities are new, or nil.
-func newestScan(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID) (*uuid.UUID, error) {
-	id, err := q.NewestComparableScan(ctx, projectID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &id, nil
 }
 
 // Get returns one vulnerability of the project.
@@ -352,10 +385,10 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 			return err
 		}
 		vs := []Vulnerability{{
-			ID: r.ID, Status: r.Status, Lead: fromRow(r.Finding, by31),
+			ID: r.ID, Project: Project{ID: projectID}, Status: r.Status, Lead: fromRow(r.Finding, by31),
 			First: ScanRef{ID: r.FirstScanID, Number: r.FirstScanNumber}, Last: ScanRef{ID: r.LastScanID, Number: r.LastScanNumber},
 		}}
-		last, err := complete(ctx, q, projectID, by31, vs)
+		last, err := complete(ctx, q, vs)
 		if err != nil {
 			return err
 		}
@@ -386,11 +419,17 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 
 // complete fills New and CWE, and returns the findings of the
 // vulnerabilities' last scans, highest score first.
-func complete(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, by31 bool, vs []Vulnerability) ([]sqlc.ListLastFindingsRow, error) {
+func complete(ctx context.Context, q *sqlc.Queries, vs []Vulnerability) ([]sqlc.ListLastFindingsRow, error) {
 	if len(vs) == 0 {
 		return nil, nil
 	}
-	newest, err := newestScan(ctx, q, projectID)
+	var of []uuid.UUID
+	for _, v := range vs {
+		if !slices.Contains(of, v.Project.ID) {
+			of = append(of, v.Project.ID)
+		}
+	}
+	newest, err := q.NewestComparableScans(ctx, of)
 	if err != nil {
 		return nil, err
 	}
@@ -399,10 +438,10 @@ func complete(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, by31 bo
 	for i := range vs {
 		v := &vs[i]
 		ids[i], byID[v.ID] = v.ID, v
-		v.New = newest != nil && v.First.ID == *newest
+		v.New = slices.Contains(newest, v.First.ID)
 		v.CWE = slices.Clone(v.Lead.CWE)
 	}
-	last, err := q.ListLastFindings(ctx, sqlc.ListLastFindingsParams{ProjectID: projectID, Ids: ids, ByCvss31: by31})
+	last, err := q.ListLastFindings(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
