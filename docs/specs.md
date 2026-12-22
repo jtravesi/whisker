@@ -236,8 +236,48 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
 - Detect vulnerable dependencies from manifests and lockfiles, with CVE, affected and fixed versions, using **Trivy** (filesystem mode).
 - The vulnerability database is updated by a separate job with network access and mounted read-only into the scan container, so scans stay offline (SEC-11).
 
+#### Acceptance criteria (0.1)
+F-005 and F-006 are two tools of a scan, `trivy-sca` and `trivy-secrets`. Each runs as its own job under the F-004 rules for tool jobs, retention, audit and permissions, and can be chosen or left out separately. New scan selects every available tool by default.
+
+**Trivy image and sandbox (both tools; SEC-10, SEC-11, SEC-15, SEC-70, SEC-74)**
+- Trivy runs from an image built by the project on the official one, which is pinned by digest to a vetted release (0.72.0 or later, which has the fixes for its known path traversal flaws). Its Cosign signature is verified at build time against the exact identity of Trivy's release workflow.
+- Jobs run in the F-004 sandbox: no network, extracted code and database mounted read-only. Trivy needs a writable temporary directory, so its jobs also get a small `tmpfs` at `/tmp` (size-capped, `noexec`, `nosuid`, `nodev`). The Docker proxy allows only that `tmpfs` and that read-only database mount in addition to what it allows today.
+- Trivy never checks for updates or sends telemetry, and only the scanner of the job is enabled (no misconfiguration or licence scanning).
+- The uploaded code does not decide what is scanned: `trivy.yaml`, `.trivyignore` and `trivy-secret.yaml` files and inline `trivy:ignore` comments in it are not honoured.
+- Default limits, configurable through environment variables: 15 minutes per job, 2 GB of memory, 2 CPUs and an output cap. Trivy's output is untrusted: over the cap, the job fails with the reason "output too large". Raw output is not stored.
+
+**Vulnerability database**
+- A separate service downloads the database when the stack starts and then when a new one is published (checked every 6 hours by default). It is the only part of SAST with a route to the internet. It has no access to the uploaded code, PostgreSQL or the Docker socket, and it is not started by the worker.
+- The source is configurable, so an instance can use its own mirror.
+- A new database replaces the current one only once it is complete, and never changes under a running job. A failed download keeps the current one and is retried. The disk needs room for two databases (about 2 GB each).
+- Until the first download finishes, launching a scan with `trivy-sca` is refused (`tool_unavailable`) and New scan shows the tool as unavailable, with the reason. `trivy-secrets` does not need the database.
+- New scan shows the date of the database. An old database does not block scans. Each `trivy-sca` job records the date of the database it used.
+
+**Dependency findings**
+- Vulnerabilities are looked up for the lockfiles and manifests Trivy reads with exact versions (for example `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `requirements.txt` with `==`, `pom.xml`, `composer.lock`, `go.mod`). Known limits, documented for users: a manifest without exact versions and no lockfile gives no results, Maven dependencies that need the network to be resolved are missed, and a lockfile Trivy cannot parse is left out without an error.
+- The job records how many lockfiles and manifests it read, and the scan page shows it. It is `done` when there are none.
+- One finding per vulnerability, package, installed version and manifest. It carries: the vulnerability ID (the CVE, or the advisory's ID when there is no CVE), package, installed version, fixed versions if any, ecosystem, and the manifest's path. Grouping several vulnerabilities of one package is deduplication (0.2).
+- CWE: the ones published for the vulnerability, or CWE-1395 (dependency on a vulnerable third-party component) when there are none. OWASP category: always A03:2025 Software Supply Chain Failures, the category of CWE-1395, because the weakness to fix is the dependency.
+- Confidence is `high`: the installed version is in the affected range. It does not say that the project uses the vulnerable code.
+- CVSS vectors come from NVD, then GitHub, then Red Hat, the first that has one, separately for each version. Scores are calculated from the vector, never taken from the output. Missing versions follow F-013.
+
 ### F-006 SAST: secrets detection
 - Detect hard-coded secrets with **Trivy**'s secret scanner; store them redacted. No live validation of secrets against providers.
+
+#### Acceptance criteria (0.1)
+The Trivy image, sandbox and limits are those of F-005.
+
+- **The secret never leaves the job's output (SEC-41, SEC-42).** A finding stores the kind of secret, the file and the lines. It stores neither the value, nor any part of it, nor the text of the line: Trivy masks only the secrets it recognises, so another secret on the same line would be kept in clear. The finding's page shows a fixed mask as the match. Trivy's output is never written to logs, not even on errors.
+- Trivy's built-in rules are used. Its default exclusions of test, example and documentation paths are turned off, because real credentials are often left there. The dependency and version control folders that F-004 leaves out are not scanned.
+- Each rule maps to a CWE, an OWASP category consistent with it through view 1450, a confidence and default CVSS 3.1 and 4.0 vectors, in a table under `taxonomy/`: private keys to CWE-321 (A04:2025), other credentials to CWE-798 (A07:2025). Confidence is `high` for formats that identify the provider and `medium` for generic patterns. A test fails if a built-in rule of the pinned Trivy version is not in the table; at run time, a rule that is not in it is dropped and logged.
+- One finding per rule and position. A result whose path is absolute, contains `..` or lies outside the code root is dropped and logged.
+- Trivy does not report how many files it scanned or skipped, so the job shows no file counts.
+
+**Findings screens (both tools)**
+- Findings have a category: `sast`, `sca` or `secrets`. The table shows it next to the tool, with the package and version as the location of a dependency.
+- The finding's page has the location panel of its category, as designed in iteration 1d: package, installed and fixed versions, ecosystem, vulnerability ID and manifest for dependencies ("No fixed version yet" when there is none); file, line, kind of secret and mask for secrets.
+
+**Out of scope for 0.1:** SBOM, licences, container images and misconfigurations; reachability; user secret rules; secrets in Git history.
 
 ### F-007 DAST: black box
 - Crawl and scan a target URL with ZAP without credentials, inside the declared scope.
@@ -280,8 +320,14 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
 ### F-013 Taxonomy and scoring
 - Every finding has CWE and OWASP Top 10:2025 category; plus **CAPEC** attack patterns derived from MITRE's CWE↔CAPEC relationships. CAPEC is shown in the finding detail and the technical report, and verifiers record which CAPEC pattern they exercised. ATT&CK is not used.
 - **CVSS 3.1 and 4.0** vectors and scores are stored for every finding. Each project chooses which version is shown in the UI and used in reports (default: 4.0).
-- Score source: SCA findings take the CVE's published vectors (when only one version exists, the other is derived from a default per CWE and flagged as estimated). Other findings get a default vector per rule or CWE, in both versions.
+- Score source: SCA findings take the CVE's published vectors (when only one version exists, the other is derived from it metric by metric and flagged as estimated; when none exists, both come from a default per severity reported by the source and are flagged as estimated). Other findings get a default vector per rule or CWE, in both versions.
 - Analysts can adjust the vector during triage with a justification (F-012); the original value is kept in the history.
+
+#### Acceptance criteria (0.1)
+- Every finding of the three 0.1 tools (Opengrep, Trivy dependencies, Trivy secrets) is stored in one model: category, tool and version, rule or vulnerability ID, title, description, CWE, OWASP Top 10:2025 category, confidence, CVSS 3.1 and 4.0 vectors and scores, and a location of its category.
+- Each CVSS version of a finding says whether it is estimated. The UI marks estimated scores ("est." in the table, "4.0 estimated from 3.1" on the finding's page).
+- Deriving one version from the other keeps the metrics both share and uses fixed, documented and tested values for the rest (for example 4.0 `AT:N`). The derived vector is scored like any other.
+- CAPEC, analyst adjustments and history are 0.2.
 
 ### F-014 Reports
 - **Executive report**: summary of vulnerabilities and risk.
