@@ -161,8 +161,10 @@ function ScanRow({
   onCancel: (() => void) | null;
 }) {
   const findings = totalFindings(scan);
-  const tags = scan.tools.slice(0, MAX_TAGS);
-  const more = scan.tools.length - tags.length;
+  // Both Trivy tools show as one "Trivy".
+  const names = [...new Set(scan.tools.map((t) => TOOLS[t].name))];
+  const tags = names.slice(0, MAX_TAGS);
+  const more = names.length - tags.length;
   let sub = "—";
   if (scan.status === "running") sub = "running";
   else if (scan.started_at && scan.finished_at) {
@@ -188,7 +190,7 @@ function ScanRow({
         <div className={s.tags}>
           {tags.map((t) => (
             <span key={t} className={s.tag}>
-              {TOOLS[t].name}
+              {t}
             </span>
           ))}
           {more > 0 && <span className={s.tag}>+{more}</span>}

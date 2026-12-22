@@ -1,7 +1,13 @@
 // Scan fixtures for component tests (shapes from docs/api/openapi.yaml).
 import { vi } from "vitest";
 
-import type { CodeUpload, ProjectCode, Scan, ScanJob } from "../features/scans/format.ts";
+import type {
+  CodeUpload,
+  ProjectCode,
+  Scan,
+  ScanJob,
+  ScanToolInfo,
+} from "../features/scans/format.ts";
 import { PROJECT_ID } from "./projects.ts";
 
 /** Overrides where undefined removes an optional field (exactOptionalPropertyTypes). */
@@ -27,6 +33,28 @@ export function job(overrides: Overrides<ScanJob> = {}): ScanJob {
     },
     overrides,
   );
+}
+
+/** The three 0.1 tools, all available. */
+export const TOOL_LIST: ScanToolInfo[] = [
+  { tool: "opengrep", available: true },
+  { tool: "trivy-sca", available: true, database_updated_at: "2026-12-19T06:00:00Z" },
+  { tool: "trivy-secrets", available: true },
+];
+
+export function scaJob(overrides: Overrides<ScanJob> = {}): ScanJob {
+  return job({
+    tool: "trivy-sca",
+    findings: 19,
+    files: undefined,
+    manifests: 3,
+    database_updated_at: "2026-12-19T06:00:00Z",
+    ...overrides,
+  });
+}
+
+export function secretsJob(overrides: Overrides<ScanJob> = {}): ScanJob {
+  return job({ tool: "trivy-secrets", findings: 3, files: undefined, ...overrides });
 }
 
 export function scan(overrides: Overrides<Scan> = {}): Scan {

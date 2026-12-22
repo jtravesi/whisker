@@ -8,7 +8,7 @@ import type { CodeUpload, Scan } from "../features/scans/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
 import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
-import { job, scan, SCAN_ID, upload, UPLOAD_ID } from "../test/scans.ts";
+import { job, scaJob, scan, secretsJob, SCAN_ID, upload, UPLOAD_ID } from "../test/scans.ts";
 
 stubDialogs();
 
@@ -70,6 +70,42 @@ describe("ScanDetailPage", () => {
     expect(c.getByText("52")).toBeTruthy();
     expect(c.getByText("4,180 files scanned · 31 skipped · 2 with errors")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel scan" })).toBeNull();
+  });
+
+  it("shows each tool's own counts", async () => {
+    setup(project(), scan({ jobs: [job(), scaJob(), secretsJob()] }));
+    const sca = await card("Trivy (dependencies)");
+    expect(sca.getByRole("heading", { name: "Trivy" })).toBeTruthy();
+    expect(sca.getByText("Dependencies")).toBeTruthy();
+    expect(sca.getByText("From 3 lockfiles")).toBeTruthy();
+    expect(sca.queryByText(/files scanned/)).toBeNull();
+    const secrets = await card("Trivy (secrets)");
+    expect(secrets.getByText("3")).toBeTruthy();
+    expect(secrets.queryByText(/files scanned|lockfile/)).toBeNull();
+  });
+
+  it("tells the two Trivy tools apart when one fails", async () => {
+    const failed = { status: "failed", fail_reason: "timeout", findings: undefined } as const;
+    const partial = scan({
+      status: "failed",
+      fail_reason: "tool_failed",
+      jobs: [job(), scaJob(), secretsJob(failed)],
+    });
+    const { unmount } = setup(project(), partial);
+    const notice = async () =>
+      (await screen.findByText(/did not finish/)).closest("[role=status]")?.textContent;
+    expect(await notice()).toBe(
+      "1 of 3 tools failed. Findings from Opengrep and Trivy (dependencies) are kept. Trivy (secrets) found nothing because it did not finish.",
+    );
+    unmount();
+    vi.unstubAllGlobals();
+    setup(project(), {
+      ...partial,
+      jobs: [job(), scaJob({ ...failed, manifests: undefined }), secretsJob(failed)],
+    });
+    expect(await notice()).toBe(
+      "2 of 3 tools failed. Findings from Opengrep are kept. Trivy (dependencies) and Trivy (secrets) found nothing because they did not finish.",
+    );
   });
 
   it("opens the scan's findings", async () => {

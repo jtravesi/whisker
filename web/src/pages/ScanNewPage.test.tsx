@@ -8,7 +8,15 @@ import type { CodeUpload } from "../features/scans/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
 import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
-import { FakeXHR, projectCode, scan, SCAN_ID, upload, UPLOAD_ID } from "../test/scans.ts";
+import {
+  FakeXHR,
+  projectCode,
+  scan,
+  SCAN_ID,
+  TOOL_LIST,
+  upload,
+  UPLOAD_ID,
+} from "../test/scans.ts";
 
 beforeEach(() => {
   FakeXHR.install();
@@ -36,6 +44,7 @@ function setup(
       const name = new URL(req.url).searchParams.get("name");
       return { status: 200, body: { projects: name === p.name ? [p] : [] } };
     },
+    "GET /api/v1/scan-tools": () => ({ status: 200, body: { tools: TOOL_LIST } }),
     [`GET ${base}/code`]: () => ({ status: 200, body: projectCode() }),
     [`GET ${base}/uploads/${UPLOAD_ID}`]: () => ({ status: 200, body: stored }),
     [`GET ${base}/scans/${SCAN_ID}`]: () => ({ status: 200, body: scan({ status: "queued" }) }),
@@ -69,9 +78,15 @@ describe("ScanNewPage", () => {
     // No tabs and no header buttons on New scan (design: 0.1 frame).
     expect(screen.queryByRole("navigation", { name: "Project sections" })).toBeNull();
     expect(screen.queryByRole("button", { name: "New scan" })).toBeNull();
-    const tool = screen.getByRole("checkbox", { name: /Opengrep · code analysis/ });
-    expect((tool as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByText("SAST · 1 tool")).toBeTruthy();
+    for (const name of [
+      /^Opengrep · code analysis\s*generic rules for JavaScript\/TypeScript, Python, Java, PHP and Go$/,
+      /^Trivy · dependencies\s*offline database, updated 19 Dec 2026$/,
+      /^Trivy · secrets\s*stored redacted, the full value is never kept$/,
+    ]) {
+      const tool = await screen.findByRole("checkbox", { name });
+      expect((tool as HTMLInputElement).checked).toBe(true);
+    }
+    expect(screen.getByText("SAST · 3 tools")).toBeTruthy();
     expect(launchButton().disabled).toBe(true);
     expect(screen.getByText("Archives are extracted safely and never executed.")).toBeTruthy();
   });
@@ -99,14 +114,79 @@ describe("ScanNewPage", () => {
     xhr.respond(201, upload({ status: "uploaded", extracted: undefined }));
     expect(await screen.findByText("300 MB · 4,218 files · 312 MB extracted")).toBeTruthy();
     expect(screen.getByText("Ready")).toBeTruthy();
-    expect(screen.getByText("SAST · 1 tool · acme-webshop-src.zip")).toBeTruthy();
+    expect(screen.getByText("SAST · 3 tools · acme-webshop-src.zip")).toBeTruthy();
 
     await user.click(launchButton());
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/projects/acme-webshop/scans/${SCAN_ID}`),
     );
     const post = api.calls.find((c) => c.method === "POST" && c.path === `${base}/scans`);
-    expect(post?.body).toEqual({ mode: "sast", upload_id: UPLOAD_ID, tools: ["opengrep"] });
+    expect(post?.body).toEqual({
+      mode: "sast",
+      upload_id: UPLOAD_ID,
+      tools: ["opengrep", "trivy-sca", "trivy-secrets"],
+    });
+  });
+
+  it("runs only the tools left checked", async () => {
+    const { user, api } = setup(project(), {
+      extra: { [`POST ${base}/scans`]: () => ({ status: 201, body: scan() }) },
+    });
+    await screen.findByText(".zip, .tar.gz or .tgz · up to 500 MB");
+    await choose(archive());
+    FakeXHR.last().respond(201, upload());
+    await screen.findByText("SAST · 3 tools · acme-webshop-src.zip");
+    const box = (name: RegExp) => screen.getByRole("checkbox", { name });
+    await user.click(box(/Opengrep/));
+    await user.click(box(/Trivy · dependencies/));
+    await user.click(box(/Trivy · secrets/));
+    expect(launchButton().disabled).toBe(true);
+    await user.click(box(/Trivy · dependencies/));
+    expect(screen.getByText("SAST · 1 tool · acme-webshop-src.zip")).toBeTruthy();
+    await user.click(launchButton());
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.method === "POST")?.body).toMatchObject({
+        tools: ["trivy-sca"],
+      }),
+    );
+  });
+
+  it("leaves out the dependency scan until its database is there", async () => {
+    let tools: typeof TOOL_LIST = TOOL_LIST.map((t) =>
+      t.tool === "trivy-sca"
+        ? { tool: t.tool, available: false, reason: "database_missing" as const }
+        : t,
+    );
+    const { user } = setup(project(), {
+      extra: {
+        "GET /api/v1/scan-tools": () => ({ status: 200, body: { tools } }),
+        [`POST ${base}/scans`]: () => ({ status: 409, body: { error: "tool_unavailable" } }),
+      },
+    });
+    const sca = (await screen.findByRole("checkbox", {
+      name: /^Trivy · dependencies\s*offline database, not downloaded yet$/,
+    })) as HTMLInputElement;
+    expect([sca.disabled, sca.checked]).toEqual([true, false]);
+    expect(screen.getByText("SAST · 2 tools")).toBeTruthy();
+    // A refused launch asks for the tools again: they changed.
+    await screen.findByText(".zip, .tar.gz or .tgz · up to 500 MB");
+    await choose(archive());
+    FakeXHR.last().respond(201, upload());
+    await screen.findByText("SAST · 2 tools · acme-webshop-src.zip");
+    tools = TOOL_LIST;
+    await user.click(launchButton());
+    expect(await screen.findByText("SAST · 3 tools · acme-webshop-src.zip")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "A selected tool is not available on this server.",
+    );
+  });
+
+  it("says when the tools cannot be loaded", async () => {
+    setup(project(), { extra: { "GET /api/v1/scan-tools": () => ({ status: 500 }) } });
+    expect(
+      await screen.findByText("The tools could not be loaded. Reload the page to try again."),
+    ).toBeTruthy();
+    expect(launchButton().disabled).toBe(true);
   });
 
   it("allows launching while the archive is still extracting", async () => {
@@ -120,7 +200,7 @@ describe("ScanNewPage", () => {
       screen.getByText("You can launch the scan now. It waits until extraction finishes."),
     ).toBeTruthy();
     expect(
-      screen.getByText("SAST · 1 tool · acme-webshop-src.zip (still extracting, the scan waits)"),
+      screen.getByText("SAST · 3 tools · acme-webshop-src.zip (still extracting, the scan waits)"),
     ).toBeTruthy();
     expect(launchButton().disabled).toBe(false);
   });
@@ -209,7 +289,7 @@ describe("ScanNewPage", () => {
     await choose(archive());
     FakeXHR.last().respond(201, upload());
     await screen.findByText("Ready");
-    await user.click(screen.getByRole("checkbox", { name: /Opengrep/ }));
+    for (const tool of await screen.findAllByRole("checkbox")) await user.click(tool);
     expect(screen.getByText("SAST · 0 tools · acme-webshop-src.zip")).toBeTruthy();
     expect(launchButton().disabled).toBe(true);
   });

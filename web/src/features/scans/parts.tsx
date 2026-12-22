@@ -2,6 +2,7 @@ import { Chip, cx } from "../../components/ui.tsx";
 import { Avatar } from "../projects/parts.tsx";
 import {
   filesLine,
+  lockfilesLine,
   formatCount,
   JOB_FAILURES,
   STATUS_LABELS,
@@ -98,7 +99,7 @@ export function JobCard({
   const failure = job.status === "failed" && job.fail_reason ? JOB_FAILURES[job.fail_reason] : null;
   const extracting = upload?.status === "uploaded" || upload?.status === "extracting";
   return (
-    <section className={cx(s.job, job.status === "failed" && s.jobFailed)} aria-label={tool.name}>
+    <section className={cx(s.job, job.status === "failed" && s.jobFailed)} aria-label={tool.label}>
       <div className={s.jobHead}>
         <div className={s.jobName}>
           <h3 className={s.jobTitle}>{tool.name}</h3>
@@ -128,6 +129,9 @@ export function JobCard({
             {formatCount(job.findings ?? 0)}{" "}
             <span className={s.jobCountUnit}>{job.findings === 1 ? "finding" : "findings"}</span>
           </span>
+          {job.manifests !== undefined && (
+            <span className={s.jobLockfiles}>{lockfilesLine(job.manifests)}</span>
+          )}
           {job.files && (
             <>
               <span className={s.jobFiles}>{filesLine(job.files)}</span>

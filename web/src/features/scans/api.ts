@@ -5,7 +5,14 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client.ts";
-import { isActive, PAGE_SIZE, type CodeUpload, type ProjectCode, type Scan } from "./format.ts";
+import {
+  isActive,
+  PAGE_SIZE,
+  type CodeUpload,
+  type ProjectCode,
+  type Scan,
+  type ScanToolInfo,
+} from "./format.ts";
 
 /** Prefix of every scan query: invalidating it refreshes them all. */
 export const SCANS_KEY = ["scans"] as const;
@@ -13,6 +20,7 @@ export const SCANS_KEY = ["scans"] as const;
 const LIST_POLL_MS = 5000;
 const SCAN_POLL_MS = 3000;
 const UPLOAD_POLL_MS = 2000;
+const TOOLS_POLL_MS = 10_000;
 
 export function useScans(projectId: string, page: number) {
   return useQuery({
@@ -79,6 +87,19 @@ export function useProjectCode(projectId: string, enabled = true) {
       return data;
     },
     enabled,
+  });
+}
+
+/** The server's tools, polled while one waits for its database (F-005). */
+export function useScanTools() {
+  return useQuery({
+    queryKey: [...SCANS_KEY, "tools"],
+    queryFn: async (): Promise<ScanToolInfo[]> => {
+      const { data, response } = await api.GET("/api/v1/scan-tools");
+      if (!data) throw new Error(`GET scan-tools failed: ${response.status}`);
+      return data.tools;
+    },
+    refetchInterval: (q) => (q.state.data?.some((t) => !t.available) ? TOOLS_POLL_MS : false),
   });
 }
 

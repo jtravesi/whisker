@@ -16,7 +16,7 @@ import {
   toolLine,
   type Finding,
 } from "../features/findings/format.ts";
-import { SeverityChip } from "../features/findings/parts.tsx";
+import { EstimatedTag, SeverityChip } from "../features/findings/parts.tsx";
 import { canAnalyse, isArchived, type Project } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import p from "../features/projects/projects.module.css";
@@ -242,7 +242,10 @@ function FindingRow({
         </div>
       </td>
       <td>
-        <span className={s.score}>{formatScore(shown.score)}</span>
+        <div className={s.scoreCell}>
+          <span className={s.score}>{formatScore(shown.score)}</span>
+          <EstimatedTag score={shown} />
+        </div>
       </td>
       <td>{CONFIDENCE_LABELS[f.confidence]}</td>
     </tr>
@@ -269,7 +272,8 @@ function SelectedNotice({ scan }: { scan: Scan }) {
     const failures = scan.jobs
       .filter((j) => j.status === "failed")
       .map(
-        (j) => `${TOOLS[j.tool].name} ${j.fail_reason ? FAILURE_PHRASES[j.fail_reason] : "failed"}`,
+        (j) =>
+          `${TOOLS[j.tool].label} ${j.fail_reason ? FAILURE_PHRASES[j.fail_reason] : "failed"}`,
       );
     return (
       <Notice tone="warning" icon="alert">
@@ -331,13 +335,17 @@ function NoScans({ canLaunch, base }: { canLaunch: boolean; base: string }) {
   );
 }
 
-/** "Opengrep scanned 4,180 files and found nothing. 31 files were skipped." */
+/**
+ * "Opengrep and Trivy scanned 4,180 files and found nothing. 31 files were
+ * skipped." Trivy reports no file counts, so alone it only "found nothing".
+ */
 function nothingFound(scan: Scan): string | null {
   const done = scan.jobs.filter((j) => j.status === "done");
   if (done.length === 0) return null;
   const scanned = done.reduce((n, j) => n + (j.files?.scanned ?? 0), 0);
   const skipped = done.reduce((n, j) => n + (j.files?.skipped ?? 0), 0);
-  const tools = listNames(done.map((j) => TOOLS[j.tool].name));
+  const tools = listNames([...new Set(done.map((j) => TOOLS[j.tool].name))]);
+  if (!done.some((j) => j.files)) return `${tools} found nothing.`;
   let text = `${tools} scanned ${formatCount(scanned)} ${scanned === 1 ? "file" : "files"} and found nothing.`;
   if (skipped > 0) {
     text += ` ${formatCount(skipped)} ${skipped === 1 ? "file was" : "files were"} skipped.`;

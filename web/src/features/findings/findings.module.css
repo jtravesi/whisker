@@ -140,6 +140,23 @@ table td.findingCell {
 .score {
   font-weight: 600;
 }
+.scoreCell {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.estimated,
+.estimatedFrom {
+  font-size: 11.5px;
+  color: var(--color-muted);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.estimatedFrom {
+  font-size: 12px;
+  padding: 0 6px;
+}
 
 /* Finding detail */
 .detailHead {
@@ -368,6 +385,58 @@ table td.findingCell {
   font-size: 13px;
   color: var(--color-muted);
 }
+/* Location of a dependency or a secret */
+.fields {
+  display: grid;
+  gap: 14px;
+  align-items: start;
+  margin: 0;
+}
+.fields2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.fields3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 900px) {
+  .fields2,
+  .fields3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.fieldLabel {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.fieldValue {
+  margin: 0;
+  font-size: 14px;
+}
+.mono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.fixed {
+  color: var(--color-success-fg);
+}
+.mask {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
 .description {
   margin: 0;
   font-size: 14px;

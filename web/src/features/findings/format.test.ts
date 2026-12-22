@@ -8,6 +8,7 @@ import {
   owaspShort,
   rating,
   scores,
+  secretPlace,
   snippetLines,
   toolLine,
 } from "./format.ts";
@@ -48,6 +49,12 @@ describe("finding formatting", () => {
     expect(linesText(l)).toBe("line 42 · columns 15–72");
     expect(linesText({ ...l, end_column: 15 })).toBe("line 42 · column 15");
     expect(linesText({ ...l, end_line: 45 })).toBe("lines 42–45");
+  });
+
+  it("gives every line of a secret", () => {
+    const l = { file: "certs/server.pem", start_line: 1, end_line: 27 };
+    expect(secretPlace(l)).toBe("certs/server.pem:1–27");
+    expect(secretPlace({ ...l, end_line: 1 })).toBe("certs/server.pem:1");
   });
 
   it("numbers snippet lines from the first line, without the final newline", () => {

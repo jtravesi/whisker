@@ -2,15 +2,15 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 
 import { api } from "../api/client.ts";
-import { Button, Notice } from "../components/ui.tsx";
+import { Button, cx, Notice } from "../components/ui.tsx";
 import { canAnalyse, errorCode, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
-import { useProjectCode, useRefreshScans } from "../features/scans/api.ts";
+import { useProjectCode, useRefreshScans, useScanTools } from "../features/scans/api.ts";
 import {
   isUsable,
   MODE_SHORT,
   scanErrorText,
-  TOOL_ORDER,
+  toolLine,
   TOOLS,
   type ScanTool,
 } from "../features/scans/format.ts";
@@ -46,7 +46,12 @@ function NewScanForm({ projectId, projectName }: { projectId: string; projectNam
   const code = useProjectCode(projectId);
   const maxBytes = code.data?.max_archive_bytes;
   const flow = useUploadFlow(projectId, maxBytes);
-  const [tools, setTools] = useState<ScanTool[]>(TOOL_ORDER);
+  const offered = useScanTools();
+  // Every available tool runs unless it is unchecked (F-005).
+  const [unchecked, setUnchecked] = useState<ScanTool[]>([]);
+  const tools = (offered.data ?? [])
+    .filter((t) => t.available && !unchecked.includes(t.tool))
+    .map((t) => t.tool);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -55,7 +60,7 @@ function NewScanForm({ projectId, projectName }: { projectId: string; projectNam
   const extracting = upload?.status === "uploaded" || upload?.status === "extracting";
 
   function toggle(tool: ScanTool, on: boolean) {
-    setTools((ts) => TOOL_ORDER.filter((t) => (t === tool ? on : ts.includes(t))));
+    setUnchecked((ts) => (on ? ts.filter((t) => t !== tool) : [...ts, tool]));
   }
 
   async function launch() {
@@ -72,6 +77,7 @@ function NewScanForm({ projectId, projectName }: { projectId: string; projectNam
         void navigate(`/projects/${projectName}/scans/${data.id}`);
         return;
       }
+      if (errorCode(err) === "tool_unavailable") void offered.refetch();
       setError(scanErrorText(errorCode(err), "The scan could not be launched. Try again."));
     } catch {
       setError("The scan could not be launched. Try again.");
@@ -100,22 +106,31 @@ function NewScanForm({ projectId, projectName }: { projectId: string; projectNam
             <span id="tools-code" className={s.groupLabel}>
               Code
             </span>
-            {TOOL_ORDER.map((t) => (
-              <label key={t} className={s.toolOption}>
-                <input
-                  type="checkbox"
-                  checked={tools.includes(t)}
-                  onChange={(e) => toggle(t, e.target.checked)}
-                />
-                <span className={s.toolText}>
-                  <span className={s.toolName}>
-                    {TOOLS[t].name}{" "}
-                    <span className={s.toolKind}>· {TOOLS[t].kind.toLowerCase()}</span>
+            {offered.isError && !offered.data && (
+              <Notice tone="error" icon="alert">
+                The tools could not be loaded. Reload the page to try again.
+              </Notice>
+            )}
+            {offered.data?.map((info) => {
+              const t = info.tool;
+              return (
+                <label key={t} className={cx(s.toolOption, !info.available && s.toolOff)}>
+                  <input
+                    type="checkbox"
+                    checked={tools.includes(t)}
+                    disabled={!info.available}
+                    onChange={(e) => toggle(t, e.target.checked)}
+                  />
+                  <span className={s.toolText}>
+                    <span className={s.toolName}>
+                      {TOOLS[t].name}{" "}
+                      <span className={s.toolKind}>· {TOOLS[t].kind.toLowerCase()}</span>
+                    </span>
+                    <span className={s.toolLine}>{toolLine(info)}</span>
                   </span>
-                  <span className={s.toolLine}>{TOOLS[t].line}</span>
-                </span>
-              </label>
-            ))}
+                </label>
+              );
+            })}
           </div>
         </section>
       </div>

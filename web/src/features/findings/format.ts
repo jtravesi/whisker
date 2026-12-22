@@ -61,10 +61,17 @@ export function owaspShort(owasp: NonNullable<Finding["owasp"]>): string {
   return `${owaspCode(owasp.id)} ${owasp.name}`.trim();
 }
 
-/** "src/routes/products.js:42", or the file alone when there is no line. */
+/** "src/routes/products.js:42", or "lodash@4.17.15" for a dependency. */
 export function locationText(f: Pick<Finding, "location">): string {
-  const { file, start_line } = f.location;
+  const { file, start_line, dependency: d } = f.location;
+  if (d) return `${d.package}@${d.installed_version}`;
   return start_line === undefined ? file : `${file}:${start_line}`;
+}
+
+/** "config/aws.js:7", or "certs/server.pem:1–27" for a secret of several lines. */
+export function secretPlace(l: Finding["location"]): string {
+  const range = l.end_line === l.start_line ? "" : `–${l.end_line}`;
+  return `${l.file}:${l.start_line}${range}`;
 }
 
 /** "line 42 · columns 15–72", "line 42" or "lines 42–45" (design: FindingDetail). */
@@ -80,12 +87,17 @@ export interface ShownScore {
   version: CvssVersion;
   vector: string;
   score: number;
+  estimated: boolean;
+  /** What an estimated score derives from. */
+  basis: CvssVersion | "severity";
 }
 
 /** The score in the project's CVSS version, and the other one. */
 export function scores(f: Pick<Finding, "cvss">, version: Project["cvss_version"]) {
-  const v31: ShownScore = { version: "3.1", ...f.cvss.v3_1 };
-  const v40: ShownScore = { version: "4.0", ...f.cvss.v4_0 };
+  // With no published version, both come from the source's severity (F-013).
+  const none = f.cvss.v3_1.estimated && f.cvss.v4_0.estimated;
+  const v31: ShownScore = { version: "3.1", ...f.cvss.v3_1, basis: none ? "severity" : "4.0" };
+  const v40: ShownScore = { version: "4.0", ...f.cvss.v4_0, basis: none ? "severity" : "3.1" };
   return version === "3.1" ? { shown: v31, other: v40 } : { shown: v40, other: v31 };
 }
 

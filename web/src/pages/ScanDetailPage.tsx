@@ -157,17 +157,16 @@ function StateNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }
     );
   }
   if (scan.status === "failed") {
-    const failed = scan.jobs.filter((j) => j.status === "failed").map((j) => TOOLS[j.tool].name);
-    const done = scan.jobs.filter((j) => j.status === "done").map((j) => TOOLS[j.tool].name);
+    const failed = scan.jobs.filter((j) => j.status === "failed").map((j) => TOOLS[j.tool].label);
+    const done = scan.jobs.filter((j) => j.status === "done").map((j) => TOOLS[j.tool].label);
     const total = scan.jobs.length;
     return (
       <Notice tone="warning" icon="alert">
         <strong>
           {failed.length} of {total} {total === 1 ? "tool" : "tools"} failed.
         </strong>{" "}
-        {done.length > 0 &&
-          `Findings from ${listNames(done)} ${done.length === 1 ? "is" : "are"} kept. `}
-        {`${listNames(failed)} found nothing because it did not finish.`}
+        {done.length > 0 && `Findings from ${listNames(done)} are kept. `}
+        {`${listNames(failed)} found nothing because ${failed.length === 1 ? "it" : "they"} did not finish.`}
       </Notice>
     );
   }

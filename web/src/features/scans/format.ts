@@ -15,6 +15,7 @@ export type ScanJobFailReason = components["schemas"]["ScanJobFailReason"];
 export type CodeUpload = components["schemas"]["CodeUpload"];
 export type RejectReason = components["schemas"]["CodeUploadRejectReason"];
 export type ProjectCode = components["schemas"]["ProjectCode"];
+export type ScanToolInfo = components["schemas"]["ScanToolInfo"];
 export type DeletedCode = components["schemas"]["DeletedCode"];
 
 export const PAGE_SIZE = 50;
@@ -86,13 +87,18 @@ export function rejectionText(reason: RejectReason): string {
   return `${REJECTIONS[reason].detail} Nothing was kept.`;
 }
 
-/** The scan tools, keyed by the contract's ScanTool enum (design: ScanNew, Tools). */
+/**
+ * The scan tools, keyed by the contract's ScanTool enum (design: ScanNew,
+ * Tools). `label` tells the two Trivy tools apart where there is no kind
+ * next to the name, as in the notices.
+ */
 export const TOOLS: Record<
   ScanTool,
-  { name: string; kind: string; line: string; group: "Code"; filesHint?: string }
+  { name: string; label: string; kind: string; line: string; group: "Code"; filesHint?: string }
 > = {
   opengrep: {
     name: "Opengrep",
+    label: "Opengrep",
     kind: "Code analysis",
     line: "generic rules for JavaScript/TypeScript, Python, Java, PHP and Go",
     group: "Code",
@@ -101,20 +107,26 @@ export const TOOLS: Record<
   },
   "trivy-sca": {
     name: "Trivy",
+    label: "Trivy (dependencies)",
     kind: "Dependencies",
-    line: "known vulnerabilities in lockfiles and manifests",
+    line: "offline database",
     group: "Code",
   },
   "trivy-secrets": {
-    name: "Trivy secrets",
+    name: "Trivy",
+    label: "Trivy (secrets)",
     kind: "Secrets",
-    line: "API keys, tokens and private keys in the code",
+    line: "stored redacted, the full value is never kept",
     group: "Code",
   },
 };
 
-/** The tools New scan offers. The Trivy ones wait for their screens (F-016). */
-export const TOOL_ORDER: ScanTool[] = ["opengrep"];
+/** A tool's line on New scan: "offline database, updated 19 Dec 2026". */
+export function toolLine(t: ScanToolInfo): string {
+  const { line } = TOOLS[t.tool];
+  if (!t.available) return `${line}, not downloaded yet`;
+  return t.database_updated_at ? `${line}, updated ${formatDate(t.database_updated_at)}` : line;
+}
 
 export function isActive(status: ScanStatus): boolean {
   return status === "queued" || status === "running";
@@ -160,6 +172,11 @@ export function formatBytes(n: number): string {
 /** "4,180 files scanned · 31 skipped · 2 with errors" (design: ScanDetail). */
 export function filesLine(files: NonNullable<ScanJob["files"]>): string {
   return `${formatCount(files.scanned)} files scanned · ${formatCount(files.skipped)} skipped · ${formatCount(files.errors)} with errors`;
+}
+
+/** "From 3 lockfiles" (design: ScanDetail). */
+export function lockfilesLine(n: number): string {
+  return `From ${formatCount(n)} ${n === 1 ? "lockfile" : "lockfiles"}`;
 }
 
 /** "6 min", "1 h 12 min" between two instants; "under 1 min" when shorter. */

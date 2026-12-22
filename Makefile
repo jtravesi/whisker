@@ -100,11 +100,25 @@ check-web:
 # The stack runs real scans: it needs the Opengrep image, and leaves job
 # containers and volumes (labelled with its uploads volume) to remove.
 E2E_STACK := whisker-e2e_uploads
+E2E_TRIVY_DB := whisker-e2e_trivy-db
+# Removes the stack with its job containers and volumes. Also run first, for
+# what an interrupted run left (its values only have to be set).
+E2E_CLEAN = E2E_SECRETS_KEY=x E2E_ADMIN_PASSWORD=x E2E_DB_PASSWORD=x $(E2E) down --volumes --remove-orphans >/dev/null 2>&1; \
+	docker ps -aq --filter label=whisker.stack=$(E2E_STACK) | xargs -r docker rm -f >/dev/null; \
+	docker volume ls -q --filter label=whisker.stack=$(E2E_STACK) | xargs -r docker volume rm >/dev/null; \
+	docker volume rm -f $(E2E_TRIVY_DB) >/dev/null
 
 e2e: ## Browser end-to-end tests (Playwright) on a throwaway stack
 	@docker build -q --target runtime -t whisker-backend:local backend >/dev/null
 	@docker build -q --build-context rules=./rules -t whisker-opengrep:local tools/opengrep >/dev/null
+	@docker build -q --build-context backend=./backend --build-context taxonomy=./taxonomy \
+		-t whisker-trivy:local tools/trivy >/dev/null
 	@$(CHECK) run --rm --no-deps web-dev pnpm install --frozen-lockfile >/dev/null
+	@$(E2E_CLEAN)
+	@docker volume create $(E2E_TRIVY_DB) >/dev/null
+	@dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; chmod 755 "$$dir"; \
+	$(CHECK) run --rm --no-deps -v $$dir:/work backend-dev go run ./internal/trivy/trivycheck database /work && \
+	$(CHECK) run --rm --no-deps -u 0 -v $$dir:/in:ro -v $(E2E_TRIVY_DB):/out web-dev cp -r /in/. /out/
 	@mkdir -p web/test-results
 	@gen() { docker run --rm --network none whisker-backend:local secrets generate-key; }; \
 	export E2E_SECRETS_KEY=$$(gen) E2E_ADMIN_PASSWORD=$$(gen) E2E_DB_PASSWORD=$$(gen); \
@@ -112,9 +126,7 @@ e2e: ## Browser end-to-end tests (Playwright) on a throwaway stack
 	$(E2E) up -d --build --wait web || status=1; \
 	if [ $$status -eq 0 ]; then $(E2E) run --rm playwright || status=1; fi; \
 	if [ $$status -ne 0 ]; then $(E2E) logs --no-color api worker docker-proxy web > web/test-results/stack.log 2>&1; fi; \
-	$(E2E) down --volumes --remove-orphans >/dev/null 2>&1; \
-	docker ps -aq --filter label=whisker.stack=$(E2E_STACK) | xargs -r docker rm -f >/dev/null; \
-	docker volume ls -q --filter label=whisker.stack=$(E2E_STACK) | xargs -r docker volume rm >/dev/null; \
+	$(E2E_CLEAN); \
 	if [ $$status -ne 0 ]; then echo "e2e: FAILED (see web/test-results)" >&2; else echo "e2e: OK"; fi; \
 	exit $$status
 

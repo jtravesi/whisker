@@ -8,6 +8,9 @@ name: whisker-e2e
 # Fixed, so `make e2e` can find the job volumes labelled with it.
 x-uploads-volume: &uploads-volume whisker-e2e_uploads
 
+# Filled by `make e2e` with a small database: nothing is downloaded.
+x-trivy-db-volume: &trivy-db-volume whisker-e2e_trivy-db
+
 x-backend-env: &backend-env
   POSTGRES_HOST: postgres
   POSTGRES_DB: whisker
@@ -78,8 +81,14 @@ services:
       OPENGREP_TIMEOUT: 5m
       OPENGREP_MEMORY_MB: 1024
       OPENGREP_CPUS: 1
+      TRIVY_IMAGE: whisker-trivy:local
+      TRIVY_TIMEOUT: 5m
+      TRIVY_MEMORY_MB: 1024
+      TRIVY_CPUS: 1
+      TRIVY_DB_VOLUME: *trivy-db-volume
     volumes:
       - uploads:/var/lib/whisker/uploads
+      - trivy-db:/var/lib/whisker/trivy-db:ro
     networks: [default, docker]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -98,8 +107,9 @@ services:
     tmpfs: ["/tmp:size=16m"]
     environment:
       LOG_LEVEL: warn
-      DOCKER_PROXY_IMAGES: whisker-backend:local,whisker-opengrep:local
+      DOCKER_PROXY_IMAGES: whisker-backend:local,whisker-opengrep:local,whisker-trivy:local
       DOCKER_PROXY_UPLOADS_VOLUME: *uploads-volume
+      DOCKER_PROXY_TRIVY_DB_VOLUME: *trivy-db-volume
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
     networks: [docker]
@@ -153,3 +163,7 @@ networks:
 volumes:
   uploads:
     name: *uploads-volume
+  # Created by `make e2e`, which also removes it.
+  trivy-db:
+    name: *trivy-db-volume
+    external: true

@@ -215,6 +215,12 @@
   color: var(--color-muted);
   line-height: 1.4;
 }
+.toolOff {
+  cursor: not-allowed;
+}
+.toolOff .toolName {
+  color: var(--color-muted);
+}
 
 /* Launch bar */
 .launchBar {
@@ -458,6 +464,10 @@ table td.num {
 }
 .jobHint {
   font-size: 12px;
+  color: var(--color-muted);
+}
+.jobLockfiles {
+  font-size: 13px;
   color: var(--color-muted);
 }
 .jobRunning {
