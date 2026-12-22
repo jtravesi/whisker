@@ -86,13 +86,10 @@ export function rejectionText(reason: RejectReason): string {
   return `${REJECTIONS[reason].detail} Nothing was kept.`;
 }
 
-/**
- * The tools New scan offers, keyed by the contract's ScanTool enum: a tool
- * appears here when the API accepts it (design: ScanNew, Tools).
- */
+/** The scan tools, keyed by the contract's ScanTool enum (design: ScanNew, Tools). */
 export const TOOLS: Record<
   ScanTool,
-  { name: string; kind: string; line: string; group: "Code"; filesHint: string }
+  { name: string; kind: string; line: string; group: "Code"; filesHint?: string }
 > = {
   opengrep: {
     name: "Opengrep",
@@ -102,9 +99,22 @@ export const TOOLS: Record<
     filesHint:
       "Skipped: over the file size limit, minified, or in dependency folders such as node_modules.",
   },
+  "trivy-sca": {
+    name: "Trivy",
+    kind: "Dependencies",
+    line: "known vulnerabilities in lockfiles and manifests",
+    group: "Code",
+  },
+  "trivy-secrets": {
+    name: "Trivy secrets",
+    kind: "Secrets",
+    line: "API keys, tokens and private keys in the code",
+    group: "Code",
+  },
 };
 
-export const TOOL_ORDER = Object.keys(TOOLS) as ScanTool[];
+/** The tools New scan offers. The Trivy ones wait for their screens (F-016). */
+export const TOOL_ORDER: ScanTool[] = ["opengrep"];
 
 export function isActive(status: ScanStatus): boolean {
   return status === "queued" || status === "running";

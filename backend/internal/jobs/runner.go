@@ -93,6 +93,8 @@ type Spec struct {
 	// should be a few times MaxStdout+MaxStderr. Output past it is
 	// rotated away from the start: a tool must detect a missing start.
 	LogMaxBytes int64
+	// DiscardStderr keeps the job's stderr out of the worker's log.
+	DiscardStderr bool
 }
 
 // Result is what a job left behind.
@@ -101,6 +103,8 @@ type Result struct {
 	TimedOut  bool
 	OOMKilled bool
 	docker.Output
+	// Spec is what was run, set by the scan scheduler.
+	Spec Spec
 }
 
 // Engine is the part of the Docker client the runner uses.

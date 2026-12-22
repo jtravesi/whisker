@@ -34,6 +34,7 @@ func (r iteratorForInsertFindings) Values() ([]interface{}, error) {
 		r.rows[0].ScanJobID,
 		r.rows[0].Tool,
 		r.rows[0].ToolVersion,
+		r.rows[0].Category,
 		r.rows[0].RuleID,
 		r.rows[0].Title,
 		r.rows[0].Description,
@@ -42,14 +43,21 @@ func (r iteratorForInsertFindings) Values() ([]interface{}, error) {
 		r.rows[0].Confidence,
 		r.rows[0].Cvss31Vector,
 		r.rows[0].Cvss31Score,
+		r.rows[0].Cvss31Estimated,
 		r.rows[0].Cvss40Vector,
 		r.rows[0].Cvss40Score,
+		r.rows[0].Cvss40Estimated,
 		r.rows[0].FilePath,
 		r.rows[0].StartLine,
 		r.rows[0].StartCol,
 		r.rows[0].EndLine,
 		r.rows[0].EndCol,
 		r.rows[0].Snippet,
+		r.rows[0].Package,
+		r.rows[0].InstalledVersion,
+		r.rows[0].FixedVersion,
+		r.rows[0].Ecosystem,
+		r.rows[0].SecretType,
 		r.rows[0].CreatedAt,
 	}, nil
 }
@@ -62,5 +70,5 @@ func (r iteratorForInsertFindings) Err() error {
 // by project (SEC-31).
 // Stores a finished job's findings, in its outcome's transaction.
 func (q *Queries) InsertFindings(ctx context.Context, arg []InsertFindingsParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"findings"}, []string{"project_id", "scan_id", "scan_job_id", "tool", "tool_version", "rule_id", "title", "description", "cwe", "owasp", "confidence", "cvss31_vector", "cvss31_score", "cvss40_vector", "cvss40_score", "file_path", "start_line", "start_col", "end_line", "end_col", "snippet", "created_at"}, &iteratorForInsertFindings{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"findings"}, []string{"project_id", "scan_id", "scan_job_id", "tool", "tool_version", "category", "rule_id", "title", "description", "cwe", "owasp", "confidence", "cvss31_vector", "cvss31_score", "cvss31_estimated", "cvss40_vector", "cvss40_score", "cvss40_estimated", "file_path", "start_line", "start_col", "end_line", "end_col", "snippet", "package", "installed_version", "fixed_version", "ecosystem", "secret_type", "created_at"}, &iteratorForInsertFindings{rows: arg})
 }

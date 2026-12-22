@@ -196,6 +196,14 @@ func TestNames(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
+	if at, ok := docker.TrivyDBTime("db-1797966822"); !ok || at.Unix() != 1797966822 {
+		t.Errorf("database version read as %v, %v", at, ok)
+	}
+	for _, bad := range []string{"", "db-", "db-1", "db-1797966822/x", "../db-1797966822", "db--797966822"} {
+		if _, ok := docker.TrivyDBTime(bad); ok {
+			t.Errorf("%q accepted", bad)
+		}
+	}
 	if docker.IsUUID(strings.ToUpper(id.String())) || docker.IsUUID("../"+id.String()) {
 		t.Fatal("non-canonical uuid accepted")
 	}

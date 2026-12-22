@@ -29,7 +29,7 @@ func (q *Queries) CountScanFindings(ctx context.Context, arg CountScanFindingsPa
 }
 
 const getFinding = `-- name: GetFinding :one
-SELECT id, project_id, scan_id, scan_job_id, tool, tool_version, rule_id, title, description, cwe, owasp, confidence, cvss31_vector, cvss31_score, cvss40_vector, cvss40_score, file_path, start_line, start_col, end_line, end_col, snippet, created_at FROM findings WHERE project_id = $1 AND id = $2
+SELECT id, project_id, scan_id, scan_job_id, tool, tool_version, rule_id, title, description, cwe, owasp, confidence, cvss31_vector, cvss31_score, cvss40_vector, cvss40_score, file_path, start_line, start_col, end_line, end_col, snippet, created_at, category, cvss31_estimated, cvss40_estimated, package, installed_version, fixed_version, ecosystem, secret_type FROM findings WHERE project_id = $1 AND id = $2
 `
 
 type GetFindingParams struct {
@@ -64,6 +64,14 @@ func (q *Queries) GetFinding(ctx context.Context, arg GetFindingParams) (Finding
 		&i.EndCol,
 		&i.Snippet,
 		&i.CreatedAt,
+		&i.Category,
+		&i.Cvss31Estimated,
+		&i.Cvss40Estimated,
+		&i.Package,
+		&i.InstalledVersion,
+		&i.FixedVersion,
+		&i.Ecosystem,
+		&i.SecretType,
 	)
 	return i, err
 }
@@ -81,35 +89,43 @@ func (q *Queries) GetProjectCVSSVersion(ctx context.Context, id uuid.UUID) (stri
 }
 
 type InsertFindingsParams struct {
-	ProjectID    uuid.UUID
-	ScanID       uuid.UUID
-	ScanJobID    uuid.UUID
-	Tool         string
-	ToolVersion  string
-	RuleID       string
-	Title        string
-	Description  string
-	Cwe          []int32
-	Owasp        *string
-	Confidence   string
-	Cvss31Vector string
-	Cvss31Score  float64
-	Cvss40Vector string
-	Cvss40Score  float64
-	FilePath     string
-	StartLine    int32
-	StartCol     int32
-	EndLine      int32
-	EndCol       int32
-	Snippet      string
-	CreatedAt    time.Time
+	ProjectID        uuid.UUID
+	ScanID           uuid.UUID
+	ScanJobID        uuid.UUID
+	Tool             string
+	ToolVersion      string
+	Category         string
+	RuleID           string
+	Title            string
+	Description      string
+	Cwe              []int32
+	Owasp            *string
+	Confidence       string
+	Cvss31Vector     string
+	Cvss31Score      float64
+	Cvss31Estimated  bool
+	Cvss40Vector     string
+	Cvss40Score      float64
+	Cvss40Estimated  bool
+	FilePath         string
+	StartLine        *int32
+	StartCol         *int32
+	EndLine          *int32
+	EndCol           *int32
+	Snippet          *string
+	Package          *string
+	InstalledVersion *string
+	FixedVersion     *string
+	Ecosystem        *string
+	SecretType       *string
+	CreatedAt        time.Time
 }
 
 const listScanFindings = `-- name: ListScanFindings :many
-SELECT id, project_id, scan_id, scan_job_id, tool, tool_version, rule_id, title, description, cwe, owasp, confidence, cvss31_vector, cvss31_score, cvss40_vector, cvss40_score, file_path, start_line, start_col, end_line, end_col, snippet, created_at FROM findings
+SELECT id, project_id, scan_id, scan_job_id, tool, tool_version, rule_id, title, description, cwe, owasp, confidence, cvss31_vector, cvss31_score, cvss40_vector, cvss40_score, file_path, start_line, start_col, end_line, end_col, snippet, created_at, category, cvss31_estimated, cvss40_estimated, package, installed_version, fixed_version, ecosystem, secret_type FROM findings
 WHERE project_id = $1 AND scan_id = $2
 ORDER BY CASE WHEN $3::bool THEN cvss31_score ELSE cvss40_score END DESC,
-    file_path, start_line, start_col, id
+    file_path, start_line, start_col, package, rule_id, id
 LIMIT $5::int OFFSET $4::int
 `
 
@@ -162,6 +178,14 @@ func (q *Queries) ListScanFindings(ctx context.Context, arg ListScanFindingsPara
 			&i.EndCol,
 			&i.Snippet,
 			&i.CreatedAt,
+			&i.Category,
+			&i.Cvss31Estimated,
+			&i.Cvss40Estimated,
+			&i.Package,
+			&i.InstalledVersion,
+			&i.FixedVersion,
+			&i.Ecosystem,
+			&i.SecretType,
 		); err != nil {
 			return nil, err
 		}

@@ -68,8 +68,8 @@ describe("FindingsPage", () => {
       cwe: [79, 80],
       owasp: undefined,
       cvss: {
-        v3_1: { vector: "CVSS:3.1/AV:N", score: 6.1 },
-        v4_0: { vector: "CVSS:4.0/AV:N", score: 5.0 },
+        v3_1: { vector: "CVSS:3.1/AV:N", score: 6.1, estimated: false },
+        v4_0: { vector: "CVSS:4.0/AV:N", score: 5.0, estimated: false },
       },
       location: { ...sqli.location, file: "src/views/search/results.js", start_line: 7 },
     });

@@ -35,6 +35,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scans"
 	"github.com/jtravesi/whisker/backend/internal/secrets"
+	"github.com/jtravesi/whisker/backend/internal/trivy"
 	"github.com/jtravesi/whisker/backend/internal/uploads"
 )
 
@@ -124,7 +125,9 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	defer func() { _ = uploadSvc.Close() }()
 	// The tools the worker runs (cmd/worker registers the same ones).
-	scanSvc := scans.NewService(pool, scans.Config{Available: []string{opengrep.Name}})
+	scanSvc := scans.NewService(pool, scans.Config{
+		Available: []string{opengrep.Name, trivy.SCA, trivy.Secrets}, NeedDatabase: []string{trivy.SCA},
+	})
 	findingSvc := findings.NewService(pool)
 	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc, uploadSvc, scanSvc, findingSvc), authSvc,
 		httpapi.RouterConfig{TrustedProxies: cfg.TrustedProxies, Projects: projectSvc, MaxUploadBytes: cfg.Uploads.MaxArchiveBytes})

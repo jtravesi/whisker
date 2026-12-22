@@ -48,6 +48,15 @@ func (q *Queries) CancelScanJobs(ctx context.Context, arg CancelScanJobsParams) 
 	return err
 }
 
+const clearVulnerabilityDB = `-- name: ClearVulnerabilityDB :exec
+DELETE FROM vulnerability_db
+`
+
+func (q *Queries) ClearVulnerabilityDB(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, clearVulnerabilityDB)
+	return err
+}
+
 const countScans = `-- name: CountScans :one
 SELECT count(*) FROM scans WHERE project_id = $1
 `
@@ -203,20 +212,23 @@ const finishScanJob = `-- name: FinishScanJob :execrows
 UPDATE scan_jobs SET status = $1, fail_reason = $2, findings = $3,
     files_scanned = $4, files_skipped = $5,
     files_errored = $6,
-    started_at = NULL, finished_at = $7::timestamptz
-WHERE id = $8 AND status = 'running' AND started_at = $9::timestamptz
+    manifests = $7, database_updated_at = $8,
+    started_at = NULL, finished_at = $9::timestamptz
+WHERE id = $10 AND status = 'running' AND started_at = $11::timestamptz
 `
 
 type FinishScanJobParams struct {
-	Status       string
-	FailReason   *string
-	Findings     *int32
-	FilesScanned *int32
-	FilesSkipped *int32
-	FilesErrored *int32
-	Now          time.Time
-	ID           uuid.UUID
-	StartedAt    time.Time
+	Status            string
+	FailReason        *string
+	Findings          *int32
+	FilesScanned      *int32
+	FilesSkipped      *int32
+	FilesErrored      *int32
+	Manifests         *int32
+	DatabaseUpdatedAt *time.Time
+	Now               time.Time
+	ID                uuid.UUID
+	StartedAt         time.Time
 }
 
 // Records a job's outcome while the claim still holds.
@@ -228,6 +240,8 @@ func (q *Queries) FinishScanJob(ctx context.Context, arg FinishScanJobParams) (i
 		arg.FilesScanned,
 		arg.FilesSkipped,
 		arg.FilesErrored,
+		arg.Manifests,
+		arg.DatabaseUpdatedAt,
 		arg.Now,
 		arg.ID,
 		arg.StartedAt,
@@ -310,8 +324,19 @@ func (q *Queries) GetUploadScanState(ctx context.Context, arg GetUploadScanState
 	return i, err
 }
 
+const getVulnerabilityDB = `-- name: GetVulnerabilityDB :one
+SELECT updated_at FROM vulnerability_db
+`
+
+func (q *Queries) GetVulnerabilityDB(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getVulnerabilityDB)
+	var updated_at time.Time
+	err := row.Scan(&updated_at)
+	return updated_at, err
+}
+
 const listScanJobs = `-- name: ListScanJobs :many
-SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored FROM scan_jobs j
+SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored, j.manifests, j.database_updated_at FROM scan_jobs j
 JOIN scans s ON s.id = j.scan_id
 WHERE j.scan_id = ANY($1::uuid[])
 ORDER BY j.scan_id, array_position(s.tools, j.tool)
@@ -341,6 +366,8 @@ func (q *Queries) ListScanJobs(ctx context.Context, scanIds []uuid.UUID) ([]Scan
 			&i.FilesScanned,
 			&i.FilesSkipped,
 			&i.FilesErrored,
+			&i.Manifests,
+			&i.DatabaseUpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -524,6 +551,17 @@ func (q *Queries) ScanJobClaimed(ctx context.Context, arg ScanJobClaimedParams) 
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const setVulnerabilityDB = `-- name: SetVulnerabilityDB :exec
+INSERT INTO vulnerability_db (updated_at) VALUES ($1)
+ON CONFLICT (singleton) DO UPDATE SET updated_at = EXCLUDED.updated_at
+`
+
+// The vulnerability database dependency scans can use (F-005).
+func (q *Queries) SetVulnerabilityDB(ctx context.Context, updatedAt time.Time) error {
+	_, err := q.db.Exec(ctx, setVulnerabilityDB, updatedAt)
+	return err
 }
 
 const settleScan = `-- name: SettleScan :execrows

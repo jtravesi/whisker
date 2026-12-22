@@ -892,6 +892,20 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/v1/scan-tools:
+    get:
+      operationId: listScanTools
+      summary: The tools a scan can run on this server
+      responses:
+        "200":
+          description: Every tool, in the order they are offered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScanToolList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /api/v1/projects/{projectId}/scans:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -1689,7 +1703,36 @@ components:
       description: >-
         A tool a scan can run. A tool the server does not offer yet is refused with
         `tool_unavailable`.
-      enum: [opengrep]
+      enum: [opengrep, trivy-sca, trivy-secrets]
+
+    ScanToolInfo:
+      type: object
+      required: [tool, available]
+      properties:
+        tool:
+          $ref: "#/components/schemas/ScanTool"
+        available:
+          type: boolean
+          description: Whether a scan can be launched with it now
+        reason:
+          type: string
+          enum: [database_missing]
+          description: >-
+            Why it is not available. `database_missing`: the vulnerability database has not
+            been downloaded yet.
+        database_updated_at:
+          type: string
+          format: date-time
+          description: When the vulnerability database the tool uses was published (`trivy-sca`)
+
+    ScanToolList:
+      type: object
+      required: [tools]
+      properties:
+        tools:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScanToolInfo"
 
     ScanMode:
       type: string
@@ -1753,7 +1796,7 @@ components:
           description: Findings the job produced, once done
         files:
           type: object
-          description: What the tool looked at, once done
+          description: What the tool looked at, once done; absent for tools that do not report it (`trivy-*`)
           required: [scanned, skipped, errors]
           properties:
             scanned:
@@ -1767,6 +1810,14 @@ components:
               type: integer
               format: int64
               description: Files the tool could not analyse, e.g. syntax errors
+        manifests:
+          type: integer
+          format: int64
+          description: Lockfiles and manifests `trivy-sca` read, once done
+        database_updated_at:
+          type: string
+          format: date-time
+          description: When the vulnerability database `trivy-sca` used was published, once done
         started_at:
           type: string
           format: date-time
@@ -1853,7 +1904,7 @@ components:
 
     CVSSScore:
       type: object
-      required: [vector, score]
+      required: [vector, score, estimated]
       properties:
         vector:
           type: string
@@ -1862,10 +1913,20 @@ components:
           format: double
           minimum: 0
           maximum: 10
+        estimated:
+          type: boolean
+          description: >-
+            Whether the source did not publish this version: it was derived from the other one,
+            or from the published severity
+
+    FindingCategory:
+      type: string
+      enum: [sast, sca, secrets]
+      description: Code analysis, vulnerable dependency or hard-coded secret
 
     Finding:
       type: object
-      required: [id, scan_id, tool, tool_version, rule_id, title, description, cwe, cvss, severity, confidence, location, created_at]
+      required: [id, scan_id, category, tool, tool_version, rule_id, title, description, cwe, cvss, severity, confidence, location, created_at]
       properties:
         id:
           type: string
@@ -1873,12 +1934,15 @@ components:
         scan_id:
           type: string
           format: uuid
+        category:
+          $ref: "#/components/schemas/FindingCategory"
         tool:
           $ref: "#/components/schemas/ScanTool"
         tool_version:
           type: string
         rule_id:
           type: string
+          description: The tool's rule, or for dependencies the vulnerability ID (CVE or advisory)
         title:
           type: string
         description:
@@ -1913,7 +1977,10 @@ components:
           $ref: "#/components/schemas/Confidence"
         location:
           type: object
-          required: [file, start_line, start_column, end_line, end_column, snippet]
+          description: >-
+            Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or
+            manifest and `dependency`; `secrets` the lines and `secret`.
+          required: [file]
           properties:
             file:
               type: string
@@ -1933,6 +2000,28 @@ components:
             snippet:
               type: string
               description: Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed.
+            dependency:
+              type: object
+              required: [package, installed_version, ecosystem]
+              properties:
+                package:
+                  type: string
+                installed_version:
+                  type: string
+                fixed_version:
+                  type: string
+                  description: Versions that fix it, comma-separated; absent when there is none yet
+                ecosystem:
+                  type: string
+                  example: npm
+            secret:
+              type: object
+              description: The secret itself is never stored (SEC-42)
+              required: [type]
+              properties:
+                type:
+                  type: string
+                  example: AWS Access Key ID
         created_at:
           type: string
           format: date-time

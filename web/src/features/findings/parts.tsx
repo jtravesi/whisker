@@ -51,19 +51,14 @@ export function SeverityCounts({ counts }: { counts: OpenFindings }) {
  */
 export function CodePanel({ location }: { location: Finding["location"] }) {
   const lines = snippetLines(location);
+  const { start_line: first = 0, end_line: last = 0 } = location;
   if (lines.length === 0) {
     return <p className={s.noCode}>The tool reported no code for this finding.</p>;
   }
   return (
     <pre className={s.code}>
       {lines.map(({ n, text }) => (
-        <div
-          key={n}
-          className={cx(
-            s.codeLine,
-            n >= location.start_line && n <= location.end_line && s.codeHit,
-          )}
-        >
+        <div key={n} className={cx(s.codeLine, n >= first && n <= last && s.codeHit)}>
           <span aria-hidden="true" className={s.lineNo}>
             {n}
           </span>

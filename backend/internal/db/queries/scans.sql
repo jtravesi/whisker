@@ -121,6 +121,7 @@ SELECT EXISTS (
 UPDATE scan_jobs SET status = @status, fail_reason = sqlc.narg(fail_reason), findings = sqlc.narg(findings),
     files_scanned = sqlc.narg(files_scanned), files_skipped = sqlc.narg(files_skipped),
     files_errored = sqlc.narg(files_errored),
+    manifests = sqlc.narg(manifests), database_updated_at = sqlc.narg(database_updated_at),
     started_at = NULL, finished_at = sqlc.arg(now)::timestamptz
 WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
 
@@ -141,3 +142,14 @@ FROM (
 ) f
 WHERE s.id = @id AND s.status = 'running'
   AND NOT EXISTS (SELECT 1 FROM scan_jobs WHERE scan_id = @id AND status IN ('queued', 'running'));
+
+-- The vulnerability database dependency scans can use (F-005).
+-- name: SetVulnerabilityDB :exec
+INSERT INTO vulnerability_db (updated_at) VALUES (@updated_at)
+ON CONFLICT (singleton) DO UPDATE SET updated_at = EXCLUDED.updated_at;
+
+-- name: ClearVulnerabilityDB :exec
+DELETE FROM vulnerability_db;
+
+-- name: GetVulnerabilityDB :one
+SELECT updated_at FROM vulnerability_db;

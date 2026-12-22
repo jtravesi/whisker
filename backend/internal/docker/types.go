@@ -11,6 +11,7 @@ package docker
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -77,6 +78,15 @@ func TrivyDBVersion(t time.Time) (string, bool) {
 
 // IsTrivyDBVersion reports whether name is a database version directory.
 func IsTrivyDBVersion(name string) bool { return trivyDBRE.MatchString(name) }
+
+// TrivyDBTime is the publication time in a database version's name.
+func TrivyDBTime(name string) (time.Time, bool) {
+	if !IsTrivyDBVersion(name) {
+		return time.Time{}, false
+	}
+	n, err := strconv.ParseInt(name[len(trivyDBPrefix):], 10, 64)
+	return time.Unix(n, 0).UTC(), err == nil
+}
 
 // TmpfsOptions are the mount options of a job's tmpfs of size bytes: the
 // proxy accepts exactly these.

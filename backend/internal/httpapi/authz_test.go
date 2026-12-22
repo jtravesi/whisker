@@ -128,6 +128,7 @@ func TestPoliciesFromSpec(t *testing.T) {
 		"POST /api/v1/auth/login":  {public: true},
 		"POST /api/v1/auth/logout": {restricted: true},
 		"GET /api/v1/auth/me":      {restricted: true},
+		"GET /api/v1/scan-tools":   {},
 	}
 	for k, w := range want {
 		if got[k] != w {

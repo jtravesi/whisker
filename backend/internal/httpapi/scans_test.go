@@ -20,9 +20,10 @@ import (
 // fakeScans implements ScanService for HTTP tests and records the last
 // launch request.
 type fakeScans struct {
-	mu   sync.Mutex
-	err  error // returned by every method when set
-	last scans.Launch
+	tools []scans.ToolInfo
+	mu    sync.Mutex
+	err   error // returned by every method when set
+	last  scans.Launch
 }
 
 func cannedScan(projectID uuid.UUID) scans.Scan {
@@ -38,6 +39,8 @@ func cannedScan(projectID uuid.UUID) scans.Scan {
 		},
 	}
 }
+
+func (f *fakeScans) Tools(context.Context) ([]scans.ToolInfo, error) { return f.tools, f.err }
 
 func (f *fakeScans) Launch(_ context.Context, _ auth.Principal, projectID uuid.UUID, l scans.Launch, _ auth.RequestMeta) (scans.Scan, error) {
 	f.mu.Lock()
@@ -148,5 +151,32 @@ func TestScanShapes(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &s) != nil || s.Status != ScanStatusCancelled ||
 		s.CancelledBy == nil || s.CancelledBy.Username != "lsanz" || s.FailReason != nil {
 		t.Fatalf("cancel: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestListScanTools(t *testing.T) {
+	w := newProjectWorld(t)
+	at := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
+	w.fs.tools = []scans.ToolInfo{{Name: "opengrep"}, {Name: "trivy-sca", DatabaseUpdatedAt: &at}}
+	get := func() []ScanToolInfo {
+		t.Helper()
+		rec := serve(w.h, http.MethodGet, "/api/v1/scan-tools", "", w.as("viewer")...)
+		var list ScanToolList
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return list.Tools
+	}
+	got := get()
+	if len(got) != 2 || got[0].Tool != Opengrep || !got[0].Available || got[0].DatabaseUpdatedAt != nil || !got[1].Available ||
+		got[1].Reason != nil || !got[1].DatabaseUpdatedAt.Equal(at) {
+		t.Fatalf("got %+v", got)
+	}
+	w.fs.tools = []scans.ToolInfo{{Name: "trivy-sca", DatabaseMissing: true}}
+	if got := get(); got[0].Available || got[0].Reason == nil || *got[0].Reason != DatabaseMissing {
+		t.Fatalf("got %+v", got)
+	}
+	if rec := serve(w.h, http.MethodGet, "/api/v1/scan-tools", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("without a session: %d", rec.Code)
 	}
 }

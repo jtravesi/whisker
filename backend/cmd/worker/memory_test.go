@@ -13,6 +13,10 @@ func TestCheckMemory(t *testing.T) {
 		j.Opengrep.MaxOutputBytes = outMiB << 20
 		return j
 	}
+	trivy := func(j config.Jobs, outMiB int) config.Jobs {
+		j.Trivy.MaxOutputBytes = outMiB << 20
+		return j
+	}
 	file := func(s string) func(string) ([]byte, error) {
 		return func(p string) ([]byte, error) {
 			if p != cgroupMemoryMax {
@@ -32,6 +36,7 @@ func TestCheckMemory(t *testing.T) {
 		{"compose defaults", jobs(2, 32), file("805306368\n"), true},
 		{"at the limit", jobs(2, 32), file("335544320\n"), true},
 		{"over the limit", jobs(16, 64), file("805306368\n"), false},
+		{"trivy over the limit", trivy(jobs(2, 32), 64), file("335544320\n"), false},
 		{"no limit", jobs(16, 64), file("max\n"), true},
 		{"no cgroup v2", jobs(16, 64), missing, true},
 	} {

@@ -380,6 +380,10 @@ func TestJobsDefaults(t *testing.T) {
 			Image: "whisker-opengrep:local", Timeout: 30 * time.Minute, MemoryBytes: 2048 << 20, NanoCPUs: 2e9,
 			MaxOutputBytes: 32 << 20, FileTimeout: 30 * time.Second, MaxFileBytes: 1 << 20,
 		},
+		Trivy: Trivy{
+			Image: "whisker-trivy:local", Timeout: 15 * time.Minute, MemoryBytes: 2048 << 20, NanoCPUs: 2e9,
+			MaxOutputBytes: 32 << 20, DBVolume: "whisker_trivy-db", DBDir: "/var/lib/whisker/trivy-db",
+		},
 	}
 	if j != want {
 		t.Fatalf("got %+v", j)
@@ -403,6 +407,13 @@ func TestJobsInvalid(t *testing.T) {
 		"OPENGREP_MAX_OUTPUT_MB": "65",
 		"OPENGREP_FILE_TIMEOUT":  "11m",
 		"OPENGREP_MAX_FILE_KB":   "8",
+		"TRIVY_IMAGE":            "bad image",
+		"TRIVY_TIMEOUT":          "10s",
+		"TRIVY_MEMORY_MB":        "100",
+		"TRIVY_CPUS":             "9",
+		"TRIVY_MAX_OUTPUT_MB":    "65",
+		"TRIVY_DB_VOLUME":        "whisker_uploads",
+		"TRIVY_DB_DIR":           "db/dir",
 	}
 	for key, val := range cases {
 		_, err := LoadJobs(env(map[string]string{key: val}))

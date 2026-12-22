@@ -10,7 +10,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -31,6 +33,8 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/logging"
 	"github.com/jtravesi/whisker/backend/internal/opengrep"
 	"github.com/jtravesi/whisker/backend/internal/scans"
+	"github.com/jtravesi/whisker/backend/internal/trivy"
+	"github.com/jtravesi/whisker/backend/internal/trivydb"
 	"github.com/jtravesi/whisker/backend/internal/uploads"
 )
 
@@ -39,6 +43,8 @@ const (
 	uploadPurgeInterval  = time.Hour
 	storageSweepInterval = 10 * time.Minute
 	dockerSweepTimeout   = 5 * time.Minute
+	// How soon a scan can use a new vulnerability database.
+	databaseCheckInterval = time.Minute
 )
 
 func main() {
@@ -106,12 +112,21 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 	if err != nil {
 		return err
 	}
-	// The tools the api offers (cmd/api lists the same ones).
-	scheduler, err := scans.NewScheduler(pool, runner, []scans.Tool{opengrepTool}, scans.SchedulerConfig{Concurrency: jobsCfg.ScanConcurrency}, logger)
+	tv := jobsCfg.Trivy
+	trivyTools, err := trivy.New(trivy.Config{
+		Image: tv.Image, Timeout: tv.Timeout, MemoryBytes: tv.MemoryBytes, NanoCPUs: tv.NanoCPUs,
+		MaxOutputBytes: tv.MaxOutputBytes, DBVolume: tv.DBVolume,
+		Database: func() (trivydb.Version, error) { return trivydb.Current(tv.DBDir) },
+	}, logger)
 	if err != nil {
 		return err
 	}
-	checkDocker(ctx, client, []string{jobsCfg.Extract.Image, og.Image}, logger)
+	// The tools the api offers (cmd/api lists the same ones).
+	scheduler, err := scans.NewScheduler(pool, runner, []scans.Tool{opengrepTool, trivyTools.SCA, trivyTools.Secrets}, scans.SchedulerConfig{Concurrency: jobsCfg.ScanConcurrency}, logger)
+	if err != nil {
+		return err
+	}
+	checkDocker(ctx, client, []string{jobsCfg.Extract.Image, og.Image, tv.Image}, logger)
 
 	logger.Info("worker ready", "db", cfg.DB, "jobs", jobsCfg)
 	var wg sync.WaitGroup
@@ -139,6 +154,13 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 			sweepStorage(ctx, uploadSvc, logger)
 		})
 	})
+	wg.Go(func() {
+		runEvery(ctx, databaseCheckInterval, func(ctx context.Context) {
+			if err := publishDatabase(ctx, sqlc.New(pool), tv.DBDir); err != nil && ctx.Err() == nil {
+				logger.Error("check the vulnerability database", "error", err)
+			}
+		})
+	})
 	wg.Wait()
 	logger.Info("shutting down")
 	return nil
@@ -152,7 +174,7 @@ const cgroupMemoryMax = "/sys/fs/cgroup/memory.max"
 // once: each holds up to its output cap while it is parsed (the bytes read,
 // buffer growth and the decoded values).
 func memoryNeed(j config.Jobs) int64 {
-	return 64<<20 + int64(j.ScanConcurrency)*4*int64(j.Opengrep.MaxOutputBytes)
+	return 64<<20 + int64(j.ScanConcurrency)*4*int64(max(j.Opengrep.MaxOutputBytes, j.Trivy.MaxOutputBytes))
 }
 
 // checkMemory refuses settings the worker's own memory limit cannot hold,
@@ -169,7 +191,7 @@ func checkMemory(j config.Jobs, read func(string) ([]byte, error)) error {
 	}
 	if need := memoryNeed(j); need > limit {
 		return fmt.Errorf("the worker's memory limit (%d MiB) is below what %d tool jobs may need while their output is parsed (%d MiB): "+
-			"raise it in docker-compose.yml or lower SCAN_CONCURRENCY or OPENGREP_MAX_OUTPUT_MB", limit>>20, j.ScanConcurrency, need>>20)
+			"raise it in docker-compose.yml or lower SCAN_CONCURRENCY, OPENGREP_MAX_OUTPUT_MB or TRIVY_MAX_OUTPUT_MB", limit>>20, j.ScanConcurrency, need>>20)
 	}
 	return nil
 }
@@ -185,6 +207,19 @@ func runEvery(ctx context.Context, every time.Duration, job func(context.Context
 		case <-ticker.C:
 		}
 	}
+}
+
+// publishDatabase records the date of the vulnerability database on the
+// worker's volume, for the api, which has no access to it (F-005).
+func publishDatabase(ctx context.Context, q *sqlc.Queries, dir string) error {
+	v, err := trivydb.Current(dir)
+	switch {
+	case errors.Is(err, trivydb.ErrNone) || errors.Is(err, fs.ErrNotExist):
+		return q.ClearVulnerabilityDB(ctx)
+	case err != nil:
+		return err
+	}
+	return q.SetVulnerabilityDB(ctx, v.UpdatedAt)
 }
 
 func purgeSessions(ctx context.Context, q *sqlc.Queries, idle time.Duration, logger *slog.Logger) {

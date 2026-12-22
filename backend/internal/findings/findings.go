@@ -56,6 +56,8 @@ func Rating(score float64) Severity {
 type Score struct {
 	Vector string
 	Score  float64
+	// Estimated: the source did not publish this version (F-013).
+	Estimated bool
 }
 
 // OWASP is an OWASP Top 10:2025 category.
@@ -68,6 +70,7 @@ type OWASP struct {
 type Finding struct {
 	ID          uuid.UUID
 	ScanID      uuid.UUID
+	Category    string
 	Tool        string
 	ToolVersion string
 	RuleID      string
@@ -80,13 +83,21 @@ type Finding struct {
 	Severity    Severity
 	Confidence  string
 	File        string
-	StartLine   int
-	StartCol    int
-	EndLine     int
-	EndCol      int
-	// Snippet is code from the scanned project: plain text (SEC-16).
-	Snippet   string
-	CreatedAt time.Time
+	// Lines are nil for dependencies; columns and Snippet for all but
+	// code. Snippet is code from the scanned project: plain text (SEC-16).
+	StartLine, StartCol, EndLine, EndCol *int32
+	Snippet                              *string
+	Dependency                           *Dependency
+	// SecretType is set for secrets, whose value is never stored.
+	SecretType *string
+	CreatedAt  time.Time
+}
+
+// Dependency is the vulnerable package of a dependency finding.
+type Dependency struct {
+	Package, InstalledVersion, Ecosystem string
+	// FixedVersion is nil when no version fixes it.
+	FixedVersion *string
 }
 
 // Service implements the findings API.
@@ -183,12 +194,17 @@ func fromRow(r sqlc.Finding, by31 bool) Finding {
 		cwe[i] = int(c)
 	}
 	f := Finding{
-		ID: r.ID, ScanID: r.ScanID, Tool: r.Tool, ToolVersion: r.ToolVersion, RuleID: r.RuleID,
+		ID: r.ID, ScanID: r.ScanID, Category: r.Category, Tool: r.Tool, ToolVersion: r.ToolVersion, RuleID: r.RuleID,
 		Title: r.Title, Description: r.Description, CWE: cwe, Confidence: r.Confidence,
-		CVSS31: Score{Vector: r.Cvss31Vector, Score: r.Cvss31Score},
-		CVSS40: Score{Vector: r.Cvss40Vector, Score: r.Cvss40Score},
-		File:   r.FilePath, StartLine: int(r.StartLine), StartCol: int(r.StartCol),
-		EndLine: int(r.EndLine), EndCol: int(r.EndCol), Snippet: r.Snippet, CreatedAt: r.CreatedAt,
+		CVSS31: Score{Vector: r.Cvss31Vector, Score: r.Cvss31Score, Estimated: r.Cvss31Estimated},
+		CVSS40: Score{Vector: r.Cvss40Vector, Score: r.Cvss40Score, Estimated: r.Cvss40Estimated},
+		File:   r.FilePath, StartLine: r.StartLine, StartCol: r.StartCol,
+		EndLine: r.EndLine, EndCol: r.EndCol, Snippet: r.Snippet, SecretType: r.SecretType, CreatedAt: r.CreatedAt,
+	}
+	if r.Package != nil && r.InstalledVersion != nil && r.Ecosystem != nil {
+		f.Dependency = &Dependency{
+			Package: *r.Package, InstalledVersion: *r.InstalledVersion, Ecosystem: *r.Ecosystem, FixedVersion: r.FixedVersion,
+		}
 	}
 	if by31 {
 		f.Severity = Rating(f.CVSS31.Score)

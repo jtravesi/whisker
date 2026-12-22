@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -19,9 +21,14 @@ const (
 	MaxCWEs        = 16
 	MaxFilePath    = 1024
 	MaxSnippet     = 4096
+	MaxPackage     = 256
+	MaxVersion     = 128
+	MaxFixed       = 512
+	MaxSecretType  = 128
 )
 
 var (
+	ecosystem   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	owaspID     = regexp.MustCompile(`^A(0[1-9]|10):2025$`)
 	confidences = []string{"high", "medium", "low"}
 )
@@ -35,6 +42,9 @@ func CheckOutcome(out Outcome) error {
 				return fmt.Errorf("file count %d out of range", n)
 			}
 		}
+	}
+	if m := out.Manifests; m != nil && (*m < 0 || *m > math.MaxInt32) {
+		return fmt.Errorf("manifest count %d out of range", *m)
 	}
 	for i, f := range out.Findings {
 		if err := checkFinding(f); err != nil {
@@ -84,11 +94,48 @@ func checkFinding(f Finding) error {
 		return errors.New("bad CVSS vector")
 	case !score(f.CVSS31Score) || !score(f.CVSS40Score):
 		return errors.New("CVSS score out of range")
-	case f.StartLine < 1 || f.StartCol < 1 || f.EndLine < f.StartLine || f.EndCol < 1 ||
-		f.EndLine > math.MaxInt32 || f.StartCol > math.MaxInt32 || f.EndCol > math.MaxInt32:
-		return errors.New("bad location")
+	}
+	// Each category has its own location and nothing of the others.
+	lines := f.StartLine >= 1 && f.EndLine >= f.StartLine && f.EndLine <= math.MaxInt32
+	noCode := f.StartCol == 0 && f.EndCol == 0 && f.Snippet == ""
+	switch f.Category {
+	case CategorySAST:
+		if !lines || f.StartCol < 1 || f.EndCol < 1 || f.StartCol > math.MaxInt32 || f.EndCol > math.MaxInt32 ||
+			f.Dependency != nil || f.SecretType != "" {
+			return errors.New("bad code location")
+		}
+	case CategorySCA:
+		d := f.Dependency
+		if d == nil || !noCode || f.StartLine != 0 || f.EndLine != 0 || f.SecretType != "" || !ecosystem.MatchString(d.Ecosystem) {
+			return errors.New("bad dependency location")
+		}
+		return errors.Join(
+			text("package", d.Package, 1, MaxPackage),
+			text("installed version", d.InstalledVersion, 1, MaxVersion),
+			text("fixed version", d.FixedVersion, 0, MaxFixed),
+		)
+	case CategorySecrets:
+		if !lines || !noCode || f.Dependency != nil {
+			return errors.New("bad secret location")
+		}
+		return text("secret type", f.SecretType, 1, MaxSecretType)
+	default:
+		return errors.New("bad category")
 	}
 	return nil
+}
+
+// CleanPath reports whether p, from a tool's output, is a clean path
+// relative to the code root, inside it and with no control characters
+// (F-004: other results are dropped).
+func CleanPath(p string) bool {
+	if p == "" || len(p) > MaxFilePath || !utf8.ValidString(p) ||
+		path.IsAbs(p) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return false
+	}
+	// The extractor refuses such names too (F-003): they cannot hide a
+	// file from the scan, only make its path misleading.
+	return !strings.ContainsFunc(p, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) })
 }
 
 func score(s float64) bool { return s >= 0 && s <= 10 && !math.IsNaN(s) }

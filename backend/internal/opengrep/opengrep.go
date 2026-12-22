@@ -13,11 +13,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"path"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/jtravesi/whisker/backend/internal/jobs"
@@ -41,11 +39,11 @@ const (
 	maxStderr = 64 << 10
 )
 
-// excluded are folders of third-party or generated code that are never
-// scanned. Ignore files in the uploaded code (.semgrepignore, .gitignore)
+// Excluded are folders of third-party or generated code that no tool
+// scans. Ignore files in the uploaded code (.semgrepignore, .gitignore)
 // and nosem comments are not honoured: the uploaded code does not decide
 // what is scanned or reported.
-var excluded = []string{".git", "node_modules", "bower_components", "vendor", ".venv", "venv", "site-packages"}
+var Excluded = []string{".git", "node_modules", "bower_components", "vendor", ".venv", "venv", "site-packages"}
 
 // Config holds the job's image and limits.
 type Config struct {
@@ -93,7 +91,7 @@ func (t *Tool) Name() string { return Name }
 func (t *Tool) Timeout() time.Duration { return t.cfg.Timeout }
 
 // Spec implements scans.Tool.
-func (t *Tool) Spec(job scans.ToolJob) jobs.Spec {
+func (t *Tool) Spec(job scans.ToolJob) (jobs.Spec, error) {
 	cpus := max(t.cfg.NanoCPUs/1e9, 1)
 	// A rule on one file stops at three quarters of the job's memory,
 	// shared between the --jobs processes, so a pathological file fails
@@ -116,7 +114,7 @@ func (t *Tool) Spec(job scans.ToolJob) jobs.Spec {
 		"--max-lines-per-finding", strconv.Itoa(MaxSnippetLines),
 		"--jobs", strconv.FormatInt(cpus, 10),
 	}
-	for _, e := range excluded {
+	for _, e := range Excluded {
 		cmd = append(cmd, "--exclude", e)
 	}
 	cmd = append(cmd, scans.CodePath)
@@ -131,7 +129,7 @@ func (t *Tool) Spec(job scans.ToolJob) jobs.Spec {
 		MaxStdout:   t.cfg.MaxOutputBytes,
 		MaxStderr:   maxStderr,
 		LogMaxBytes: LogMaxBytes(t.cfg.MaxOutputBytes),
-	}
+	}, nil
 }
 
 // stderrLogBytes is the room left in the log for Opengrep's stderr, which
@@ -257,7 +255,7 @@ func (t *Tool) finding(r result) (scans.Finding, string) {
 		return scans.Finding{}, "bad position"
 	}
 	return scans.Finding{
-		ToolVersion: Version, RuleID: rule.ID, Title: rule.Title, Description: rule.Description,
+		Category: scans.CategorySAST, ToolVersion: Version, RuleID: rule.ID, Title: rule.Title, Description: rule.Description,
 		CWE: append([]int(nil), rule.CWE...), OWASP: rule.OWASP, Confidence: rule.Confidence,
 		CVSS31Vector: rule.CVSS31.Vector, CVSS31Score: rule.CVSS31.Score,
 		CVSS40Vector: rule.CVSS40.Vector, CVSS40Score: rule.CVSS40.Score,
@@ -268,24 +266,10 @@ func (t *Tool) finding(r result) (scans.Finding, string) {
 	}, ""
 }
 
-// relPath returns p relative to the code root, if p is a clean path inside
-// it with no control characters (F-004: results whose path is absolute,
-// contains ".." or lies outside the code root are dropped).
+// relPath returns p relative to the code root, if it is a clean path in it.
 func relPath(p string) (string, bool) {
 	rel, ok := strings.CutPrefix(p, scans.CodePath+"/")
-	if !ok || rel == "" || len(rel) > scans.MaxFilePath || !utf8.ValidString(rel) ||
-		path.IsAbs(rel) || path.Clean(rel) != rel || rel == "." || rel == ".." ||
-		strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") || strings.HasSuffix(rel, "/..") {
-		return "", false
-	}
-	for _, r := range rel {
-		// The extractor refuses such names too (F-003): they cannot hide
-		// a file from the scan, only make its path misleading.
-		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
-			return "", false
-		}
-	}
-	return rel, true
+	return rel, ok && scans.CleanPath(rel)
 }
 
 // Snippet caps code from the scanned project to MaxSnippetLines lines and

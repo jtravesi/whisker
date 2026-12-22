@@ -20,7 +20,8 @@ go generate ./...
 
 status=0
 for f in internal/httpapi/api.gen.go internal/db/sqlc \
-  internal/opengrep/rules.gen.json internal/taxonomy/owasp-top10-2025.gen.json; do
+  internal/opengrep/rules.gen.json internal/taxonomy/owasp-top10-2025.gen.json \
+  internal/trivy/secrets.gen.json; do
   if ! diff -r "$repo/backend/$f" "$tmp/backend/$f" >/dev/null; then
     echo "out of date: backend/$f (run 'make gen' and commit the result)" >&2
     status=1

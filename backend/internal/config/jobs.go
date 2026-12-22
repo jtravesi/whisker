@@ -22,6 +22,20 @@ type Jobs struct {
 	// ScanConcurrency bounds the scan tool jobs running at once (F-004).
 	ScanConcurrency int
 	Opengrep        Opengrep
+	Trivy           Trivy
+}
+
+// Trivy holds the image and limits of both Trivy jobs (F-005, F-006).
+type Trivy struct {
+	Image          string
+	Timeout        time.Duration
+	MemoryBytes    int64
+	NanoCPUs       int64
+	MaxOutputBytes int
+	// DBVolume is the vulnerability database volume, as the daemon names
+	// it; DBDir is where the worker has it mounted, read-only.
+	DBVolume string
+	DBDir    string
 }
 
 // Opengrep holds the Opengrep job's image and limits (F-004).
@@ -73,9 +87,18 @@ func LoadJobs(getenv func(string) string) (Jobs, error) {
 			MaxOutputBytes: number("OPENGREP_MAX_OUTPUT_MB", 32, 1, 64) * mib,
 			MaxFileBytes:   int64(number("OPENGREP_MAX_FILE_KB", 1024, 16, 102400)) * 1024,
 		},
+		Trivy: Trivy{
+			Image:          get("TRIVY_IMAGE", "whisker-trivy:local"),
+			MemoryBytes:    int64(number("TRIVY_MEMORY_MB", 2048, 256, 8192)) * mib,
+			NanoCPUs:       int64(number("TRIVY_CPUS", 2, 1, 4)) * 1e9,
+			MaxOutputBytes: number("TRIVY_MAX_OUTPUT_MB", 32, 1, 64) * mib,
+			DBVolume:       get("TRIVY_DB_VOLUME", "whisker_trivy-db"),
+			DBDir:          get("TRIVY_DB_DIR", "/var/lib/whisker/trivy-db"),
+		},
 	}
 	j.Opengrep.Timeout = duration(get, &errs, "OPENGREP_TIMEOUT", "30m", time.Minute, 6*time.Hour)
 	j.Opengrep.FileTimeout = duration(get, &errs, "OPENGREP_FILE_TIMEOUT", "30s", time.Second, 10*time.Minute)
+	j.Trivy.Timeout = duration(get, &errs, "TRIVY_TIMEOUT", "15m", time.Minute, 6*time.Hour)
 	d, err := time.ParseDuration(get("EXTRACT_TIMEOUT", "10m"))
 	if err != nil || d < time.Second || d > 2*time.Hour {
 		errs = append(errs, errors.New("EXTRACT_TIMEOUT must be a duration between 1s and 2h"))
@@ -92,6 +115,15 @@ func LoadJobs(getenv func(string) string) (Jobs, error) {
 	}
 	if !validImageRef(j.Opengrep.Image) {
 		errs = append(errs, errors.New("OPENGREP_IMAGE must be an image reference"))
+	}
+	if !validImageRef(j.Trivy.Image) {
+		errs = append(errs, errors.New("TRIVY_IMAGE must be an image reference"))
+	}
+	if !validVolumeName(j.Trivy.DBVolume) || j.Trivy.DBVolume == j.UploadsVolume {
+		errs = append(errs, errors.New("TRIVY_DB_VOLUME must be a Docker volume name, other than the uploads volume"))
+	}
+	if !strings.HasPrefix(j.Trivy.DBDir, "/") {
+		errs = append(errs, errors.New("TRIVY_DB_DIR must be an absolute path"))
 	}
 	if len(errs) > 0 {
 		return Jobs{}, errors.Join(errs...)
@@ -117,6 +149,12 @@ func (j Jobs) LogValue() slog.Value {
 		slog.Int("opengrep_max_output_bytes", j.Opengrep.MaxOutputBytes),
 		slog.Duration("opengrep_file_timeout", j.Opengrep.FileTimeout),
 		slog.Int64("opengrep_max_file_bytes", j.Opengrep.MaxFileBytes),
+		slog.String("trivy_image", j.Trivy.Image),
+		slog.Duration("trivy_timeout", j.Trivy.Timeout),
+		slog.Int64("trivy_memory_bytes", j.Trivy.MemoryBytes),
+		slog.Int64("trivy_nano_cpus", j.Trivy.NanoCPUs),
+		slog.Int("trivy_max_output_bytes", j.Trivy.MaxOutputBytes),
+		slog.String("trivy_db_volume", j.Trivy.DBVolume),
 	)
 }
 
