@@ -63,6 +63,11 @@
   --color-overlay: rgba(4,6,10,.62);
   --color-table-head: #131922;
   --color-nav-fg: #B7C0CC;
+  --color-code-bg: #0B0F14;
+  --color-code-highlight-bg: #2A2410;
+  --color-code-highlight-border: #F2C94C;
+  --color-code-line-number: #8590A0;
+  --color-chart-track: #1E252F;
   --severity-critical-dot: #FF5C7A;
   --severity-critical-bg: #3A1621;
   --severity-critical-fg: #FF9AAE;
@@ -78,6 +83,9 @@
   --severity-info-dot: #8B96A5;
   --severity-info-bg: #1C222B;
   --severity-info-fg: #C2CAD5;
+  --severity-none-dot: #8B96A5;
+  --severity-none-bg: #1C222B;
+  --severity-none-fg: #C2CAD5;
   --status-open-bg: #1A2230;
   --status-open-fg: #B7C0CC;
   --status-confirmed-bg: #1D2A1F;
@@ -132,6 +140,11 @@
   --color-overlay: rgba(19,21,42,.42);
   --color-table-head: #F4F4FA;
   --color-nav-fg: #3B3F5C;
+  --color-code-bg: #F4F5FA;
+  --color-code-highlight-bg: #FFF6D6;
+  --color-code-highlight-border: #C99A00;
+  --color-code-line-number: #5C607A;
+  --color-chart-track: #E6E7F2;
   --severity-critical-dot: #D9294B;
   --severity-critical-bg: #FDE4E9;
   --severity-critical-fg: #A3122F;
@@ -147,10 +160,17 @@
   --severity-info-dot: #6B7280;
   --severity-info-bg: #EEF1F5;
   --severity-info-fg: #4B5563;
+  --severity-none-dot: #6B7280;
+  --severity-none-bg: #EEF1F5;
+  --severity-none-fg: #4B5563;
   --status-open-bg: #EEF1F5;
   --status-open-fg: #4B5563;
   --status-confirmed-bg: #DDF4E4;
   --status-confirmed-fg: #17643A;
+  --status-false-positive-bg: #F8E6E6;
+  --status-false-positive-fg: #8A2D2D;
   --status-accepted-risk-bg: #EEE7FB;
   --status-accepted-risk-fg: #5B3A9E;
+  --status-fixed-bg: #D9F1F4;
+  --status-fixed-fg: #0B5F6A;
 }
