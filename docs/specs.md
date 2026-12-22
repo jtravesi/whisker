@@ -351,6 +351,50 @@ A **finding** is what one tool reported in one scan. A **vulnerability** is the 
 
 **Out of scope for this item:** filters and search (next 0.2 item); manual merging or splitting; matching between different tools, because the 0.2 tools do not report the same issues: code with HTTP is correlation (F-009, 0.5) and ZAP with Nuclei arrives with Nuclei (0.6).
 
+#### Acceptance criteria (0.2): filters and search
+They work on vulnerabilities, in a project's Findings tab and on a new **Findings** page in the sidebar that covers every project the caller can see.
+
+**Filters**
+- Each filter takes one value, and a vulnerability must match all of them. They compare what the list shows for it:
+
+| Filter | Matches |
+|---|---|
+| Severity | its severity in the project's CVSS version, None included |
+| CVSS | its score in that version: 9.0–10, 7.0–8.9, 4.0–6.9 or 0.1–3.9 |
+| Status | one status, all of them, or the default: `open` and `confirmed` |
+| Category, Tool | its category (SAST, SCA, Secrets) and the tool that found it |
+| CWE | any of its CWE IDs |
+| OWASP | its Top 10:2025 category |
+| Scan | the scan found it |
+| New in latest scan | it is new, as defined above |
+
+- Choosing a scan shows every status, as it does today, unless the user has also chosen one.
+- The lists offer only what exists: the tools, categories and statuses of the installed version (DAST arrives with 0.3, the other statuses with triage), and the CWE IDs of the vulnerabilities the caller can see on that page.
+
+**Search**
+- One box finds text in the title, the file path, the rule ID, the package and any of its CVE or advisory IDs. It ignores case, matches any part of the text, and treats every character literally (`%` and `_` too). At most 200 characters.
+- It does not search code snippets or descriptions.
+- It combines with the filters.
+
+**Results**
+- Most severe first, 50 per page. Changing a filter or the search goes back to the first page.
+- Above the table, a summary counts the vulnerabilities of each severity, None included. It follows the search and every filter except Severity, so it shows what the other severities hold.
+- With no match, the page says so and offers to clear the filters.
+- The URL keeps the search, the filters and the page, so a filtered list can be reloaded or shared. The link back from a vulnerability returns to it. A value in the URL that is not valid is ignored.
+
+**Findings page (all projects)**
+- It lists the vulnerabilities of every project the caller is a member of, or of every project for an admin, with a Project column and filter. Archived projects are left out, unless the Project filter names one.
+- Each vulnerability is rated, filtered and sorted in its own project's CVSS version, which is shown next to the score when it is not the same for all the listed projects.
+- Scan numbers belong to a project, so the Scan filter needs a project chosen first. "New" refers to each project's newest finished scan.
+
+**API**
+- The list of a project's vulnerabilities takes the filters and the search, and returns the severity counts and the CWE IDs to offer. A second list covers all the projects the caller can see, with the project of each vulnerability.
+- Access is applied in the query itself: totals, counts and CWE IDs never include a project the caller cannot see (SEC-30, SEC-31). A project or scan the caller cannot see answers 404, the same as one that does not exist.
+- Filters with invalid values are refused with 400. Search text is always a query parameter, never part of the SQL. Both lists have authorisation tests with other projects' IDs (SEC-32).
+- A list with 20,000 vulnerabilities answers in under a second.
+
+**Out of scope for this item:** several values in one filter, saved filters, sorting by other columns, export (reports, 0.8), filters by verification (0.6), and the dashboard and global Scans page (last 0.2 item).
+
 ### F-012 Triage
 - Statuses: `open`, `confirmed`, `false-positive`, `accepted-risk`, `fixed`.
 - Users with triage permission change the status and add comments; CVSS can be adjusted with a mandatory justification.
