@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/jtravesi/whisker/backend/internal/docker"
@@ -27,9 +28,21 @@ const (
 	maxBackoff = time.Hour
 	// downloadTimeout bounds one download.
 	downloadTimeout = 30 * time.Minute
+	// lockFile is locked while the volume is changed: two stacks may share
+	// the volume by mistake.
+	lockFile = "lock"
+	// minFree is the free space a download needs to start: the compressed
+	// and the unpacked database, with room for growth. It stops when less
+	// than reserve is left, because PostgreSQL and the uploads usually
+	// share the disk.
+	minFree = 4 << 30
+	reserve = 1 << 30
 	// maxDiag is how much of Trivy's log a failure keeps.
 	maxDiag = 2 << 10
 )
+
+// errDiskFull: too little free space to start or go on with a download.
+var errDiskFull = errors.New("not enough free disk space for the vulnerability database")
 
 // Download fetches the latest database into cache directory dir, using tmp
 // for temporary files.
@@ -42,6 +55,10 @@ type Updater struct {
 	download Download
 	logger   *slog.Logger
 	now      func() time.Time
+	// free returns the free bytes of the volume; watch is how often it is
+	// checked during a download.
+	free  func(dir string) (uint64, error)
+	watch time.Duration
 
 	next    time.Time
 	backoff time.Duration
@@ -50,7 +67,7 @@ type Updater struct {
 // NewUpdater returns an updater for the volume mounted at dir that looks
 // for a new database every interval.
 func NewUpdater(dir string, interval time.Duration, download Download, logger *slog.Logger) *Updater {
-	return &Updater{dir: dir, interval: interval, download: download, logger: logger, now: time.Now}
+	return &Updater{dir: dir, interval: interval, download: download, logger: logger, now: time.Now, free: freeBytes, watch: time.Second}
 }
 
 // Run updates the database now and then as needed until ctx ends.
@@ -69,13 +86,23 @@ func (u *Updater) Run(ctx context.Context) {
 
 // step removes replaced versions and, when it is time, looks for a new one.
 func (u *Updater) step(ctx context.Context) {
+	unlock, err := lock(u.dir)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		u.logger.Debug("another updater is using the vulnerability database volume")
+		return
+	}
+	if err != nil {
+		u.logger.Error("lock the vulnerability database volume", "error", err)
+		return
+	}
+	defer unlock()
 	if err := u.clean(); err != nil {
 		u.logger.Error("remove old vulnerability databases", "error", err)
 	}
 	if u.now().Before(u.next) {
 		return
 	}
-	err := u.update(ctx)
+	err = u.update(ctx)
 	switch {
 	case ctx.Err() != nil:
 	case err != nil:
@@ -104,6 +131,11 @@ func (u *Updater) update(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
+	if n, err := u.free(u.dir); err != nil {
+		return err
+	} else if n < minFree {
+		return fmt.Errorf("%w: %d MiB free, %d needed", errDiskFull, n>>20, minFree>>20)
+	}
 	cache, tmp := filepath.Join(work, "cache"), filepath.Join(work, "tmp")
 	for _, d := range []string{cache, tmp} {
 		if err := os.MkdirAll(d, 0o755); err != nil { //nolint:gosec // scan jobs read it with another user
@@ -113,10 +145,54 @@ func (u *Updater) update(ctx context.Context) error {
 	u.logger.Info("downloading the vulnerability database")
 	dctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
+	dctx, stop := context.WithCancelCause(dctx)
+	defer stop(nil)
+	go u.watchDisk(dctx, stop)
 	if err := u.download(dctx, cache, tmp); err != nil {
+		if cause := context.Cause(dctx); errors.Is(cause, errDiskFull) {
+			err = cause
+		}
 		return fmt.Errorf("download: %w", err)
 	}
 	return u.publish(cache, cur)
+}
+
+// watchDisk stops a download that leaves too little free space.
+func (u *Updater) watchDisk(ctx context.Context, stop context.CancelCauseFunc) {
+	t := time.NewTicker(u.watch)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if n, err := u.free(u.dir); err == nil && n < reserve {
+				stop(errDiskFull)
+				return
+			}
+		}
+	}
+}
+
+func freeBytes(dir string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return st.Bavail * uint64(st.Bsize), nil //nolint:gosec // block sizes are positive
+}
+
+// lock takes the volume's lock without waiting. It ends with the process.
+func lock(dir string) (unlock func(), err error) {
+	f, err := os.OpenFile(filepath.Join(dir, lockFile), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // inside our own volume
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { //nolint:gosec // a descriptor fits an int
+		_ = f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
 }
 
 // publish checks the database in cache and moves it into place.

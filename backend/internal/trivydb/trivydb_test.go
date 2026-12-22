@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -64,6 +65,7 @@ func newWorld(t *testing.T) *world {
 		}
 		return nil
 	}, slog.New(slog.DiscardHandler))
+	w.free = func(string) (uint64, error) { return 100 << 30, nil }
 	w.Updater.now = func() time.Time { return w.now }
 	return w
 }
@@ -76,6 +78,9 @@ func (w *world) entries(t *testing.T) []string {
 	}
 	var out []string
 	for _, e := range es {
+		if e.Name() == lockFile {
+			continue
+		}
 		out = append(out, e.Name())
 	}
 	return out
@@ -248,6 +253,54 @@ func TestLeftoversOfAStoppedUpdaterRemoved(t *testing.T) {
 	w.step(t.Context())
 	if got := w.entries(t); !slices.Equal(got, []string{name(w.src.published)}) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestOneUpdaterAtATime(t *testing.T) {
+	w := newWorld(t)
+	unlock, err := lock(w.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(w.dir, workDir)
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.step(t.Context())
+	if _, err := os.Stat(work); err != nil || w.src.calls != 0 {
+		t.Fatalf("touched another updater's download: %v, %d downloads", err, w.src.calls)
+	}
+	unlock()
+	w.step(t.Context())
+	if _, err := Current(w.dir); err != nil {
+		t.Fatalf("not updated once free: %v", err)
+	}
+}
+
+func TestLowDisk(t *testing.T) {
+	w := newWorld(t)
+	w.free = func(string) (uint64, error) { return minFree - 1, nil }
+	if err := w.update(t.Context()); !errors.Is(err, errDiskFull) || w.src.calls != 0 {
+		t.Fatalf("started without space: %v, %d downloads", err, w.src.calls)
+	}
+	// Space runs out during the download.
+	var checks atomic.Int32
+	w.watch = time.Millisecond
+	w.free = func(string) (uint64, error) {
+		if checks.Add(1) == 1 {
+			return minFree, nil
+		}
+		return reserve - 1, nil
+	}
+	w.download = func(ctx context.Context, _, _ string) error { <-ctx.Done(); return ctx.Err() }
+	if err := w.update(t.Context()); !errors.Is(err, errDiskFull) {
+		t.Fatalf("got %v", err)
+	}
+	if got := w.entries(t); len(got) != 0 {
+		t.Fatalf("left behind: %v", got)
+	}
+	if n, err := freeBytes(w.dir); err != nil || n == 0 {
+		t.Fatalf("free space %d, %v", n, err)
 	}
 }
 
