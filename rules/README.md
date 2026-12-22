@@ -28,6 +28,16 @@ rules:
 
 The CVSS vectors are the rule's defaults for a typical exploitable case; analysts adjust them per finding during triage (F-012).
 
+### Confidence
+
+`confidence` says how likely a match of the rule is a real vulnerability rather than a false positive. It is a property of the rule's pattern, so every finding of a rule carries the same value; verification (F-015) and triage (F-012) judge individual findings later.
+
+- `high`: a match is almost always a real weakness. Either the pattern is an explicit insecure setting (TLS verification disabled, a weak cipher or ECB mode, an XML parser that resolves external entities), or the dangerous value comes from an unambiguous request source, such as PHP's `$_GET`, `$_POST` or `$_COOKIE`.
+- `medium`: the dangerous call is certain, but the rule cannot be sure the value is attacker-controlled. This covers any non-constant value reaching `eval`, a shell command or a SQL string, and request objects recognised only by their name (`req.query`, `request.args`): the name is a guess, and sinks such as `sendFile` or `redirect` also have safe uses.
+- `low`: the weakness depends on context the rule cannot see, or only matters together with another flaw. Examples: a weak hash, which matters for passwords but not for checksums; a cookie without HttpOnly, which only helps an attacker who also has an XSS.
+
+Choose the lowest level that fits. A rule that can only reach `low` should say in its message when the match matters.
+
 ## Checks
 
 - `make gen` turns the rules into the table the worker embeds (`backend/internal/opengrep/rules.gen.json`) and fails on missing or unknown metadata, a CWE outside view 1450 or in another OWASP category, an invalid CVSS vector, a duplicate ID or a rule without a test file. Commit the regenerated table with the rule.

@@ -208,7 +208,7 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
   - `vuln_class`: the kind of vulnerability (for example `sqli`, `cmdi`, `path-traversal`), used to choose a verifier in F-015;
   - `sink_type`: the kind of dangerous call (for example `sql-query`, `os-command`, `file-path`);
   - `verifier`: the planned F-015 verifier, or `none`;
-  - `confidence`: `high`, `medium` or `low`;
+  - `confidence`: `high`, `medium` or `low`, how likely a match is a real vulnerability. `high` for explicit insecure settings or values from an unambiguous request source; `medium` when the dangerous call is certain but the value may not be attacker-controlled; `low` when the weakness depends on context the rule cannot see or needs another flaw. The value belongs to the rule, so all its findings share it (criteria in `rules/README.md`);
   - default CVSS 3.1 and 4.0 vectors (F-013).
 - Every rule has tests: annotated code it must match and code it must not match. `make check` validates the rules, runs their tests, and fails on any rule with missing or invalid metadata or an invalid CVSS vector.
 - Third-party rule sets are not included. The `opengrep-rules` and `semgrep-rules` collections carry the Commons Clause, which is not compatible with an open source project.
