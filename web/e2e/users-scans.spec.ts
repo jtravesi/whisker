@@ -1,0 +1,144 @@
+import { gzipSync } from "node:zlib";
+
+import { expect, test, type Page } from "@playwright/test";
+
+import { admin, createUser, firstSignIn, newPage, shot, signIn, watchCsp } from "./helpers.ts";
+
+// Runs after users-projects.spec.ts (alphabetical order, one worker, one
+// stack). Sara uploads code to a new project and runs a real Opengrep scan:
+// the stack's worker extracts the archive and runs the tool in sandboxed
+// containers (docker-compose.e2e.yml).
+test.describe.configure({ mode: "serial", timeout: 300_000 });
+watchCsp();
+
+let sara: Page;
+
+/**
+ * A minimal ustar archive, gzipped: regular files only. Built here so no
+ * binary fixture is committed.
+ */
+function tarGz(files: Record<string, string>): Buffer {
+  const blocks: Buffer[] = [];
+  for (const [name, text] of Object.entries(files)) {
+    const data = Buffer.from(text, "utf8");
+    const h = Buffer.alloc(512);
+    const field = (value: string, offset: number, length: number) =>
+      h.write(value, offset, length, "ascii");
+    const octal = (n: number, length: number) => n.toString(8).padStart(length - 1, "0") + "\0";
+    field(name, 0, 100);
+    field(octal(0o644, 8), 100, 8);
+    field(octal(0, 8), 108, 8);
+    field(octal(0, 8), 116, 8);
+    field(octal(data.length, 12), 124, 12);
+    field(octal(Math.floor(Date.now() / 1000), 12), 136, 12);
+    field("        ", 148, 8); // checksum placeholder: spaces
+    field("0", 156, 1); // regular file
+    field("ustar\0", 257, 6);
+    field("00", 263, 2);
+    let sum = 0;
+    for (const b of h) sum += b;
+    field(sum.toString(8).padStart(6, "0") + "\0 ", 148, 8);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
+}
+
+// Each file holds one pattern of the generic rule pack (rules/generic).
+const SOURCE = tarGz({
+  "shop/src/calc.js": "function handler(req) {\n  return eval(req.body.expr);\n}\n",
+  "shop/src/files.js":
+    "const cp = require('child_process');\n" +
+    "function list(req) {\n  cp.exec('ls ' + req.query.dir);\n}\n",
+});
+
+test.beforeAll(async ({ browser }) => {
+  const adminPage = await newPage(browser);
+  await signIn(adminPage, admin.username, admin.password, admin.app);
+  await expect(adminPage).toHaveURL(/\/projects$/);
+  sara = await newPage(browser);
+  await firstSignIn(sara, "sara", await createUser(adminPage, "sara", "Sara Molina"));
+  await adminPage.context().close();
+});
+
+test("a Manager opens the Scans tab of a new project and starts a scan", async () => {
+  await sara.getByRole("button", { name: "New project" }).first().click();
+  const form = sara.getByRole("form", { name: "New project" });
+  await form.getByLabel("Name").fill("scan-demo");
+  await form.getByRole("button", { name: "Create project" }).click();
+  await expect(sara).toHaveURL(/\/projects\/scan-demo\/members$/);
+
+  await sara.getByRole("navigation", { name: "Project sections" }).getByText("Scans").click();
+  await expect(sara.getByText("No scans yet")).toBeVisible();
+  await expect(sara.getByText("Upload source code to run the first scan.")).toBeVisible();
+  await expect(sara.getByText("No uploaded code")).toBeVisible();
+  await shot(sara, "scans-empty");
+
+  await sara.getByRole("button", { name: "New scan" }).first().click();
+  await expect(sara).toHaveURL(/\/projects\/scan-demo\/scans\/new$/);
+  await expect(sara.getByText("Drop a source archive here")).toBeVisible();
+  await expect(sara.getByText(".zip, .tar.gz or .tgz · up to 500 MB")).toBeVisible();
+  await shot(sara, "scan-new");
+});
+
+test("a file that is not an archive is refused", async () => {
+  await sara.getByLabel("Source archive").setInputFiles({
+    name: "notes.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from("these are notes, not an archive\n"),
+  });
+  await expect(sara.getByRole("alert")).toHaveText(
+    "This file is not a zip or tar.gz archive. It was not uploaded. Choose a .zip, .tar.gz or .tgz file.",
+  );
+  await expect(sara.getByRole("button", { name: "Launch scan" })).toBeDisabled();
+  await shot(sara, "scan-new-refused");
+});
+
+test("an archive is uploaded, extracted and scanned with Opengrep", async () => {
+  await sara.getByLabel("Source archive").setInputFiles({
+    name: "shop-src.tar.gz",
+    mimeType: "application/gzip",
+    buffer: SOURCE,
+  });
+  // Launching is allowed while the archive is extracted; wait for Ready to
+  // check the extraction result too.
+  await expect(sara.getByText("Ready", { exact: true })).toBeVisible({ timeout: 120_000 });
+  await expect(sara.getByText(/· 2 files · \d+ (B|KB) extracted$/)).toBeVisible();
+  await expect(sara.getByText("SAST · 1 tool · shop-src.tar.gz")).toBeVisible();
+  await shot(sara, "scan-new-ready");
+
+  await sara.getByRole("button", { name: "Launch scan" }).click();
+  await expect(sara).toHaveURL(/\/projects\/scan-demo\/scans\/[0-9a-f-]{36}$/);
+  await expect(sara.getByRole("heading", { name: "Scan #1" })).toBeVisible();
+  await expect(sara.getByRole("navigation", { name: "Breadcrumb" })).toHaveText(
+    "Projects / scan-demo / Scans / #1",
+  );
+
+  const opengrep = sara.getByRole("region", { name: "Opengrep" });
+  await expect(opengrep.getByText("Done")).toBeVisible({ timeout: 240_000 });
+  await expect(opengrep.getByText("2 files scanned · 0 skipped · 0 with errors")).toBeVisible();
+  await expect(opengrep.getByText("2 findings")).toBeVisible();
+  await expect(sara.getByRole("button", { name: "Cancel scan" })).toHaveCount(0);
+  await shot(sara, "scan-done");
+});
+
+test("the Scans tab lists the scan, and a Manager deletes the uploaded code", async () => {
+  await sara.getByRole("navigation", { name: "Breadcrumb" }).getByText("Scans").click();
+  const row = sara.getByRole("row").filter({ has: sara.getByRole("link", { name: "#1" }) });
+  await expect(row.getByText("Done")).toBeVisible();
+  await expect(row.getByText("shop-src.tar.gz")).toBeVisible();
+  await expect(row.getByRole("cell").last()).toHaveText("2");
+  await expect(sara.getByText("Showing 1–1 of 1 scans · newest first")).toBeVisible();
+  await expect(sara.getByText(/^Uploaded code: 1 archive · /)).toBeVisible();
+  await shot(sara, "scans-list");
+
+  await sara.getByRole("button", { name: "Delete uploaded code…" }).click();
+  const dialog = sara.getByRole("dialog", { name: "Delete uploaded code?" });
+  await dialog.getByRole("button", { name: "Delete code" }).click();
+  await expect(sara.getByText("Deleted the code of 1 upload.")).toBeVisible();
+  await expect(sara.getByText("No uploaded code")).toBeVisible();
+
+  await row.getByRole("link", { name: "#1" }).click();
+  await expect(sara.getByText(/^The code of this scan was deleted on /)).toBeVisible();
+  await shot(sara, "scan-code-deleted");
+});

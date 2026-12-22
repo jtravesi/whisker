@@ -75,8 +75,13 @@ check-web:
 	exit $$status
 
 # Throwaway credentials are generated for each run; the stack is removed after.
+# The stack runs real scans: it needs the Opengrep image, and leaves job
+# containers and volumes (labelled with its uploads volume) to remove.
+E2E_STACK := whisker-e2e_uploads
+
 e2e: ## Browser end-to-end tests (Playwright) on a throwaway stack
 	@docker build -q --target runtime -t whisker-backend:local backend >/dev/null
+	@docker build -q --build-context rules=./rules -t whisker-opengrep:local tools/opengrep >/dev/null
 	@$(CHECK) run --rm --no-deps web-dev pnpm install --frozen-lockfile >/dev/null
 	@mkdir -p web/test-results
 	@gen() { docker run --rm --network none whisker-backend:local secrets generate-key; }; \
@@ -84,8 +89,10 @@ e2e: ## Browser end-to-end tests (Playwright) on a throwaway stack
 	status=0; \
 	$(E2E) up -d --build --wait web || status=1; \
 	if [ $$status -eq 0 ]; then $(E2E) run --rm playwright || status=1; fi; \
-	if [ $$status -ne 0 ]; then $(E2E) logs --no-color api web > web/test-results/stack.log 2>&1; fi; \
+	if [ $$status -ne 0 ]; then $(E2E) logs --no-color api worker docker-proxy web > web/test-results/stack.log 2>&1; fi; \
 	$(E2E) down --volumes --remove-orphans >/dev/null 2>&1; \
+	docker ps -aq --filter label=whisker.stack=$(E2E_STACK) | xargs -r docker rm -f >/dev/null; \
+	docker volume ls -q --filter label=whisker.stack=$(E2E_STACK) | xargs -r docker volume rm >/dev/null; \
 	if [ $$status -ne 0 ]; then echo "e2e: FAILED (see web/test-results)" >&2; else echo "e2e: OK"; fi; \
 	exit $$status
 

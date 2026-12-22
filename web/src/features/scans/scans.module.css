@@ -1,0 +1,537 @@
+/* Scan screens, rebuilt from the iteration 1d sources (ScanNew, Scans,
+   ScanDetail, ScanDialogs), 0.1 frames and states. Colours: tokens only.
+   Tables, tabs and the pager reuse features/users/admin.module.css. */
+
+/* Panels (New scan sections, launch bar, scan header) */
+.section {
+  box-sizing: border-box;
+  padding: 18px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.sectionTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.newGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .newGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.footnote {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+/* Upload panel */
+.drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 20px;
+  text-align: center;
+  border: 2px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-2);
+}
+.dropActive {
+  border-color: var(--color-accent);
+}
+.dropIcon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-hover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dropTitle {
+  font-size: 15px;
+  font-weight: 600;
+}
+.dropHint {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.uploadBox {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-2);
+}
+.uploadBoxError {
+  border-color: var(--color-danger-border);
+}
+.fileRow {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.fileIcon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.fileText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.fileName {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fileSub {
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+.smallButton {
+  height: 36px;
+  flex: none;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.progress {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--color-chart-track);
+  overflow: hidden;
+}
+.progressFill {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+  border-radius: 4px;
+}
+.extracting {
+  font-size: 13.5px;
+}
+.extractingHint {
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+
+/* Spinner arc on a track (designs: ScanNew Extracting, ScanDetail Running). */
+.spinner {
+  flex: none;
+  animation: spin 1s linear infinite;
+}
+.spinnerTrack {
+  stroke: var(--color-chart-track);
+}
+.spinnerArc {
+  stroke: var(--color-accent);
+}
+/* Running chips turn their arc icon. */
+.chipSpin svg {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Tools panel */
+.groupLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.toolOption {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  cursor: pointer;
+}
+.toolOption input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--color-accent);
+  flex: none;
+}
+.toolText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.toolName {
+  font-size: 14px;
+  font-weight: 600;
+}
+.toolKind {
+  font-weight: 400;
+  color: var(--color-muted);
+}
+.toolLine {
+  font-size: 12.5px;
+  color: var(--color-muted);
+  line-height: 1.4;
+}
+
+/* Launch bar */
+.launchBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+.launchText {
+  font-size: 13.5px;
+  color: var(--color-text-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Scans table */
+.scanLink {
+  font-weight: 600;
+}
+.statusCell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.reason {
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+.tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  font-size: 12px;
+  color: var(--color-text-2);
+}
+.input {
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  /* The end of a long file name is the telling part (design: Scans). */
+  direction: rtl;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+.person {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 13.5px;
+}
+.started {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.startedDate {
+  font-size: 13.5px;
+}
+.startedSub {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+/* Beats the shared table's left alignment (admin.module.css). */
+table th.num,
+table td.num {
+  text-align: right;
+}
+
+/* Uploaded-code bar */
+.codeBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  flex-wrap: wrap;
+}
+.codeBarText {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 13.5px;
+  color: var(--color-text-2);
+}
+
+/* Scan detail */
+.scanHead {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+.scanTitleRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.scanTitle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.scanTitle h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+.headButtons {
+  display: flex;
+  gap: 10px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(6, auto);
+  gap: 12px 28px;
+  justify-content: start;
+  margin: 0;
+}
+@media (max-width: 1100px) {
+  .facts {
+    grid-template-columns: repeat(3, auto);
+  }
+}
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.fact dt {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.fact dd {
+  margin: 0;
+  font-size: 14px;
+}
+.factMono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.toolsTitle {
+  margin: 6px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.jobs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .jobs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Tool job card */
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  min-height: 150px;
+  box-sizing: border-box;
+}
+.jobFailed {
+  border-color: var(--color-danger-border);
+}
+.jobHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.jobName {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.jobTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.jobKind {
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+.jobNote {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.jobBody {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.jobCount {
+  font-size: 22px;
+  font-weight: 700;
+}
+.jobCountUnit {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-muted);
+}
+.jobFiles {
+  font-size: 13px;
+  color: var(--color-text-2);
+}
+.jobHint {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.jobRunning {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.jobRunningText {
+  font-size: 13px;
+  color: var(--color-text-2);
+}
+.failure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.failureLabel {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-danger-fg);
+}
+/* Indeterminate bar: the server knows states, not percentages. */
+.indeterminate {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--color-chart-track);
+  overflow: hidden;
+}
+.indeterminate span {
+  position: absolute;
+  left: 28%;
+  width: 32%;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--color-accent);
+  animation: slide 1.6s ease-in-out infinite;
+}
+@keyframes slide {
+  from {
+    left: -32%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner,
+  .chipSpin svg,
+  .indeterminate span {
+    animation: none;
+  }
+}
+
+/* Dialogs */
+.dialogText {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--color-text-2);
+}
+.dialogList {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--color-text-2);
+}
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.mono {
+  font-family: var(--font-mono);
+}

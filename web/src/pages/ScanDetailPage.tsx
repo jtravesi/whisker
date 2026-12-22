@@ -1,0 +1,183 @@
+import { useState } from "react";
+import { useParams } from "react-router";
+
+import { Button, Notice } from "../components/ui.tsx";
+import { canAnalyse, formatDate } from "../features/projects/format.ts";
+import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
+import { useScan, useUpload } from "../features/scans/api.ts";
+import {
+  formatAbsolute,
+  formatDateTime,
+  formatDuration,
+  isActive,
+  MODE_LABELS,
+  REJECTIONS,
+  TOOLS,
+  type CodeUpload,
+  type Scan,
+} from "../features/scans/format.ts";
+import { JobCard, Person, StatusChip } from "../features/scans/parts.tsx";
+import { CancelScanDialog } from "../features/scans/ScanDialogs.tsx";
+import s from "../features/scans/scans.module.css";
+
+/** Scan detail and progress (design: ScanDetail, 0.1 frame and states). */
+export function ScanDetailPage() {
+  const { project, me } = useProjectContext();
+  const { scanId = "" } = useParams();
+  const scan = useScan(project.id, scanId);
+  const [cancelling, setCancelling] = useState(false);
+  const data = scan.data ?? null;
+  // The upload tells a queued job whether it waits for extraction, and a
+  // rejected scan why its archive was refused.
+  const needsUpload =
+    data !== null && (data.status === "queued" || data.fail_reason === "upload_rejected");
+  const upload = useUpload(project.id, needsUpload ? data.upload.id : null);
+
+  if (scan.isPending) return null;
+  if (!data) {
+    return (
+      <Notice tone="error" icon="alert">
+        {scan.isError
+          ? "The scan could not be loaded. Reload the page to try again."
+          : "This scan does not exist, or you do not have access to it."}
+      </Notice>
+    );
+  }
+
+  // Cancelling stops work and changes nothing else, so it is allowed on
+  // archived projects too (F-004).
+  const canCancel = isActive(data.status) && canAnalyse(project, me);
+  // undefined while the upload loads, so no job claims a reason too early.
+  const uploadData = needsUpload ? upload.data : null;
+
+  return (
+    <>
+      <div className={s.scanHead}>
+        <div className={s.scanTitleRow}>
+          <div className={s.scanTitle}>
+            <h2>Scan #{data.number}</h2>
+            <StatusChip status={data.status} />
+          </div>
+          {canCancel && (
+            <div className={s.headButtons}>
+              <Button variant="secondary" icon="stop" onClick={() => setCancelling(true)}>
+                Cancel scan
+              </Button>
+            </div>
+          )}
+        </div>
+        <Facts scan={data} />
+      </div>
+      <ScanNotice scan={data} upload={uploadData ?? null} />
+      <h2 className={s.toolsTitle}>Tools</h2>
+      <div className={s.jobs}>
+        {data.jobs.map((job) => (
+          <JobCard key={job.tool} job={job} upload={uploadData} />
+        ))}
+      </div>
+      {cancelling && (
+        <CancelScanDialog projectId={project.id} scan={data} onClose={() => setCancelling(false)} />
+      )}
+    </>
+  );
+}
+
+function Facts({ scan }: { scan: Scan }) {
+  let duration = "—";
+  if (scan.started_at && scan.finished_at) {
+    duration = formatDuration(scan.started_at, scan.finished_at);
+  } else if (scan.started_at && scan.status === "running") {
+    duration = `${formatDuration(scan.started_at, new Date().toISOString())} so far`;
+  }
+  return (
+    <dl className={s.facts}>
+      <div className={s.fact}>
+        <dt>Mode</dt>
+        <dd>{MODE_LABELS[scan.mode]}</dd>
+      </div>
+      <div className={s.fact}>
+        <dt>Input</dt>
+        <dd className={s.factMono}>{scan.upload.file_name}</dd>
+      </div>
+      <div className={s.fact}>
+        <dt>Launched by</dt>
+        <dd>
+          <Person user={scan.launched_by} />
+        </dd>
+      </div>
+      <div className={s.fact}>
+        <dt>Started</dt>
+        <dd>{scan.started_at ? formatDateTime(scan.started_at) : "—"}</dd>
+      </div>
+      <div className={s.fact}>
+        <dt>Finished</dt>
+        <dd>{scan.finished_at ? formatDateTime(scan.finished_at) : "—"}</dd>
+      </div>
+      <div className={s.fact}>
+        <dt>Duration</dt>
+        <dd>{duration}</dd>
+      </div>
+    </dl>
+  );
+}
+
+function names(list: string[]): string {
+  if (list.length <= 1) return list.join("");
+  return `${list.slice(0, -1).join(", ")} and ${list.at(-1) ?? ""}`;
+}
+
+/** Scan-level states (design: ScanDetail, Scan level states). */
+function ScanNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }) {
+  // A rejected archive's files are deleted as part of the rejection.
+  const codeDeleted = scan.upload.files_deleted_at && scan.fail_reason !== "upload_rejected" && (
+    <Notice tone="info" icon="archive">
+      The code of this scan was deleted on {formatDate(scan.upload.files_deleted_at)}. Findings are
+      kept.
+    </Notice>
+  );
+  return (
+    <>
+      <StateNotice scan={scan} upload={upload} />
+      {codeDeleted}
+    </>
+  );
+}
+
+function StateNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }) {
+  if (scan.status === "failed" && scan.fail_reason === "upload_rejected") {
+    const reason = upload?.reject_reason;
+    return (
+      <Notice tone="error" icon="alert">
+        <strong>Upload rejected{reason ? `: ${REJECTIONS[reason].label}` : ""}.</strong>{" "}
+        {reason ? `${REJECTIONS[reason].detail} ` : ""}No tool ran.
+      </Notice>
+    );
+  }
+  if (scan.status === "failed") {
+    const failed = scan.jobs.filter((j) => j.status === "failed").map((j) => TOOLS[j.tool].name);
+    const done = scan.jobs.filter((j) => j.status === "done").map((j) => TOOLS[j.tool].name);
+    const total = scan.jobs.length;
+    return (
+      <Notice tone="warning" icon="alert">
+        <strong>
+          {failed.length} of {total} {total === 1 ? "tool" : "tools"} failed.
+        </strong>{" "}
+        {done.length > 0 &&
+          `Findings from ${names(done)} ${done.length === 1 ? "is" : "are"} kept. `}
+        {`${names(failed)} found nothing because it did not finish.`}
+      </Notice>
+    );
+  }
+  if (scan.status === "cancelled") {
+    return (
+      <Notice tone="info" icon="ban">
+        <strong>
+          Cancelled{scan.cancelled_by ? ` by ${scan.cancelled_by.username}` : ""}
+          {scan.finished_at ? ` on ${formatAbsolute(scan.finished_at)}` : ""}.
+        </strong>{" "}
+        Findings from tools that already finished are kept.
+      </Notice>
+    );
+  }
+  return null;
+}

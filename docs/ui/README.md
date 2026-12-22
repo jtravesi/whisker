@@ -155,8 +155,21 @@ The handoff names the triage status tokens `status-open`, `status-confirmed`...;
 
 Notes for implementation, from comparing the 0.1 frames with what 0.1 stores:
 - Code snippets hold only the lines the tool matched (start to end line), not the surrounding lines the design shows. The code panel shows the stored lines, numbered from the start line, all highlighted.
-- The uploaded-code bar shows the number of archives, their total size and the retention days. The API does not return those as a summary yet; adding it is part of implementing the Scans tab.
+- The uploaded-code bar shows the number of archives, their total size and the retention days, from `GET /projects/{id}/code`, which also gives New scan the archive size limit for its drop zone and its "Refused before sending" check.
 - Tool names, versions and rule IDs in the designs are illustrative (e.g. "Opengrep 1.9.2", `js.express.sqli.string-concat`); the app shows what the finding carries.
+
+Implementation notes for the 0.1 scan screens (New scan, Scans, Scan detail, scan dialogs):
+- The project tabs are **Scans**, **Members** and **Settings** until Findings exists; Members stays the landing tab until then. New scan and a scan's detail page have no tabs and no header buttons, as in their 0.1 frames. The header's New scan button shows on the tabs, for Analysts and above on active projects.
+- A scan's URL holds its id (`/projects/<name>/scans/<id>`), not its number: the API looks scans up by id. The breadcrumb shows the number ("Scans / #13").
+- New scan offers the tools the API accepts (the `ScanTool` enum): Opengrep in 0.1. Trivy and the others appear with their versions. A tool's line under its name is the design's for that tool.
+- Users are shown by username, with initials from it: scans return a user reference without the display name (as "Created … by", iteration 1c).
+- The design draws the Unsafe paths rejection only; the other reasons follow its pattern: "Rejected: Too large. The extracted content is over the size limit. Nothing was kept.", "Too many files … more files than the limit allows", "Unsupported or corrupt archive … corrupt, encrypted, or not a zip or tar.gz file". On the scan page the same reason ends "No tool ran."
+- Server refusals of an upload use the "Refused before sending" box with "not uploaded": not an archive, over the limit, the server busy or out of space (these two with Retry upload), archived project, file name not accepted. A refusal without Retry offers "Choose another file" in the file row, as the Rejected state does.
+- A job card's skipped-files hint says "over the file size limit" instead of "over 1 MB": the limit is configurable (`OPENGREP_MAX_FILE_KB`).
+- The one-tool-failed notice names the tools: "1 of 1 tool failed. Opengrep found nothing because it did not finish." The result notice after deleting code says "in use by a queued or running scan": queued scans keep their code too.
+- Running chips, spinners and the job card's indeterminate bar animate; they stay still with `prefers-reduced-motion`.
+- Screens poll while something is in progress: the Scans list every 5 s while a listed scan is queued or running, a scan every 3 s until it finishes, an upload every 2 s while it is being extracted.
+- The global Scans and Findings pages (sidebar) are not in 0.1: the API has no cross-project lists yet.
 
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.

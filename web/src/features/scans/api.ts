@@ -1,0 +1,88 @@
+// Queries for the scan screens. The server only knows states, so screens
+// poll while something is in progress and stop once it has finished
+// (F-003, F-004). The API is the authority on access (SEC-30/31).
+
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { api } from "../../api/client.ts";
+import { isActive, PAGE_SIZE, type CodeUpload, type ProjectCode, type Scan } from "./format.ts";
+
+/** Prefix of every scan query: invalidating it refreshes them all. */
+export const SCANS_KEY = ["scans"] as const;
+
+const LIST_POLL_MS = 5000;
+const SCAN_POLL_MS = 3000;
+const UPLOAD_POLL_MS = 2000;
+
+export function useScans(projectId: string, page: number) {
+  return useQuery({
+    queryKey: [...SCANS_KEY, projectId, "list", page],
+    queryFn: async (): Promise<{ scans: Scan[]; total: number }> => {
+      const { data, response } = await api.GET("/api/v1/projects/{projectId}/scans", {
+        params: { path: { projectId }, query: { limit: PAGE_SIZE, offset: page * PAGE_SIZE } },
+      });
+      if (!data) throw new Error(`GET scans failed: ${response.status}`);
+      return data;
+    },
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) =>
+      q.state.data?.scans.some((s) => isActive(s.status)) ? LIST_POLL_MS : false,
+  });
+}
+
+/** A scan of the project, or null when it does not exist (or is not visible). */
+export function useScan(projectId: string, scanId: string) {
+  return useQuery({
+    queryKey: [...SCANS_KEY, projectId, "scan", scanId],
+    queryFn: async (): Promise<Scan | null> => {
+      const { data, response } = await api.GET("/api/v1/projects/{projectId}/scans/{scanId}", {
+        params: { path: { projectId, scanId } },
+      });
+      // 400: the id in the URL is not a UUID.
+      if (response.status === 404 || response.status === 400) return null;
+      if (!data) throw new Error(`GET scan failed: ${response.status}`);
+      return data;
+    },
+    refetchInterval: (q) => (q.state.data && isActive(q.state.data.status) ? SCAN_POLL_MS : false),
+  });
+}
+
+/** An upload, polled while the worker has not finished extracting it. */
+export function useUpload(projectId: string, uploadId: string | null) {
+  return useQuery({
+    queryKey: [...SCANS_KEY, projectId, "upload", uploadId],
+    queryFn: async (): Promise<CodeUpload | null> => {
+      const { data, response } = await api.GET("/api/v1/projects/{projectId}/uploads/{uploadId}", {
+        params: { path: { projectId, uploadId: uploadId ?? "" } },
+      });
+      if (response.status === 404) return null;
+      if (!data) throw new Error(`GET upload failed: ${response.status}`);
+      return data;
+    },
+    enabled: uploadId !== null,
+    refetchInterval: (q) => {
+      const status = q.state.data?.status;
+      return status === "uploaded" || status === "extracting" ? UPLOAD_POLL_MS : false;
+    },
+  });
+}
+
+export function useProjectCode(projectId: string, enabled = true) {
+  return useQuery({
+    queryKey: [...SCANS_KEY, projectId, "code"],
+    queryFn: async (): Promise<ProjectCode> => {
+      const { data, response } = await api.GET("/api/v1/projects/{projectId}/code", {
+        params: { path: { projectId } },
+      });
+      if (!data) throw new Error(`GET code failed: ${response.status}`);
+      return data;
+    },
+    enabled,
+  });
+}
+
+/** Refreshes every scan query of a project after a change. */
+export function useRefreshScans(projectId: string) {
+  const qc = useQueryClient();
+  return () => qc.invalidateQueries({ queryKey: [...SCANS_KEY, projectId] });
+}

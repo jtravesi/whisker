@@ -73,12 +73,12 @@ describe("ProjectMembersPage", () => {
         "page",
       ),
     );
-    // Findings and Scans arrive with later features: no placeholder tabs.
+    // Findings arrives with its feature: no placeholder tab.
     expect(
       within(tabs)
         .getAllByRole("link")
         .map((l) => l.textContent),
-    ).toEqual(["Members", "Settings"]);
+    ).toEqual(["Scans", "Members", "Settings"]);
     const c = await rowOf("Chris Park");
     expect(c.getByText("Disabled")).toBeTruthy();
     expect(c.getByText("cpark")).toBeTruthy();

@@ -121,7 +121,8 @@ type Config struct {
 	MaxArchiveBytes int64
 	MaxConcurrent   int
 	// CodeRetention: the code a scan used is deleted this long after the
-	// scan finishes (F-003, SEC-43). Only the worker uses it.
+	// scan finishes (F-003, SEC-43). The worker deletes it; the api reports
+	// it (CodeSummary).
 	CodeRetention time.Duration
 }
 
@@ -468,6 +469,33 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 		return Upload{}, err
 	}
 	return fromRow(r.CodeUpload, r.UploadedByUsername), nil
+}
+
+// CodeSummary is the project's stored code and the upload limits.
+type CodeSummary struct {
+	// Archives uploads whose files are still stored.
+	Archives int64
+	// Bytes their total archive size.
+	Bytes           int64
+	RetentionDays   int
+	MaxArchiveBytes int64
+}
+
+// CodeSummary reports how much code the project keeps. Viewers may read it,
+// on archived projects too.
+func (s *Service) CodeSummary(ctx context.Context, p auth.Principal, projectID uuid.UUID) (CodeSummary, error) {
+	q := sqlc.New(s.pool)
+	if err := s.viewer(ctx, q, p, projectID); err != nil {
+		return CodeSummary{}, err
+	}
+	r, err := q.StoredCodeSummary(ctx, projectID)
+	if err != nil {
+		return CodeSummary{}, err
+	}
+	return CodeSummary{
+		Archives: r.Archives, Bytes: r.Bytes,
+		RetentionDays: int(s.codeRetention / (24 * time.Hour)), MaxArchiveBytes: s.maxBytes,
+	}, nil
 }
 
 // DeletedCode is what DeleteProjectCode did.

@@ -53,6 +53,14 @@ export function canManage(
   return me.global_role === "admin" || p.my_role === "manager" || p.my_role === "admin";
 }
 
+/** Analysts and above upload code, launch and cancel scans, and triage (F-001). */
+export function canAnalyse(
+  p: Pick<Project, "my_role">,
+  me: { global_role: "admin" | "user" },
+): boolean {
+  return canManage(p, me) || p.my_role === "analyst";
+}
+
 export function isArchived(p: Pick<Project, "archived_at">): boolean {
   return Boolean(p.archived_at);
 }

@@ -1,12 +1,21 @@
 import { useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useOutletContext, useParams } from "react-router";
+import {
+  Link,
+  NavLink,
+  Outlet,
+  useMatch,
+  useNavigate,
+  useOutletContext,
+  useParams,
+} from "react-router";
 
 import { Icon } from "../../components/icons.tsx";
 import { Button, Chip, Notice } from "../../components/ui.tsx";
 import type { CurrentUser } from "../../session/session.ts";
 import a from "../users/admin.module.css";
 import { useProjectByName } from "./api.ts";
-import { canManage, isArchived, type Project } from "./format.ts";
+import { useScan } from "../scans/api.ts";
+import { canAnalyse, canManage, isArchived, type Project } from "./format.ts";
 import { ProjectDialogs, type ProjectDialogState } from "./ProjectDialogs.tsx";
 import { RoleChip } from "./parts.tsx";
 import s from "./projects.module.css";
@@ -21,18 +30,37 @@ export function useProjectContext(): ProjectContext {
   return useOutletContext<ProjectContext>();
 }
 
+type Page =
+  | { kind: "tab"; tab: "Scans" | "Members" | "Settings" }
+  | { kind: "newScan" }
+  | { kind: "scan"; scanId: string };
+
+/** Which project page the URL shows (routes.tsx). */
+function usePage(): Page {
+  const scan = useMatch("/projects/:name/scans/:scanId");
+  const scans = useMatch("/projects/:name/scans");
+  const settings = useMatch("/projects/:name/settings");
+  const scanId = scan?.params.scanId;
+  if (scanId === "new") return { kind: "newScan" };
+  if (scanId) return { kind: "scan", scanId };
+  if (scans) return { kind: "tab", tab: "Scans" };
+  if (settings) return { kind: "tab", tab: "Settings" };
+  return { kind: "tab", tab: "Members" };
+}
+
 /**
- * Project page (design: ProjectPage): breadcrumb, header with the caller's
- * role, the section tabs, and the archived notice on every tab. Findings and
- * Scans tabs arrive with those features; Members is the landing tab until
- * then.
+ * Project page (designs: ProjectPage, Scans, ScanNew, ScanDetail):
+ * breadcrumb, header with the caller's role and New scan, the section tabs,
+ * and the archived notice on every page. New scan and a scan's detail have
+ * no tabs. The Findings tab arrives with its feature; Members is the landing
+ * tab until then.
  */
 export function ProjectLayout({ me }: { me: CurrentUser }) {
   const { name = "" } = useParams();
-  const { pathname } = useLocation();
+  const page = usePage();
   const project = useProjectByName(name);
+  const navigate = useNavigate();
   const [dialog, setDialog] = useState<ProjectDialogState>(null);
-  const tab = pathname.endsWith("/settings") ? "Settings" : "Members";
 
   if (project.isPending) return null;
   const p = project.data;
@@ -53,6 +81,7 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
 
   const base = `/projects/${p.name}`;
   const tabClass = a.tab ?? "";
+  const newScan = page.kind === "tab" && canAnalyse(p, me) && !isArchived(p);
   return (
     <>
       <div className={s.head}>
@@ -62,7 +91,7 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
             <Link to={base} className={s.mono}>
               {p.name}
             </Link>{" "}
-            / {tab}
+            / <Crumb page={page} base={base} projectId={p.id} />
           </nav>
           <div className={s.titleRow}>
             <h1 className={s.title}>{p.name}</h1>
@@ -71,15 +100,25 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
             <RoleChip role={p.my_role} />
           </div>
         </div>
+        {newScan && (
+          <Button icon="plus" onClick={() => void navigate(`${base}/scans/new`)}>
+            New scan
+          </Button>
+        )}
       </div>
-      <nav className={a.tabs} aria-label="Project sections">
-        <NavLink to={`${base}/members`} className={tabClass}>
-          Members
-        </NavLink>
-        <NavLink to={`${base}/settings`} className={tabClass}>
-          Settings
-        </NavLink>
-      </nav>
+      {page.kind === "tab" && (
+        <nav className={a.tabs} aria-label="Project sections">
+          <NavLink to={`${base}/scans`} end className={tabClass}>
+            Scans
+          </NavLink>
+          <NavLink to={`${base}/members`} className={tabClass}>
+            Members
+          </NavLink>
+          <NavLink to={`${base}/settings`} className={tabClass}>
+            Settings
+          </NavLink>
+        </nav>
+      )}
       {isArchived(p) && (
         <div role="status" className={s.archivedBar}>
           <span className={s.archivedText}>
@@ -102,4 +141,27 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
       <ProjectDialogs project={p} state={dialog} onChange={setDialog} />
     </>
   );
+}
+
+/** The last breadcrumb parts: "Scans", "Scans / #13", "New scan"… */
+function Crumb({ page, base, projectId }: { page: Page; base: string; projectId: string }) {
+  switch (page.kind) {
+    case "tab":
+      return <>{page.tab}</>;
+    case "newScan":
+      return <>New scan</>;
+    case "scan":
+      return (
+        <>
+          <Link to={`${base}/scans`}>Scans</Link> /{" "}
+          <ScanNumber projectId={projectId} id={page.scanId} />
+        </>
+      );
+  }
+}
+
+/** Shares the detail page's query, so it adds no request. */
+function ScanNumber({ projectId, id }: { projectId: string; id: string }) {
+  const scan = useScan(projectId, id);
+  return <>{scan.data ? `#${scan.data.number}` : ""}</>;
 }
