@@ -218,12 +218,14 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 	for reason, n := range dropped {
 		log.WarnContext(ctx, "opengrep results dropped", "reason", reason, "count", n)
 	}
-	return scans.Outcome{Findings: findings, Files: files(out)}, nil
+	counts, unanalysed := files(out)
+	return scans.Outcome{Findings: findings, Files: counts, Unanalysed: unanalysed}, nil
 }
 
 // files counts the scanned files, the files that had errors and the other
-// skipped files (too large, excluded...).
-func files(out output) *scans.Files {
+// skipped files (too large, excluded...). It also lists the last two
+// kinds, relative to the code root.
+func files(out output) (*scans.Files, []string) {
 	errored := map[string]bool{}
 	for _, e := range out.Errors {
 		if e.Path != nil && *e.Path != "" {
@@ -236,8 +238,16 @@ func files(out output) *scans.Files {
 			skipped[s.Path] = true
 		}
 	}
+	var unanalysed []string
+	for _, set := range []map[string]bool{errored, skipped} {
+		for p := range set {
+			if rel, ok := relPath(p); ok {
+				unanalysed = append(unanalysed, rel)
+			}
+		}
+	}
 	clamp := func(n int) int { return min(n, math.MaxInt32) }
-	return &scans.Files{Scanned: clamp(len(out.Paths.Scanned)), Skipped: clamp(len(skipped)), Errored: clamp(len(errored))}
+	return &scans.Files{Scanned: clamp(len(out.Paths.Scanned)), Skipped: clamp(len(skipped)), Errored: clamp(len(errored))}, unanalysed
 }
 
 // finding normalises one result, or says why it is dropped.

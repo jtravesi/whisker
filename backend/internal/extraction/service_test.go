@@ -294,7 +294,7 @@ func TestClaimSkipsAndLease(t *testing.T) {
 func TestProcessReady(t *testing.T) {
 	f := newFixture(t)
 	id := f.upload(time.Minute)
-	res := &archive.Result{Files: 238, Dirs: 47, Bytes: 2_102_808, Skipped: archive.Skipped{Symlinks: 2, Hardlinks: 1, Special: 3}}
+	res := &archive.Result{Files: 238, Dirs: 47, Bytes: 2_102_808, Skipped: archive.Skipped{Symlinks: 2, Hardlinks: 1, Special: 3}, Root: "shop-1.2"}
 	f.returns(jobs.Result{Output: docker.Output{
 		Stdout: output(t, Output{Status: StatusReady, Result: res}),
 		Stderr: []byte(`{"msg":"archive extracted"}`),
@@ -305,7 +305,7 @@ func TestProcessReady(t *testing.T) {
 	if r.Status != "ready" || r.RejectReason != nil || r.FilesDeletedAt != nil || r.ExtractStartedAt != nil ||
 		r.ExtractedAt == nil || !r.ExtractedAt.Equal(f.clock) ||
 		*r.ExtractedFiles != 238 || *r.ExtractedBytes != 2_102_808 ||
-		*r.SkippedSymlinks != 2 || *r.SkippedHardlinks != 1 || *r.SkippedSpecial != 3 {
+		*r.SkippedSymlinks != 2 || *r.SkippedHardlinks != 1 || *r.SkippedSpecial != 3 || r.RootDir == nil || *r.RootDir != "shop-1.2" {
 		t.Fatalf("row: %+v", r)
 	}
 	vol := docker.CodeVolumeName(id)
@@ -638,6 +638,7 @@ func TestParseOutput(t *testing.T) {
 	good := map[string]string{
 		"ready":    `{"status":"ready","result":{"files":2,"dirs":1,"bytes":10,"skipped":{"symlinks":1,"hardlinks":0,"special":0}}}` + "\n",
 		"rejected": `{"status":"rejected","reason":"unsafe_paths"}` + "\n",
+		"root":     `{"status":"ready","result":{"files":1,"dirs":0,"bytes":1,"skipped":{"symlinks":0,"hardlinks":0,"special":0},"root":"shop-1.2"}}` + "\n",
 	}
 	for name, in := range good {
 		if _, err := ParseOutput([]byte(in), limits); err != nil {
@@ -660,6 +661,11 @@ func TestParseOutput(t *testing.T) {
 		"trailing brace":  `{"status":"rejected","reason":"too_large"}}`,
 		"two lines":       "noise\n" + `{"status":"rejected","reason":"too_large"}`,
 		"no newline":      `{"status":"rejected","reason":"too_large"}`,
+		"root path":       `{"status":"ready","result":{"files":1,"dirs":0,"bytes":1,"skipped":{"symlinks":0,"hardlinks":0,"special":0},"root":"a/b"}}`,
+		"root parent":     `{"status":"ready","result":{"files":1,"dirs":0,"bytes":1,"skipped":{"symlinks":0,"hardlinks":0,"special":0},"root":".."}}`,
+		"root control":    `{"status":"ready","result":{"files":1,"dirs":0,"bytes":1,"skipped":{"symlinks":0,"hardlinks":0,"special":0},"root":"a\u0007"}}`,
+		"root bidi":       `{"status":"ready","result":{"files":1,"dirs":0,"bytes":1,"skipped":{"symlinks":0,"hardlinks":0,"special":0},"root":"a\u202e"}}`,
+		"root too long":   strings.Replace(`{"status":"ready","result":{"files":1,"dirs":0,"bytes":1,"skipped":{"symlinks":0,"hardlinks":0,"special":0},"root":"ROOT"}}`, "ROOT", strings.Repeat("a", 256), 1),
 		"carriage return": `{"status":"rejected",` + "\r" + `"reason":"too_large"}`,
 	}
 	for name, in := range bad {

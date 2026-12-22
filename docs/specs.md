@@ -323,7 +323,7 @@ A **finding** is what one tool reported in one scan. A **vulnerability** is the 
 - When everything in an archive is inside one top-level folder, that folder is not part of the file's path in the fingerprint: `shop-main/src/a.js` and `shop-1.2/src/a.js` are the same file.
 - A secret's fingerprint never uses its value, not even hashed (SEC-41, SEC-42).
 - Fingerprints carry the version of the method that made them, so a later method can recompute them without losing triage.
-- Known limits, documented for users: a renamed file, edited code or an upgrade to another vulnerable version gives a new vulnerability; removing one of several identical matches in a file can move the triage of the next one to its place; a secret replaced by another of the same kind in the same place stays the same vulnerability.
+- Known limits, documented for users: a renamed file, edited code or an upgrade to another vulnerable version gives a new vulnerability; removing one of several identical matches in a file can move the triage of the next one to its place; a secret replaced by another of the same kind in the same place stays the same vulnerability; a lockfile Trivy cannot read looks the same as a deleted one, so its vulnerabilities become `fixed` until a scan reads it again.
 
 **What a vulnerability shows**
 - Its data comes from the newest scan that found it. Title, description, severity and CVSS are those of its finding with the highest score in the project's CVSS version; CWE IDs are those of all its findings.
@@ -336,7 +336,7 @@ A **finding** is what one tool reported in one scan. A **vulnerability** is the 
 - A `fixed` vulnerability that a newer scan finds again goes back to the status it had before, or to `open` if a person had marked it fixed.
 - `false-positive` and `accepted-risk` stay as they are, found or not. A dependency in one of them goes back to `open` when a scan finds a CVE or advisory it did not have, so a new one is never hidden by an old decision.
 - Automatic changes are recorded in the vulnerability's history with the scan that caused them, not a user.
-- The status follows scan numbers, not finishing order: an older scan that finishes later only adds its occurrences.
+- Results arrive in scan order: a project's scans take turns per tool, so a tool does not start on a scan while an older scan of the project is still waiting for it or running it. Different projects never wait for each other.
 - A vulnerability is **new** when the newest finished scan is the first that found it. Nothing is marked new in a project's first finished scan.
 
 **Where it shows**
@@ -346,7 +346,7 @@ A **finding** is what one tool reported in one scan. A **vulnerability** is the 
 
 **Data and API**
 - Findings are grouped in the same transaction that stores them: a cancelled job creates or changes no vulnerability.
-- Findings stored by 0.1 are grouped when upgrading, in scan order and with the same rules. The top-level folder of their archives was not recorded, so it stays in their paths.
+- Findings stored by 0.1 are grouped when upgrading, in scan order and with the same rules. The top-level folder of their archives was not recorded, so it stays in their paths. Nor were the files a tool skipped or failed on, so a 0.1 scan with any fixes nothing: the next scan settles it.
 - List a project's vulnerabilities and get one with its occurrences, for `viewer` and above. A vulnerability of another project answers 404 (SEC-31, SEC-32).
 
 **Out of scope for this item:** filters and search (next 0.2 item); manual merging or splitting; matching between different tools, because the 0.2 tools do not report the same issues: code with HTTP is correlation (F-009, 0.5) and ZAP with Nuclei arrives with Nuclei (0.6).

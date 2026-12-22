@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/jtravesi/whisker/backend/internal/archive"
 )
@@ -66,6 +68,9 @@ func ParseOutput(stdout []byte, lim archive.Limits) (Output, error) {
 			r.Skipped.Special < 0 || r.Skipped.Special > maxEntries {
 			return Output{}, errors.New("job result: counts out of range")
 		}
+		if r.Root != "" && !validRoot(r.Root) {
+			return Output{}, errors.New("job result: bad top-level folder")
+		}
 	case StatusRejected:
 		if out.Result != nil || !knownReasons[out.Reason] {
 			return Output{}, errors.New("job result: invalid rejection")
@@ -74,4 +79,9 @@ func ParseOutput(stdout []byte, lim archive.Limits) (Output, error) {
 		return Output{}, errors.New("job result: unknown status")
 	}
 	return out, nil
+}
+
+// validRoot reports whether s can be the name of one folder.
+func validRoot(s string) bool {
+	return len(s) <= 255 && utf8.ValidString(s) && s != "." && s != ".." && !strings.Contains(s, "/") && !archive.UnsafeText(s)
 }

@@ -7,12 +7,12 @@ INSERT INTO findings (
     project_id, scan_id, scan_job_id, tool, tool_version, category, rule_id, title, description, cwe, owasp,
     confidence, cvss31_vector, cvss31_score, cvss31_estimated, cvss40_vector, cvss40_score, cvss40_estimated,
     file_path, start_line, start_col, end_line, end_col, snippet,
-    package, installed_version, fixed_version, ecosystem, secret_type, created_at
+    package, installed_version, fixed_version, ecosystem, secret_type, fingerprint, created_at
 ) VALUES (
     @project_id, @scan_id, @scan_job_id, @tool, @tool_version, @category, @rule_id, @title, @description, @cwe, @owasp,
     @confidence, @cvss31_vector, @cvss31_score, @cvss31_estimated, @cvss40_vector, @cvss40_score, @cvss40_estimated,
     @file_path, @start_line, @start_col, @end_line, @end_col, @snippet,
-    @package, @installed_version, @fixed_version, @ecosystem, @secret_type, @created_at
+    @package, @installed_version, @fixed_version, @ecosystem, @secret_type, @fingerprint, @created_at
 );
 
 -- The CVSS version the project displays (F-002 setting).

@@ -4,6 +4,9 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- Scans of the same project take turns: a tool starts on a scan once it has finished the project's older ones. Scans of different projects still run at the same time.
+
 ## [0.1.0] - 2026-12-22
 
 First release. whisker scans the source code of a web application and shows every finding in one place. Scans of running applications (DAST) are not included yet: they start in 0.3 of the [roadmap](docs/roadmap.md).

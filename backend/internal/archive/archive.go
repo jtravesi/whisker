@@ -119,6 +119,9 @@ type Result struct {
 	Dirs    int     `json:"dirs"`
 	Bytes   int64   `json:"bytes"`
 	Skipped Skipped `json:"skipped"`
+	// Root is the only top-level folder, when everything created is inside
+	// it (F-011). Empty otherwise, or when its name is not clean UTF-8.
+	Root string `json:"root,omitempty"`
 }
 
 // Modes of what Extract creates.
@@ -151,6 +154,9 @@ func Extract(ctx context.Context, r io.ReaderAt, size int64, format Format, dest
 		}
 		return Result{}, err
 	}
+	if !x.manyRoots && utf8.ValidString(x.root) && !UnsafeText(x.root) {
+		x.res.Root = x.root
+	}
 	return x.res, nil
 }
 
@@ -179,6 +185,23 @@ type extractor struct {
 	names   *nameSet
 	entries int
 	res     Result
+	// root is the top-level folder of what was created so far; manyRoots
+	// is set once something is outside it.
+	root      string
+	manyRoots bool
+}
+
+// created records the top-level folder of a new file or directory. macOS
+// adds __MACOSX, with metadata only, beside the folder it compresses.
+func (x *extractor) created(name string, isDir bool) {
+	top, _, nested := strings.Cut(name, "/")
+	switch {
+	case top == "__MACOSX":
+	case !nested && !isDir, x.root != "" && x.root != top:
+		x.manyRoots = true
+	default:
+		x.root = top
+	}
 }
 
 // entry counts one more entry and checks the context: it runs once per
@@ -202,6 +225,7 @@ func (x *extractor) mkdir(name string) error {
 		return fmt.Errorf("create directory: %w", err)
 	}
 	x.res.Dirs++
+	x.created(name, true)
 	return nil
 }
 
@@ -236,6 +260,7 @@ func (x *extractor) writeFile(name string, src io.Reader) error {
 		return fmt.Errorf("close file: %w", closeErr)
 	}
 	x.res.Files++
+	x.created(name, false)
 	return nil
 }
 
