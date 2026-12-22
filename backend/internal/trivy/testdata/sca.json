@@ -9,7 +9,7 @@
   "ArtifactType": "filesystem",
   "Results": [
     {
-      "Target": "apps/shop/package-lock.json",
+      "Target": "src/apps/shop/package-lock.json",
       "Class": "lang-pkgs",
       "Type": "npm",
       "Vulnerabilities": [
@@ -422,7 +422,7 @@
       ]
     },
     {
-      "Target": "go.mod",
+      "Target": "src/go.mod",
       "Class": "lang-pkgs",
       "Type": "gomod",
       "Vulnerabilities": [

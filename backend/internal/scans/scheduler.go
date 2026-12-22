@@ -30,7 +30,8 @@ const (
 	findingTimeout = 5 * time.Millisecond
 	// maxLoggedStderr bounds the tool's stderr relayed to the worker log.
 	maxLoggedStderr = 4 << 10
-	// CodePath is where tools find the extracted code, read-only.
+	// CodePath is where tools find the extracted code, read-only, unless
+	// they need it elsewhere.
 	CodePath = "/src"
 )
 
@@ -49,7 +50,8 @@ type ToolJob struct {
 	ProjectID uuid.UUID
 	UploadID  uuid.UUID
 	Tool      string
-	// CodeVolume holds the extracted code; mount it at CodePath. Every
+	// CodeVolume holds the extracted code; mount it at CodePath, or
+	// elsewhere if the tool needs it. Every
 	// mount of a tool job is made read-only.
 	CodeVolume string
 	// StartedAt is the claim's token: outcomes are recorded only while

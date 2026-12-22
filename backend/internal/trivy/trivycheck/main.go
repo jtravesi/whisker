@@ -62,19 +62,32 @@ func awsKey() string { return "AKIA" + "Q3EGRZ7XN5TBVWKP" }
 
 const neighbour = "neighbour-hunter2"
 
+// lockfile is a package-lock.json with one dependency.
+func lockfile(name, version string, dev bool) string {
+	kind := "dependencies"
+	if dev {
+		kind = "devDependencies"
+	}
+	return fmt.Sprintf(`{"name":"app","version":"1.0.0","lockfileVersion":3,"packages":{
+		"":{"name":"app","version":"1.0.0",%q:{%q:%q}},"node_modules/%s":{"version":%q,"dev":%t}}}`, kind, name, version, name, version, dev)
+}
+
 func prepare(dir string) error {
 	secret := "const id = '" + awsKey() + "'\n"
 	files := map[string]string{
-		"shop/package-lock.json": `{"name":"shop","version":"1.0.0","lockfileVersion":3,"packages":{
-			"":{"name":"shop","version":"1.0.0","dependencies":{"lodash":"4.17.15"}},"node_modules/lodash":{"version":"4.17.15"}}}`,
-		"clean/package-lock.json": `{"name":"clean","version":"1.0.0","lockfileVersion":3,"packages":{
-			"":{"name":"clean","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}},"node_modules/left-pad":{"version":"1.3.0"}}}`,
-		"shop/node_modules/x/package-lock.json": `{"name":"x","version":"1.0.0","lockfileVersion":3,"packages":{
-			"":{"name":"x","version":"1.0.0","dependencies":{"lodash":"4.17.15"}},"node_modules/lodash":{"version":"4.17.15"}}}`,
-		"config/aws.js":          "// first line\nconst id = '" + awsKey() + "'; password = '" + neighbour + "'\n",
-		"config/inline.js":       "const id = '" + awsKey() + "' // trivy:ignore:aws-access-key-id\n",
-		"tests/example/setup.js": secret,
-		"docs/README.md":         secret,
+		"shop/package-lock.json":                lockfile("lodash", "4.17.15", false),
+		"clean/package-lock.json":               lockfile("left-pad", "1.3.0", false),
+		"tooling/package-lock.json":             lockfile("lodash", "4.17.15", true),
+		"dev/package-lock.json":                 lockfile("lodash", "4.17.15", false),
+		"shop/node_modules/x/package-lock.json": lockfile("lodash", "4.17.15", false),
+		"config/aws.js":                         "// first line\nconst id = '" + awsKey() + "'; password = '" + neighbour + "'\n",
+		"config/inline.js":                      "const id = '" + awsKey() + "' // trivy:ignore:aws-access-key-id\n",
+		"tests/example/setup.js":                secret,
+		"docs/README.md":                        secret,
+		// Trivy would skip these at the root of what it scans.
+		"dev/a.js":               secret,
+		"proc/a.js":              secret,
+		"sys/a.js":               secret,
 		"vendor/lib.js":          secret,
 		"shop/node_modules/a.js": secret,
 		// None of these may change what is scanned.
@@ -186,11 +199,19 @@ func verify(dir string) error {
 	if err != nil {
 		return err
 	}
-	if len(sca.Findings) != 1 || *sca.Manifests != 2 || sca.DatabaseUpdatedAt == nil || !sca.DatabaseUpdatedAt.Equal(published) {
-		return fmt.Errorf("dependencies: want 1 finding in 2 lockfiles, got %d in %d: %+v", len(sca.Findings), *sca.Manifests, sca.Findings)
+	if *sca.Manifests != 4 || sca.DatabaseUpdatedAt == nil || !sca.DatabaseUpdatedAt.Equal(published) {
+		return fmt.Errorf("dependencies: want 4 lockfiles, got %d (database %v)", *sca.Manifests, sca.DatabaseUpdatedAt)
 	}
-	if f := sca.Findings[0]; f.RuleID != "CVE-2020-8203" || f.File != "shop/package-lock.json" || f.Dependency.FixedVersion != "4.17.19" || !f.CVSS40Estimated {
-		return fmt.Errorf("dependencies: got %+v, %+v", f, *f.Dependency)
+	var files []string
+	for _, f := range sca.Findings {
+		if f.RuleID != "CVE-2020-8203" || f.Dependency.FixedVersion != "4.17.19" || f.CVSS31Estimated || !f.CVSS40Estimated {
+			return fmt.Errorf("dependencies: got %+v, %+v", f, *f.Dependency)
+		}
+		files = append(files, f.File)
+	}
+	slices.Sort(files)
+	if want := []string{"dev/package-lock.json", "shop/package-lock.json", "tooling/package-lock.json"}; !slices.Equal(files, want) {
+		return fmt.Errorf("dependencies: got findings in %q, want %q", files, want)
 	}
 	secrets, err := outcome(trivy.Secrets)
 	if err != nil {
@@ -203,7 +224,8 @@ func verify(dir string) error {
 	slices.Sort(got)
 	want := []string{
 		"config/aws.js:2 aws-access-key-id", "config/inline.js:1 aws-access-key-id",
-		"docs/README.md:1 aws-access-key-id", "tests/example/setup.js:1 aws-access-key-id",
+		"dev/a.js:1 aws-access-key-id", "docs/README.md:1 aws-access-key-id",
+		"proc/a.js:1 aws-access-key-id", "sys/a.js:1 aws-access-key-id", "tests/example/setup.js:1 aws-access-key-id",
 	}
 	if !slices.Equal(got, want) {
 		return fmt.Errorf("secrets: got %q, want %q", got, want)

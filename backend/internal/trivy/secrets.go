@@ -128,20 +128,21 @@ func (t *secretsTool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Res
 		if r.Class != "secret" {
 			continue
 		}
+		file, inside := codePath(r.Target)
 		for _, s := range r.Secrets {
 			rule, ok := t.rules[s.RuleID]
 			switch {
 			case !ok:
 				dropped["unknown rule"]++
 				continue
-			case !scans.CleanPath(r.Target):
+			case !inside:
 				dropped["path outside the code root"]++
 				continue
 			case s.StartLine < 1 || s.EndLine < s.StartLine || s.EndLine > math.MaxInt32:
 				dropped["bad position"]++
 				continue
 			}
-			k := key{rule.ID, r.Target, s.StartLine, s.EndLine}
+			k := key{rule.ID, file, s.StartLine, s.EndLine}
 			if seen[k] {
 				continue
 			}
@@ -155,7 +156,7 @@ func (t *secretsTool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Res
 				CWE: []int{rule.CWE}, OWASP: rule.owasp, Confidence: rule.Confidence,
 				CVSS31Vector: rule.v31.Vector, CVSS31Score: rule.v31.Score,
 				CVSS40Vector: rule.v40.Vector, CVSS40Score: rule.v40.Score,
-				File: r.Target, StartLine: int(s.StartLine), EndLine: int(s.EndLine), SecretType: rule.Type,
+				File: file, StartLine: int(s.StartLine), EndLine: int(s.EndLine), SecretType: rule.Type,
 			})
 		}
 	}
@@ -167,7 +168,7 @@ func (t *secretsTool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Res
 
 func secretDescription(r secretRule) string {
 	if r.Impact == "low" {
-		return "The code contains a value that identifies an application or account (" + r.Type + "). It is often public by design, " +
+		return "The code contains a value that identifies an application or account (" + r.Type + "). It gives no access on its own, " +
 			"but it helps an attacker who also gets the secret that goes with it. Check that the matching secret is not in the code either."
 	}
 	return "The code contains a credential (" + r.Type + "). Anyone who can read the code, its history or a build of it can use it. " +

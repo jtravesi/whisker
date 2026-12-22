@@ -47,7 +47,7 @@ func (t *scaTool) Spec(job scans.ToolJob) (jobs.Spec, error) {
 		return jobs.Spec{}, fmt.Errorf("%w: %w", scans.ErrNotReady, err)
 	}
 	s := t.cfg.spec(job, "vuln",
-		"--pkg-types=library", "--list-all-pkgs=false", "--offline-scan",
+		"--pkg-types=library", "--list-all-pkgs=false", "--include-dev-deps", "--offline-scan",
 		"--skip-db-update", "--skip-java-db-update", "--skip-vex-repo-update",
 		"--cache-dir="+dbPath)
 	s.Mounts = append(s.Mounts, jobs.Mount{Volume: t.cfg.DBVolume, Subpath: db.Name, Target: dbPath, ReadOnly: true})
@@ -104,18 +104,19 @@ func (t *scaTool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result)
 		if r.Class != "lang-pkgs" {
 			continue
 		}
-		if !scans.CleanPath(r.Target) || !ecosystem.MatchString(r.Type) {
+		file, ok := codePath(r.Target)
+		if !ok || !ecosystem.MatchString(r.Type) {
 			dropped["bad manifest path or type"] += len(r.Vulnerabilities)
 			continue
 		}
-		manifests[r.Target] = true
+		manifests[file] = true
 		for _, v := range r.Vulnerabilities {
-			k := key{v.VulnerabilityID, v.PkgName, v.InstalledVersion, r.Target}
+			k := key{v.VulnerabilityID, v.PkgName, v.InstalledVersion, file}
 			if seen[k] {
 				continue
 			}
 			seen[k] = true
-			f, err := finding(r.Target, r.Type, v)
+			f, err := finding(file, r.Type, v)
 			if err != nil {
 				dropped[err.Error()]++
 				continue

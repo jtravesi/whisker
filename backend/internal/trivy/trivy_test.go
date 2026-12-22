@@ -98,7 +98,7 @@ func TestSpecs(t *testing.T) {
 				t.Errorf("%s: no %s in %v", tool.Name(), want, s.Cmd)
 			}
 		}
-		if s.Cmd[len(s.Cmd)-1] != scans.CodePath || s.TmpfsBytes == 0 {
+		if s.Cmd[len(s.Cmd)-1] != "/scan" || s.Mounts[0].Target != "/scan/src" || s.TmpfsBytes == 0 {
 			t.Errorf("%s: %+v", tool.Name(), s)
 		}
 	}
@@ -160,7 +160,7 @@ func TestSCARealOutput(t *testing.T) {
 const start = "{\n  \"SchemaVersion\": 2,\n"
 
 func vuln(fields string) string {
-	return start + `"Results":[{"Target":"go.mod","Class":"lang-pkgs","Type":"gomod","Vulnerabilities":[{
+	return start + `"Results":[{"Target":"src/go.mod","Class":"lang-pkgs","Type":"gomod","Vulnerabilities":[{
 		"VulnerabilityID":"CVE-1","PkgName":"p","InstalledVersion":"1","Severity":"LOW"` + fields + `}]}]}`
 }
 
@@ -170,19 +170,20 @@ func TestSCAHostileOutput(t *testing.T) {
 		out  string
 		want int
 	}{
-		"plain":           {vuln(""), 1},
-		"bad ID":          {vuln(`,"VulnerabilityID":"<img src=x>"`), 0},
-		"no package":      {vuln(`,"PkgName":""`), 0},
-		"control in name": {vuln(`,"PkgName":"a\u001b[31m"`), 0},
-		"long version":    {vuln(`,"InstalledVersion":"` + strings.Repeat("1", 200) + `"`), 0},
-		"bad vectors":     {vuln(`,"CVSS":{"nvd":{"V3Vector":"nonsense","V40Vector":"CVSS:4.0/x"}}`), 1},
-		"long text":       {vuln(`,"Title":"` + strings.Repeat("é", 900) + `","Description":"` + strings.Repeat("é\\u0000\\u202e", 9000) + `","FixedVersion":"` + strings.Repeat("1, ", 900) + `"`), 1},
-		"many CWEs":       {vuln(`,"CweIDs":["CWE-1","CWE-1","x"` + strings.Repeat(`,"CWE-2","CWE-3"`, 50) + `]`), 1},
-		"escaping path":   {strings.Replace(vuln(""), `"go.mod"`, `"../go.mod"`, 1), 0},
-		"absolute path":   {strings.Replace(vuln(""), `"go.mod"`, `"/etc/go.mod"`, 1), 0},
-		"bad type":        {strings.Replace(vuln(""), `"gomod"`, `"<b>"`, 1), 0},
-		"system packages": {strings.Replace(vuln(""), `"lang-pkgs"`, `"os-pkgs"`, 1), 0},
-		"no results":      {start + `"ArtifactName":"/src"}`, 0},
+		"plain":            {vuln(""), 1},
+		"bad ID":           {vuln(`,"VulnerabilityID":"<img src=x>"`), 0},
+		"no package":       {vuln(`,"PkgName":""`), 0},
+		"control in name":  {vuln(`,"PkgName":"a\u001b[31m"`), 0},
+		"long version":     {vuln(`,"InstalledVersion":"` + strings.Repeat("1", 200) + `"`), 0},
+		"bad vectors":      {vuln(`,"CVSS":{"nvd":{"V3Vector":"nonsense","V40Vector":"CVSS:4.0/x"}}`), 1},
+		"long text":        {vuln(`,"Title":"` + strings.Repeat("é", 900) + `","Description":"` + strings.Repeat("é\\u0000\\u202e", 9000) + `","FixedVersion":"` + strings.Repeat("1, ", 900) + `"`), 1},
+		"many CWEs":        {vuln(`,"CweIDs":["CWE-1","CWE-1","x"` + strings.Repeat(`,"CWE-2","CWE-3"`, 50) + `]`), 1},
+		"escaping path":    {strings.Replace(vuln(""), `"src/go.mod"`, `"src/../go.mod"`, 1), 0},
+		"outside the code": {strings.Replace(vuln(""), `"src/go.mod"`, `"go.mod"`, 1), 0},
+		"absolute path":    {strings.Replace(vuln(""), `"src/go.mod"`, `"/etc/go.mod"`, 1), 0},
+		"bad type":         {strings.Replace(vuln(""), `"gomod"`, `"<b>"`, 1), 0},
+		"system packages":  {strings.Replace(vuln(""), `"lang-pkgs"`, `"os-pkgs"`, 1), 0},
+		"no results":       {start + `"ArtifactName":"/src"}`, 0},
 	} {
 		if out := parse(t, ts.SCA, result(tc.out)); len(out.Findings) != tc.want {
 			t.Errorf("%s: %d findings", name, len(out.Findings))
@@ -261,7 +262,7 @@ func TestSecretsRealOutput(t *testing.T) {
 }
 
 func secret(entries string) string {
-	return start + `"Results":[{"Target":"a.js","Class":"secret","Secrets":[` + entries + `]}]}`
+	return start + `"Results":[{"Target":"src/a.js","Class":"secret","Secrets":[` + entries + `]}]}`
 }
 
 func TestSecretsHostileOutput(t *testing.T) {

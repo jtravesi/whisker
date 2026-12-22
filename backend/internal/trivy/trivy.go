@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jtravesi/whisker/backend/internal/jobs"
@@ -27,6 +29,11 @@ const (
 	Version = "0.77.0"
 
 	binary = "/usr/local/bin/trivy"
+	// Trivy skips dev, proc and sys at the root of what it scans, as a
+	// container image's. The code goes one level below, so an upload's own
+	// folders with those names are scanned; codeDir starts every path.
+	scanRoot = "/scan"
+	codeDir  = "src/"
 	// dbPath is where a dependency job finds its database.
 	dbPath = "/trivy-db"
 	// secretConfig is in the image (tools/trivy/secret.yaml).
@@ -88,8 +95,8 @@ func (c Config) spec(job scans.ToolJob, scanner string, args ...string) jobs.Spe
 	}
 	cmd = append(cmd, args...)
 	return jobs.Spec{
-		Image: c.Image, Entrypoint: []string{binary}, Cmd: append(cmd, scans.CodePath),
-		Mounts:      []jobs.Mount{{Volume: job.CodeVolume, Target: scans.CodePath, ReadOnly: true}},
+		Image: c.Image, Entrypoint: []string{binary}, Cmd: append(cmd, scanRoot),
+		Mounts:      []jobs.Mount{{Volume: job.CodeVolume, Target: path.Join(scanRoot, codeDir), ReadOnly: true}},
 		Limits:      jobs.Limits{NanoCPUs: c.NanoCPUs, MemoryBytes: c.MemoryBytes, Pids: pids, Timeout: c.Timeout},
 		TmpfsBytes:  tmpBytes,
 		MaxStdout:   c.MaxOutputBytes,
@@ -113,4 +120,11 @@ func checkOutput(res jobs.Result) error {
 		return fmt.Errorf("%w: the start of the output was rotated away", scans.ErrOutputTooLarge)
 	}
 	return nil
+}
+
+// codePath returns a result's path relative to the code root, or false when
+// it is not a clean path inside it.
+func codePath(target string) (string, bool) {
+	p, ok := strings.CutPrefix(target, codeDir)
+	return p, ok && scans.CleanPath(p)
 }

@@ -24,7 +24,7 @@ Maps every built-in secret rule of the pinned Trivy version to the kind of secre
 
 - **CWE**: private keys are CWE-321 (A04:2025), every other credential CWE-798 (A07:2025).
 - **Confidence**: `high` when the format identifies the provider, `medium` for generic patterns.
-- **Impact**: `critical` when the credential usually gives control of an account, code or infrastructure; `high` when it gives access to data; `medium` for limited services; `low` for identifiers that are often public.
+- **Impact**: `critical` when the credential usually gives control of an account, code or infrastructure; `high` when it gives access to data; `medium` for limited services; `low` for identifiers that give no access without the secret that goes with them (which has its own rule), such as an AWS access key ID.
 
 Keep one rule per line. The Trivy image build reads the IDs and fails if they differ from the rules of its version (`tools/README.md`). The backend embeds a copy, refreshed by `make gen`.
 

@@ -79,7 +79,7 @@ check-trivy:
 	$$check prepare /work && \
 	for tool in trivy-sca trivy-secrets; do \
 		xargs -d '\n' -a "$$dir/$$tool.args" docker run --rm $(TRIVY_SANDBOX) \
-			-v "$$dir/src:/src:ro" -v "$$dir/db:/trivy-db:ro" whisker-trivy:local \
+			-v "$$dir/src:/scan/src:ro" -v "$$dir/db:/trivy-db:ro" whisker-trivy:local \
 			> "$$dir/$$tool.json" || exit 1; \
 	done && \
 	$$check verify /work
