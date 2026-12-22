@@ -29,10 +29,11 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 
 ### 0.2 · Triage, scoring and dashboard
 - [x] Claude Design: dashboard, triage panel, CVSS editor, scan history (iteration 1d)
-- [ ] Fingerprints and deduplication across tools and scans
+- [ ] Fingerprints, grouping and deduplication across scans (F-011)
+- [ ] Filters and search on findings (F-011)
 - [ ] Triage: statuses, comments, history, editable report texts (F-012)
 - [ ] CVSS 3.1 and 4.0, per-project version, CAPEC (F-013)
-- [ ] Dashboard: global and per project, filters, scan history (F-011)
+- [ ] Dashboard: global and per project, scan history (F-011)
 
 ### 0.3 · DAST black box
 - [ ] Claude Design iteration: targets, scope and authorisation screens
@@ -53,7 +54,7 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [x] Claude Design: verification verdicts, evidence and PoC views (iteration 1d)
 - [ ] Verifier framework, evidence and PoC (F-015)
 - [ ] SQLi (sqlmap), XSS (headless browser), path traversal, open redirect, SSTI
-- [ ] Nuclei (F-010)
+- [ ] Nuclei (F-010), deduplicated with ZAP (F-011)
 
 ### 0.7 · Verification II
 - [ ] Self-hosted OOB server: SSRF, command injection, XXE, blind SSTI

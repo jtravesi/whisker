@@ -256,7 +256,7 @@ F-005 and F-006 are two tools of a scan, `trivy-sca` and `trivy-secrets`. Each r
 **Dependency findings**
 - Vulnerabilities are looked up for the lockfiles and manifests Trivy reads with exact versions (for example `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `requirements.txt` with `==`, `pom.xml`, `composer.lock`, `go.mod`). Development dependencies are included. Known limits, documented for users: a manifest without exact versions and no lockfile gives no results, Maven dependencies that need the network to be resolved are missed, and a lockfile Trivy cannot parse is left out without an error.
 - The job records how many lockfiles and manifests it read, and the scan page shows it. It is `done` when there are none.
-- One finding per vulnerability, package, installed version and manifest. It carries: the vulnerability ID (the CVE, or the advisory's ID when there is no CVE), package, installed version, fixed versions if any, ecosystem, and the manifest's path. Grouping several vulnerabilities of one package is deduplication (0.2).
+- One finding per vulnerability, package, installed version and manifest. It carries: the vulnerability ID (the CVE, or the advisory's ID when there is no CVE), package, installed version, fixed versions if any, ecosystem, and the manifest's path. From 0.2 the vulnerabilities of one package are shown as one (F-011).
 - CWE: the ones published for the vulnerability, or CWE-1395 (dependency on a vulnerable third-party component) when there are none. OWASP category: always A03:2025 Software Supply Chain Failures, the category of CWE-1395, because the weakness to fix is the dependency.
 - Confidence is `high`: the installed version is in the affected range. It does not say that the project uses the vulnerable code.
 - CVSS vectors come from NVD, then GitHub, then Red Hat, the first that has one, separately for each version. A CVSS 3.0 vector, common in older CVEs, is stored as 3.1 (the base metrics are the same), scored as 3.1 and not flagged as estimated. An invalid vector counts as missing. Scores are calculated from the vector, never taken from the output. Missing versions follow F-013.
@@ -307,6 +307,49 @@ The Trivy image, sandbox and limits are those of F-005.
 - Findings list with filters (severity, CVSS, CWE, OWASP, tool, category, status, project) and detail view.
 - Deduplication across tools and across scans.
 - Scans are launched **manually** only (no scheduling in 1.0). Each scan is listed in the project's scan history with mode, tools, status, duration and who launched it. No scan-to-scan comparison view in 1.0; triage still carries over between scans through fingerprints (F-012).
+
+#### Acceptance criteria (0.2): vulnerabilities
+A **finding** is what one tool reported in one scan. A **vulnerability** is the issue users see and triage: it belongs to a project and gathers the findings that describe the same issue, across scans. Findings are never changed or merged; they are the vulnerability's occurrences.
+
+**What is the same vulnerability**
+- Each finding gets a fingerprint from its category and the fields below. Findings of a project with the same fingerprint belong to one vulnerability. Line numbers are never part of it, so code that only moves within its file stays the same vulnerability.
+
+| Category | Same vulnerability when these match |
+|---|---|
+| SAST | rule, file, matched code (ignoring whitespace) and its position among identical matches in the file |
+| SCA | ecosystem, package, installed version and manifest: all the CVEs and advisories of that package are one vulnerability |
+| Secrets | kind of secret, file and its position among the secrets of that kind in the file |
+
+- When everything in an archive is inside one top-level folder, that folder is not part of the file's path in the fingerprint: `shop-main/src/a.js` and `shop-1.2/src/a.js` are the same file.
+- A secret's fingerprint never uses its value, not even hashed (SEC-41, SEC-42).
+- Fingerprints carry the version of the method that made them, so a later method can recompute them without losing triage.
+- Known limits, documented for users: a renamed file, edited code or an upgrade to another vulnerable version gives a new vulnerability; removing one of several identical matches in a file can move the triage of the next one to its place; a secret replaced by another of the same kind in the same place stays the same vulnerability.
+
+**What a vulnerability shows**
+- Its data comes from the newest scan that found it. Title, description, severity and CVSS are those of its finding with the highest score in the project's CVSS version; CWE IDs are those of all its findings.
+- A dependency lists every CVE or advisory, highest score first, each with its own score and fixed version.
+- The scans it was first and last seen in, and its occurrences: tool, scan and location, newest first.
+
+**Across scans**
+- A vulnerability is created `open`. The 0.2 grouping work brings `open` and `fixed`; the other statuses arrive with triage (F-012).
+- An `open` or `confirmed` vulnerability that a newer scan no longer finds becomes `fixed` automatically. This needs the tool that found it to have finished in that scan: a failed, cancelled or unselected tool fixes nothing. Neither does a scan for vulnerabilities in files the tool reported as skipped or with errors.
+- A `fixed` vulnerability that a newer scan finds again goes back to the status it had before, or to `open` if a person had marked it fixed.
+- `false-positive` and `accepted-risk` stay as they are, found or not. A dependency in one of them goes back to `open` when a scan finds a CVE or advisory it did not have, so a new one is never hidden by an old decision.
+- Automatic changes are recorded in the vulnerability's history with the scan that caused them, not a user.
+- The status follows scan numbers, not finishing order: an older scan that finishes later only adds its occurrences.
+- A vulnerability is **new** when the newest finished scan is the first that found it. Nothing is marked new in a project's first finished scan.
+
+**Where it shows**
+- The Findings tab lists the project's vulnerabilities, `open` and `confirmed` by default, most severe first, 50 per page. Choosing a scan (`?scan=<id>`) lists the vulnerabilities found in it, whatever their status. This replaces the 0.1 list of one scan's findings.
+- The projects list's Open findings counts `open` and `confirmed` vulnerabilities rated Critical to Low, instead of the newest scan's findings.
+- A scan and its jobs keep counting findings as the tools reported them.
+
+**Data and API**
+- Findings are grouped in the same transaction that stores them: a cancelled job creates or changes no vulnerability.
+- Findings stored by 0.1 are grouped when upgrading, in scan order and with the same rules. The top-level folder of their archives was not recorded, so it stays in their paths.
+- List a project's vulnerabilities and get one with its occurrences, for `viewer` and above. A vulnerability of another project answers 404 (SEC-31, SEC-32).
+
+**Out of scope for this item:** filters and search (next 0.2 item); manual merging or splitting; matching between different tools, because the 0.2 tools do not report the same issues: code with HTTP is correlation (F-009, 0.5) and ZAP with Nuclei arrives with Nuclei (0.6).
 
 ### F-012 Triage
 - Statuses: `open`, `confirmed`, `false-positive`, `accepted-risk`, `fixed`.
