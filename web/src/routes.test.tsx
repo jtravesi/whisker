@@ -1,6 +1,7 @@
-import { waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { version } from "../package.json";
 import { setSession } from "./api/client.ts";
 import { adminUser, fakeApi } from "./test/fakeApi.ts";
 import { project } from "./test/projects.ts";
@@ -61,9 +62,23 @@ describe("route guards", () => {
   }
 });
 
+describe("version", () => {
+  it("is next to the name in the app, and not on the sign-in page", async () => {
+    meReturns({ ...adminUser, global_role: "user" });
+    const { unmount } = renderApp("/account");
+    expect((await screen.findByText("whisker")).parentElement?.textContent).toBe(
+      `whisker v${version}`,
+    );
+    unmount();
+    meReturns(null);
+    renderApp("/login");
+    await screen.findByRole("heading", { name: "Sign in to whisker" });
+    expect(screen.queryByText(`v${version}`, { exact: false })).toBeNull();
+  });
+});
+
 describe("logout", () => {
   it("keeps the session when the server does not end it", async () => {
-    const { screen } = await import("@testing-library/react");
     const userEvent = (await import("@testing-library/user-event")).default;
     let status = 500;
     fakeApi({

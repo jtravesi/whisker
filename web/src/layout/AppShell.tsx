@@ -1,5 +1,7 @@
 import { NavLink, Outlet } from "react-router";
 
+// The version of whisker (F-016): set there for each release.
+import { version } from "../../package.json";
 import { Icon } from "../components/icons.tsx";
 import { Logo } from "../components/Logo.tsx";
 import type { CurrentUser } from "../session/session.ts";
@@ -16,7 +18,7 @@ export function AppShell({ user }: { user: CurrentUser }) {
     <div className={s.shell}>
       <aside className={s.aside}>
         <div className={s.brand}>
-          <Logo />
+          <Logo version={version} />
         </div>
         {/* Only sections that exist are listed (Reports arrives with a later
             feature): no placeholder entries. As in the design, Users sits in
