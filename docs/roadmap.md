@@ -5,7 +5,7 @@ Work is organised by versions, from 0.1 to the 1.0 release. Each version lists t
 ## Rules
 - One GitHub milestone per version (`v0.1`, `v0.2`, ...). Issues reference feature IDs.
 - No CI/CD before 1.0. Local `make check` is the quality gate.
-- A version is done when all its items meet their acceptance criteria and it is tagged `v0.x.0`. Before tagging, `CHANGELOG.md` gets its section, which is also the text of the GitHub release, and the version the app shows is set (F-016).
+- A version is done when all its items meet their acceptance criteria and it is tagged `v0.x.0`. Before tagging, `CHANGELOG.md` gets its section, which is also the text of the GitHub release, and the version the app shows is set in `web/package.json` (F-016). After it, `main` moves to the next one with `-dev`.
 - **The web UI is designed with Claude Design from the start (F-016).** The tool must be usable from the browser from 0.1, since code is uploaded there.
 - Each version starts with a Claude Design iteration for the screens it adds; the handoff goes to `docs/ui/` before Claude Code implements those screens. Shared design tokens and components are defined in the first iteration and reused afterwards. An iteration may design an area ahead of the versions that implement it, with each element tagged by the version it arrives in (iteration 1d: scans and findings through 1.0).
 
@@ -35,7 +35,7 @@ Work is organised by versions, from 0.1 to the 1.0 release. Each version lists t
 - [x] Several values in one filter on findings (F-011)
 - [x] CVSS 3.1 and 4.0, per-project version, CAPEC (F-013)
 - [x] Dashboard: global and per project, scan history (F-011)
-- [ ] Version of the app next to its name (F-016)
+- [x] Version of the app next to its name (F-016)
 
 ### 0.3 · DAST black box
 - [ ] Claude Design iteration: targets, scope and authorisation screens

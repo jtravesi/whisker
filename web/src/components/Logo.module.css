@@ -9,6 +9,12 @@
   letter-spacing: -0.02em;
   color: var(--color-text);
 }
+.version {
+  margin-left: 2px;
+  font-size: 12px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
 /* The brand ships a mark per theme (docs/brand); show the matching one. */
 :global(:root[data-theme="light"]) .dark,
 :global(:root:not([data-theme="light"])) .light {

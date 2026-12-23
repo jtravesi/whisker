@@ -57,6 +57,7 @@ test("the bootstrap admin must set up MFA, then reaches Account", async ({ page 
 test("signing out and in again asks for a code", async ({ page }) => {
   await signInAdmin(page, true);
   await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("complementary")).toContainText(/whisker v\d+\.\d+\.\d+/);
   await page.getByRole("button", { name: /Admin/ }).click();
   await shot(page, "user-menu");
   await page.getByRole("menuitem", { name: "Log out" }).click();

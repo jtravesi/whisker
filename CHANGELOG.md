@@ -14,6 +14,7 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 - **Attack patterns**: a finding's page shows the CAPEC attack patterns MITRE relates to its CWEs, and the names of the CWEs.
 - **CVSS adjustments**: Managers, Analysts and admins can change the CVSS vector of a vulnerability on its page, with a justification, and restore the original. Lists, filters and counts use the adjusted score and mark it "adj.". Later scans keep it, unless one finds a new CVE in the package.
 - **Dashboard**, now the home page: the open vulnerabilities of all your projects by severity, OWASP category and tool, all of them by status, the newest scans, and the projects scanned last. Each count opens the list of what it counts. A project has the same in its new **Overview** tab.
+- The **version** of whisker is next to its name in the sidebar.
 - **Scans page** in the sidebar, with the scans of all your projects. Filter them by project, status and who launched them; a project's Scans tab has the same filters. The address of the page keeps them.
 
 ### Changed
