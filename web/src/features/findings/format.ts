@@ -50,8 +50,17 @@ export const CONFIDENCE_LABELS: Record<Confidence, string> = {
 
 export const STATUS_LABELS: Record<VulnerabilityStatus, string> = {
   open: "Open",
+  confirmed: "Confirmed",
+  "false-positive": "False positive",
+  "accepted-risk": "Accepted risk",
   fixed: "Fixed",
 };
+
+/** The Status filter; active is what is still to be solved. */
+export const STATUS_FILTER_LABELS: Record<
+  components["schemas"]["VulnerabilityStatusFilter"],
+  string
+> = { active: "Open + Confirmed", all: "All", ...STATUS_LABELS };
 
 export const CATEGORY_LABELS: Record<Vulnerability["category"], string> = {
   sast: "SAST",

@@ -195,8 +195,12 @@ type VulnerabilityDb struct {
 type VulnerabilityEvent struct {
 	ID              uuid.UUID
 	VulnerabilityID uuid.UUID
-	ScanID          uuid.UUID
-	FromStatus      string
-	ToStatus        string
+	ScanID          *uuid.UUID
+	FromStatus      *string
+	ToStatus        *string
 	CreatedAt       time.Time
+	Seq             int64
+	Kind            string
+	UserID          *uuid.UUID
+	Comment         *string
 }

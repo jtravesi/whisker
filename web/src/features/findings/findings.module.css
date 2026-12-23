@@ -61,6 +61,18 @@
   background: var(--status-open-bg);
   color: var(--status-open-fg);
 }
+.statusConfirmed {
+  background: var(--status-confirmed-bg);
+  color: var(--status-confirmed-fg);
+}
+.statusFalsePositive {
+  background: var(--status-false-positive-bg);
+  color: var(--status-false-positive-fg);
+}
+.statusAcceptedRisk {
+  background: var(--status-accepted-risk-bg);
+  color: var(--status-accepted-risk-fg);
+}
 .statusFixed {
   background: var(--status-fixed-bg);
   color: var(--status-fixed-fg);

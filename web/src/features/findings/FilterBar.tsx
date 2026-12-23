@@ -14,7 +14,7 @@ import {
   cweLabel,
   OWASP_NAMES,
   SEVERITY_LABELS,
-  STATUS_LABELS,
+  STATUS_FILTER_LABELS,
 } from "./format.ts";
 
 const SEARCH_MS = 300;
@@ -60,9 +60,11 @@ export function FilterBar({
           value={shownStatus(f)}
           onChange={(e) => onChange({ status: e.target.value as Filters["status"] })}
         >
-          <option value="open">{STATUS_LABELS.open}</option>
-          <option value="all">All</option>
-          <option value="fixed">{STATUS_LABELS.fixed}</option>
+          {Object.entries(STATUS_FILTER_LABELS).map(([status, label]) => (
+            <option key={status} value={status}>
+              {label}
+            </option>
+          ))}
         </Select>
         <FilterSelect
           label="Category"

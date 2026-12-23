@@ -39,11 +39,20 @@ export function SeverityChip({ severity, large = false }: { severity: Severity; 
   );
 }
 
-/** Status chip (designs: Findings, FindingDetail). Fixed has no icon, as designed. */
+const STATUS_CLASSES: Record<VulnerabilityStatus, string | undefined> = {
+  open: s.statusOpen,
+  confirmed: s.statusConfirmed,
+  "false-positive": s.statusFalsePositive,
+  "accepted-risk": s.statusAcceptedRisk,
+  fixed: s.statusFixed,
+};
+
+/** Status chip (designs: Findings, FindingDetail, Main). Only open and confirmed have an icon, as designed. */
 export function StatusChip({ status }: { status: VulnerabilityStatus }) {
   return (
-    <span className={cx(s.status, status === "open" ? s.statusOpen : s.statusFixed)}>
+    <span className={cx(s.status, STATUS_CLASSES[status])}>
       {status === "open" && <Icon name="info" size={13} />}
+      {status === "confirmed" && <Icon name="check" size={13} />}
       {STATUS_LABELS[status]}
     </span>
   );

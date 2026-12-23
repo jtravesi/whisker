@@ -122,7 +122,9 @@ describe("AllFindingsPage", () => {
     expect(second?.getByText("9.3")).toBeTruthy();
     expect(second?.getByText("CVSS 4.0")).toBeTruthy();
     expect(
-      screen.getByText("Showing 1–2 of 2 vulnerabilities in 2 projects · Open · most severe first"),
+      screen.getByText(
+        "Showing 1–2 of 2 vulnerabilities in 2 projects · Open + Confirmed · most severe first",
+      ),
     ).toBeTruthy();
     expect(screen.getByLabelText("Vulnerabilities by severity").textContent).toContain("Critical2");
     expect(queries(api)).toEqual([{ offset: "0" }]);

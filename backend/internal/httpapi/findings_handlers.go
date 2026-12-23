@@ -10,6 +10,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/findings"
 	"github.com/jtravesi/whisker/backend/internal/projects"
+	"github.com/jtravesi/whisker/backend/internal/triage"
 )
 
 // FindingService is the part of *findings.Service the handlers use. Every
@@ -20,6 +21,12 @@ type FindingService interface {
 	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (findings.Detail, error)
 }
 
+// TriageService is the part of *triage.Service the handlers use. It checks
+// the caller's access again.
+type TriageService interface {
+	Save(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, c triage.Change, meta auth.RequestMeta) error
+}
+
 // findingErrorResponse maps domain errors of the vulnerability operations.
 type findingErrorResponse struct{ scanErrorResponse }
 
@@ -27,6 +34,9 @@ func (e findingErrorResponse) VisitListVulnerabilitiesResponse(w http.ResponseWr
 	return e.visit(w)
 }
 func (e findingErrorResponse) VisitListAllVulnerabilitiesResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e findingErrorResponse) VisitTriageVulnerabilityResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
 func (e findingErrorResponse) VisitGetVulnerabilityResponse(w http.ResponseWriter) error {
@@ -44,6 +54,9 @@ func findingError(err error) (findingErrorResponse, bool) {
 		{findings.ErrScanNotFound, http.StatusNotFound, "not found"},
 		{findings.ErrInvalidQuery, http.StatusBadRequest, "invalid request"},
 		{findings.ErrScanNeedsProject, http.StatusBadRequest, "invalid request"},
+		{triage.ErrInvalid, http.StatusBadRequest, "invalid request"},
+		{triage.ErrStatusChanged, http.StatusConflict, "status_changed"},
+		{projects.ErrArchived, http.StatusConflict, "archived"},
 		{projects.ErrForbidden, http.StatusForbidden, "forbidden"},
 	}
 	for _, c := range cases {
@@ -95,6 +108,23 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 		Severity: v.Severity, Confidence: v.Confidence, Location: v.Location,
 		Advisories: make([]Advisory, 0, len(d.Advisories)), Occurrences: make([]Occurrence, 0, len(d.Occurrences)),
 		OccurrencesTotal: d.OccurrencesTotal,
+		History:          make([]HistoryEntry, 0, len(d.History)), HistoryTotal: d.HistoryTotal,
+	}
+	if c := d.StatusComment; c != nil {
+		out.StatusComment = &StatusComment{Text: c.Text, User: toHistoryUser(c.User), At: c.At}
+	}
+	for _, h := range d.History {
+		e := HistoryEntry{
+			Kind: HistoryEntryKind(h.Kind), At: h.At, Comment: h.Comment,
+			FromStatus: (*VulnerabilityStatus)(h.From), ToStatus: (*VulnerabilityStatus)(h.To),
+		}
+		if h.User != nil {
+			e.User = new(toHistoryUser(*h.User))
+		}
+		if h.Scan != nil {
+			e.Scan = new(toScanRef(*h.Scan))
+		}
+		out.History = append(out.History, e)
 	}
 	for _, a := range d.Advisories {
 		out.Advisories = append(out.Advisories, Advisory{
@@ -107,6 +137,10 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 		})
 	}
 	return out
+}
+
+func toHistoryUser(u findings.User) MemberUser {
+	return MemberUser{Id: u.ID, Username: u.Username, DisplayName: u.DisplayName}
 }
 
 func toScanRef(s findings.ScanRef) ScanRef { return ScanRef{Id: s.ID, Number: int64(s.Number)} }
@@ -263,4 +297,26 @@ func (s *Server) GetVulnerability(ctx context.Context, req GetVulnerabilityReque
 		return nil, err
 	}
 	return GetVulnerability200JSONResponse(toVulnerabilityDetail(d)), nil
+}
+
+// TriageVulnerability changes the status of a vulnerability, comments on it,
+// or both. It does not return the vulnerability: a failed read would look like
+// a change that was not saved.
+func (s *Server) TriageVulnerability(ctx context.Context, req TriageVulnerabilityRequestObject) (TriageVulnerabilityResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := triage.Change{Seen: string(req.Body.SeenStatus), Status: string(req.Body.Status)}
+	if req.Body.Comment != nil {
+		c.Comment = *req.Body.Comment
+	}
+	err = s.triage.Save(ctx, p, req.ProjectId, req.VulnerabilityId, c, requestMeta(ctx))
+	if r, ok := findingError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return TriageVulnerability204Response{}, nil
 }

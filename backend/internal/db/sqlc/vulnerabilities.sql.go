@@ -29,13 +29,16 @@ func (q *Queries) CountOccurrences(ctx context.Context, arg CountOccurrencesPara
 }
 
 const fixVulnerabilities = `-- name: FixVulnerabilities :execrows
-WITH fixed AS (
+WITH missing AS (
+    SELECT v.id, v.status FROM vulnerabilities v
+    WHERE v.project_id = $3 AND v.status IN ('open', 'confirmed') AND v.id = ANY($4::uuid[])
+), fixed AS (
     UPDATE vulnerabilities v SET status = 'fixed', updated_at = $2::timestamptz
-    WHERE v.project_id = $3 AND v.status = 'open' AND v.id = ANY($4::uuid[])
-    RETURNING v.id
+    FROM missing WHERE v.id = missing.id
+    RETURNING v.id, missing.status AS from_status
 )
-INSERT INTO vulnerability_events (vulnerability_id, scan_id, from_status, to_status, created_at)
-SELECT id, $1, 'open', 'fixed', $2::timestamptz FROM fixed
+INSERT INTO vulnerability_events (vulnerability_id, kind, scan_id, from_status, to_status, created_at)
+SELECT id, 'status', $1::uuid, from_status, 'fixed', $2::timestamptz FROM fixed
 `
 
 type FixVulnerabilitiesParams struct {
@@ -59,7 +62,7 @@ func (q *Queries) FixVulnerabilities(ctx context.Context, arg FixVulnerabilities
 }
 
 const getVulnerability = `-- name: GetVulnerability :one
-SELECT v.id, v.status, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
+SELECT v.id, v.status, v.created_at, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
     v.fingerprint, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint
 FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN $1::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
@@ -77,6 +80,7 @@ type GetVulnerabilityParams struct {
 type GetVulnerabilityRow struct {
 	ID              uuid.UUID
 	Status          string
+	CreatedAt       time.Time
 	FirstScanID     uuid.UUID
 	FirstScanNumber int32
 	LastScanID      uuid.UUID
@@ -91,6 +95,7 @@ func (q *Queries) GetVulnerability(ctx context.Context, arg GetVulnerabilityPara
 	err := row.Scan(
 		&i.ID,
 		&i.Status,
+		&i.CreatedAt,
 		&i.FirstScanID,
 		&i.FirstScanNumber,
 		&i.LastScanID,
@@ -190,7 +195,7 @@ func (q *Queries) ListLastFindings(ctx context.Context, ids []uuid.UUID) ([]List
 
 const listMissingVulnerabilities = `-- name: ListMissingVulnerabilities :many
 SELECT id, file_path FROM vulnerabilities
-WHERE project_id = $1 AND tool = $2 AND status = 'open' AND last_scan_id <> $3
+WHERE project_id = $1 AND tool = $2 AND status IN ('open', 'confirmed') AND last_scan_id <> $3
 `
 
 type ListMissingVulnerabilitiesParams struct {
@@ -204,8 +209,8 @@ type ListMissingVulnerabilitiesRow struct {
 	FilePath string
 }
 
-// Open vulnerabilities of the tool that the scan did not find. Runs after
-// UpsertVulnerabilities.
+// Open and confirmed vulnerabilities of the tool that the scan did not find.
+// Runs after UpsertVulnerabilities.
 func (q *Queries) ListMissingVulnerabilities(ctx context.Context, arg ListMissingVulnerabilitiesParams) ([]ListMissingVulnerabilitiesRow, error) {
 	rows, err := q.db.Query(ctx, listMissingVulnerabilities, arg.ProjectID, arg.Tool, arg.ScanID)
 	if err != nil {
@@ -435,6 +440,22 @@ func (q *Queries) ListVulnerabilityCWEs(ctx context.Context, arg ListVulnerabili
 	return items, nil
 }
 
+const lockToolVulnerabilities = `-- name: LockToolVulnerabilities :exec
+SELECT id FROM vulnerabilities WHERE project_id = $1 AND tool = $2 ORDER BY id FOR UPDATE
+`
+
+type LockToolVulnerabilitiesParams struct {
+	ProjectID uuid.UUID
+	Tool      string
+}
+
+// Holds the tool's vulnerabilities until the end of the transaction, so that
+// triage (F-012) waits and the next statements see what it saved.
+func (q *Queries) LockToolVulnerabilities(ctx context.Context, arg LockToolVulnerabilitiesParams) error {
+	_, err := q.db.Exec(ctx, lockToolVulnerabilities, arg.ProjectID, arg.Tool)
+	return err
+}
+
 const newerScanDone = `-- name: NewerScanDone :one
 
 SELECT EXISTS (
@@ -503,14 +524,29 @@ func (q *Queries) NewestComparableScans(ctx context.Context, projectIds []uuid.U
 }
 
 const reopenVulnerabilities = `-- name: ReopenVulnerabilities :execrows
-WITH reopened AS (
-    UPDATE vulnerabilities v SET status = 'open', updated_at = $2::timestamptz
-    WHERE v.project_id = $3 AND v.status = 'fixed'
+WITH found AS (
+    SELECT v.id, v.status, CASE WHEN v.status = 'fixed' THEN COALESCE((
+            SELECT CASE WHEN e.scan_id IS NULL THEN 'open' ELSE e.from_status END
+            FROM vulnerability_events e
+            WHERE e.vulnerability_id = v.id AND e.kind = 'status'
+            ORDER BY e.seq DESC LIMIT 1), 'open') ELSE 'open' END AS next
+    FROM vulnerabilities v
+    WHERE v.project_id = $3
       AND v.fingerprint IN (SELECT f.fingerprint FROM findings f WHERE f.scan_job_id = $4)
-    RETURNING v.id
+      AND (v.status = 'fixed'
+           OR (v.status IN ('false-positive', 'accepted-risk') AND v.category = 'sca' AND EXISTS (
+               SELECT 1 FROM findings f
+               WHERE f.scan_job_id = $4 AND f.fingerprint = v.fingerprint
+                 AND NOT EXISTS (SELECT 1 FROM findings x
+                                 WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint
+                                   AND x.scan_id <> $1::uuid AND x.rule_id = f.rule_id))))
+), reopened AS (
+    UPDATE vulnerabilities v SET status = found.next, updated_at = $2::timestamptz
+    FROM found WHERE v.id = found.id
+    RETURNING v.id, found.status AS from_status, found.next
 )
-INSERT INTO vulnerability_events (vulnerability_id, scan_id, from_status, to_status, created_at)
-SELECT id, $1, 'fixed', 'open', $2::timestamptz FROM reopened
+INSERT INTO vulnerability_events (vulnerability_id, kind, scan_id, from_status, to_status, created_at)
+SELECT id, 'status', $1::uuid, from_status, next, $2::timestamptz FROM reopened
 `
 
 type ReopenVulnerabilitiesParams struct {
@@ -520,7 +556,13 @@ type ReopenVulnerabilitiesParams struct {
 	ScanJobID uuid.UUID
 }
 
-// Fixed vulnerabilities the job found again are open again.
+// Vulnerabilities the job found that a scan changes back:
+//   - fixed ones get the status they had before a scan fixed them, or open if a
+//     person did;
+//   - dependencies marked as false positive or accepted risk are open again
+//     when they have a CVE or advisory that no other scan found.
+//
+// Runs before UpsertVulnerabilities.
 func (q *Queries) ReopenVulnerabilities(ctx context.Context, arg ReopenVulnerabilitiesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, reopenVulnerabilities,
 		arg.ScanID,
@@ -551,7 +593,7 @@ WITH visible AS (
         f.file_path, f.start_line, f.start_col, f.package, f.rule_id
     FROM scored v
     JOIN findings f ON f.id = v.lead_id
-    WHERE ($6::text IS NULL OR v.status = $6::text)
+    WHERE ($6::text[] IS NULL OR v.status = ANY($6::text[]))
       AND ($7::uuid IS NULL OR v.fingerprint IN (
           SELECT x.fingerprint FROM findings x WHERE x.project_id = $5::uuid AND x.scan_id = $7::uuid))
       AND (NOT $8::bool OR v.first_scan_id = ANY($9::uuid[]))
@@ -597,7 +639,7 @@ type SearchVulnerabilitiesParams struct {
 	IsAdmin       bool
 	UserID        uuid.UUID
 	ProjectID     *uuid.UUID
-	Status        *string
+	Statuses      []string
 	ScanID        *uuid.UUID
 	OnlyNew       bool
 	NewestScanIds []uuid.UUID
@@ -637,7 +679,7 @@ func (q *Queries) SearchVulnerabilities(ctx context.Context, arg SearchVulnerabi
 		arg.IsAdmin,
 		arg.UserID,
 		arg.ProjectID,
-		arg.Status,
+		arg.Statuses,
 		arg.ScanID,
 		arg.OnlyNew,
 		arg.NewestScanIds,

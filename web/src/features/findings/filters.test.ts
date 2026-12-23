@@ -43,7 +43,7 @@ describe("findings filters", () => {
 
   it("ignores values that are not valid", () => {
     const url =
-      "severity=x&status=confirmed&category=__proto__&tool=zap&cwe=1e3&owasp=a01&cvss=&page=0&scan=";
+      "severity=x&status=closed&category=__proto__&tool=zap&cwe=1e3&owasp=a01&cvss=&page=0&scan=";
     expect(parseFilters(new URLSearchParams(url))).toEqual(NO_FILTERS);
     expect(parseFilters(new URLSearchParams("cwe=2147483648&page=99999"))).toEqual(NO_FILTERS);
   });
@@ -56,9 +56,10 @@ describe("findings filters", () => {
 
   it("tells a filtered list from the default one", () => {
     expect(isFiltered({ ...NO_FILTERS, page: 3, scan: "x" })).toBe(false);
-    expect(isFiltered({ ...NO_FILTERS, status: "open" })).toBe(false);
+    expect(isFiltered({ ...NO_FILTERS, status: "active" })).toBe(false);
+    expect(isFiltered({ ...NO_FILTERS, status: "open" })).toBe(true);
     expect(isFiltered({ ...NO_FILTERS, status: "all", scan: "x" })).toBe(false);
-    expect(isFiltered({ ...NO_FILTERS, status: "open", scan: "x" })).toBe(true);
+    expect(isFiltered({ ...NO_FILTERS, status: "active", scan: "x" })).toBe(true);
     expect(isFiltered({ ...NO_FILTERS, status: "fixed" })).toBe(true);
     expect(isFiltered({ ...NO_FILTERS, isNew: true })).toBe(true);
   });

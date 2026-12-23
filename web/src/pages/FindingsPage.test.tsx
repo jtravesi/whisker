@@ -75,7 +75,7 @@ const optionTexts = () =>
 const outcome = async (text: RegExp) =>
   (await screen.findByText(text)).closest("[role=status]")?.textContent;
 
-const OPEN = "Open · most severe first";
+const OPEN = "Open + Confirmed · most severe first";
 const SCAN_13 = "scan #13 · 19 Dec 2026, 18:01 · most severe first";
 
 describe("FindingsPage", () => {

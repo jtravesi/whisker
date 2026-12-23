@@ -192,7 +192,7 @@ Implementation notes for the 0.2 findings screens, first part: grouping into vul
 - With Any, the notices are about the newest finished scan. When it failed or was cancelled they end "Findings of the tools that did not finish are from earlier scans." A newer scan in progress says "Scan #14 is running. View progress". With nothing open, the empty state is that of the newest finished scan; if that scan did find something, which a tool of a later scan has since found fixed, it says "No open findings. Everything found in this project is fixed." (not drawn).
 - The finding's page has the status chip, the "First seen in scan #17 · last seen in scan #21" line and the Occurrences table with one row per scan. Over 100 it shows the newest 100 and says so. Its back link returns to the list it was opened from.
 - **Approved difference from the design**: a package with several CVEs is one vulnerability. Its dependency panel shows "Installed" alone and a full-width "CVEs · 3" list ("Advisories" when some ID is not a CVE), highest score first, each with its score and "→ fixed version" or "No fixed version yet". With one CVE the panel is as designed.
-- The projects list's Open findings counts open vulnerabilities.
+- The projects list's Open findings counts open vulnerabilities, and confirmed ones since triage.
 - Not in this part: the severity summary, search, filters and the global Findings page (filters item); the triage, report texts and history panels (triage item).
 
 Implementation notes for the 0.2 findings screens, second part: search and filters in the project (F-011):
@@ -210,6 +210,12 @@ Implementation notes for the 0.2 findings screens, third part: the global Findin
 - The footer says "Showing 1–50 of 135 vulnerabilities in 3 projects · Open · most severe first", counting the projects with a match.
 - With nothing open and no filters it says "No open findings. What scans find in your projects appears here." (not drawn). A project or scan in the URL that does not exist, or is not visible, says so and is never replaced by another list.
 - A finding opened from this page is shown in its project, and its back link returns here with the same filters.
+
+Implementation notes for the 0.2 triage screens, first part: statuses (F-012). They replace the notes above where they differ:
+- The Status filter offers "Open + Confirmed" (the default), All and the five statuses, and the footer names the one chosen: "Showing 1–8 of 8 vulnerabilities · Open + Confirmed · most severe first".
+- The five status chips are as drawn: Open and Confirmed have an icon, the others only their text.
+- With nothing open or confirmed, the project's empty state says "No open findings. Everything found in this project is fixed or dismissed." (not drawn).
+- The audit log says "Finding status changed in acme-webshop: Open → Confirmed" and "Finding commented in acme-webshop" (not drawn).
 
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.

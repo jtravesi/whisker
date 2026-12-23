@@ -2,6 +2,7 @@
 // AuditLog). Labels follow the wording the designs use.
 
 import type { components } from "../../api/schema.gen.ts";
+import { STATUS_LABELS } from "../findings/format.ts";
 
 export type User = components["schemas"]["User"];
 export type AuditEvent = components["schemas"]["AuditEvent"];
@@ -60,6 +61,8 @@ export const ACTION_LABELS: Record<string, string> = {
   code_deleted: "Code deleted",
   scan_launched: "Scan launched",
   scan_cancelled: "Scan cancelled",
+  vulnerability_status_changed: "Finding status changed",
+  vulnerability_commented: "Finding commented",
 };
 
 /** Rejection reasons of uploads, as F-003 words them. */
@@ -69,6 +72,8 @@ const UPLOAD_REASON_LABELS: Record<string, string> = {
   unsupported: "Unsupported or corrupt archive",
   unsafe_paths: "Unsafe paths",
 };
+
+const VULNERABILITY_STATUS_LABELS: Record<string, string> = STATUS_LABELS;
 
 const ROLE_LABELS: Record<string, string> = { admin: "Admin", user: "User" };
 const PROJECT_ROLE_LABELS: Record<string, string> = {
@@ -82,7 +87,8 @@ const PROJECT_ROLE_LABELS: Record<string, string> = {
  * project column, so project events name the project here, as in
  * "Project created: acme-webshop", "Member added to acme-webshop as Viewer"
  * or "Member role changed in acme-webshop: Analyst → Manager". Upload events
- * add the file name or the rejection reason, scan events the scan number.
+ * add the file name or the rejection reason, scan events the scan number,
+ * triage events the statuses.
  */
 export function actionLabel(
   e: Pick<AuditEvent, "action" | "details" | "project" | "reason">,
@@ -118,5 +124,11 @@ export function actionLabel(
     const n = e.details.number;
     return typeof n === "number" ? `${base} in ${project}: #${n}` : `${base} in ${project}`;
   }
+  if (e.action === "vulnerability_status_changed") {
+    const from = VULNERABILITY_STATUS_LABELS[String(e.details.from)];
+    const to = VULNERABILITY_STATUS_LABELS[String(e.details.to)];
+    return from && to ? `${base} in ${project}: ${from} → ${to}` : `${base} in ${project}`;
+  }
+  if (e.action === "vulnerability_commented") return `${base} in ${project}`;
   return `${base}: ${project}`;
 }

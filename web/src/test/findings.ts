@@ -138,6 +138,8 @@ export function detail(
         { ...occurrence, scan: v.first_scan },
       ],
       occurrences_total: 2,
+      history: [{ kind: "found", at: "2026-12-10T09:00:00Z", scan: v.first_scan }],
+      history_total: 1,
     },
     overrides,
   );

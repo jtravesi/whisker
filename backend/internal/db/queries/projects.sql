@@ -51,7 +51,7 @@ FROM scans
 WHERE project_id = ANY(@project_ids::uuid[])
 ORDER BY project_id, number DESC;
 
--- Open vulnerabilities of each project by rating, in the project's CVSS
+-- Open and confirmed vulnerabilities of each project by rating, in the project's CVSS
 -- version, with the thresholds of findings.Rating (F-011). None is not
 -- counted. Projects without a finished scan have no row.
 -- name: OpenVulnerabilityCounts :many
@@ -64,7 +64,7 @@ FROM projects p
 LEFT JOIN LATERAL (
     SELECT CASE WHEN p.cvss_version = '3.1' THEN x.cvss31_score ELSE x.cvss40_score END AS score
     FROM vulnerabilities x
-    WHERE x.project_id = p.id AND x.status = 'open'
+    WHERE x.project_id = p.id AND x.status IN ('open', 'confirmed')
 ) v ON true
 WHERE p.id = ANY(@project_ids::uuid[])
   AND EXISTS (SELECT 1 FROM scans s WHERE s.project_id = p.id AND s.status IN ('done', 'failed', 'cancelled'))

@@ -141,14 +141,56 @@ func viewer(ctx context.Context, q *sqlc.Queries, p auth.Principal, projectID uu
 	return v == cvss31, nil
 }
 
-// Statuses of a vulnerability. Those users set arrive with triage (F-012).
+// Statuses of a vulnerability (F-012).
 const (
-	StatusOpen  = "open"
-	StatusFixed = "fixed"
+	StatusOpen          = "open"
+	StatusConfirmed     = "confirmed"
+	StatusFalsePositive = "false-positive"
+	StatusAcceptedRisk  = "accepted-risk"
+	StatusFixed         = "fixed"
 )
+
+// Statuses has all of them.
+var Statuses = []string{StatusOpen, StatusConfirmed, StatusFalsePositive, StatusAcceptedRisk, StatusFixed}
 
 // MaxOccurrences bounds the occurrences returned with a vulnerability.
 const MaxOccurrences = 100
+
+// MaxHistory bounds the history entries returned with a vulnerability.
+const MaxHistory = 100
+
+// User is who did something, disabled or not.
+type User struct {
+	ID                    uuid.UUID
+	Username, DisplayName string
+}
+
+// Kinds of history entry.
+const (
+	HistoryFound   = "found"
+	HistoryStatus  = "status"
+	HistoryComment = "comment"
+)
+
+// HistoryEntry is something that happened to a vulnerability.
+type HistoryEntry struct {
+	Kind string
+	At   time.Time
+	// User did it or, when nil, Scan caused it.
+	User *User
+	Scan *ScanRef
+	// From and To are set for status changes.
+	From, To *string
+	// Comment is text a user wrote (SEC-16).
+	Comment *string
+}
+
+// Comment is a comment with its author.
+type Comment struct {
+	Text string
+	User User
+	At   time.Time
+}
 
 // ScanRef names a scan of the project.
 type ScanRef struct {
@@ -201,6 +243,11 @@ type Detail struct {
 	// Occurrences are the newest MaxOccurrences of OccurrencesTotal.
 	Occurrences      []Occurrence
 	OccurrencesTotal int64
+	// StatusComment is the latest comment since it has its status, or nil.
+	StatusComment *Comment
+	// History are the newest MaxHistory entries of HistoryTotal.
+	History      []HistoryEntry
+	HistoryTotal int64
 }
 
 // snapshot runs fn in one snapshot, so what it reads agrees.
@@ -231,7 +278,8 @@ type Filter struct {
 	// Severity and CVSS are in the version the project displays.
 	Severity *Severity
 	CVSS     *Range
-	// Status is a status or StatusAll. Empty: open, or all with ScanID.
+	// Status is a status, StatusActive or StatusAll. Empty: active, or all
+	// with ScanID.
 	Status         string
 	Category, Tool *string
 	CWE            *int32
@@ -242,8 +290,12 @@ type Filter struct {
 	Limit, Offset int32
 }
 
-// StatusAll is every status, in a Filter.
-const StatusAll = "all"
+// Groups of statuses, in a Filter.
+const (
+	// StatusActive is open and confirmed: what is still to be solved.
+	StatusActive = "active"
+	StatusAll    = "all"
+)
 
 // Range is a range of CVSS scores, both ends included. Scores have one
 // decimal.
@@ -300,10 +352,10 @@ func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UU
 		Lim: f.Limit, Off: f.Offset,
 	}
 	switch {
-	case f.Status == "" && f.ScanID == nil:
-		arg.Status = new(StatusOpen)
+	case f.Status == StatusActive, f.Status == "" && f.ScanID == nil:
+		arg.Statuses = []string{StatusOpen, StatusConfirmed}
 	case f.Status != "" && f.Status != StatusAll:
-		arg.Status = &f.Status
+		arg.Statuses = []string{f.Status}
 	}
 	if text := strings.TrimSpace(f.Query); text != "" {
 		arg.Pattern = new(db.Contains(text))
@@ -409,12 +461,54 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 			})
 		}
 		d.OccurrencesTotal, err = q.CountOccurrences(ctx, sqlc.CountOccurrencesParams{ProjectID: projectID, Fingerprint: r.Fingerprint})
-		return err
+		if err != nil {
+			return err
+		}
+		return addHistory(ctx, q, &d, r.CreatedAt)
 	})
 	if err != nil {
 		return Detail{}, err
 	}
 	return d, nil
+}
+
+// addHistory fills the history of d, first found at the time given, and its
+// status comment.
+func addHistory(ctx context.Context, q *sqlc.Queries, d *Detail, found time.Time) error {
+	events, err := q.ListVulnerabilityEvents(ctx, sqlc.ListVulnerabilityEventsParams{VulnerabilityID: d.ID, Lim: MaxHistory})
+	if err != nil {
+		return err
+	}
+	for _, e := range events {
+		h := HistoryEntry{Kind: e.Kind, At: e.CreatedAt, From: e.FromStatus, To: e.ToStatus, Comment: e.Comment}
+		if e.UserID != nil && e.Username != nil && e.DisplayName != nil {
+			h.User = &User{ID: *e.UserID, Username: *e.Username, DisplayName: *e.DisplayName}
+		}
+		if e.ScanID != nil && e.ScanNumber != nil {
+			h.Scan = &ScanRef{ID: *e.ScanID, Number: *e.ScanNumber}
+		}
+		d.History = append(d.History, h)
+	}
+	n, err := q.CountVulnerabilityEvents(ctx, d.ID)
+	if err != nil {
+		return err
+	}
+	d.HistoryTotal = n + 1
+	if n < MaxHistory {
+		first := d.First
+		d.History = append(d.History, HistoryEntry{Kind: HistoryFound, At: found, Scan: &first})
+	}
+	c, err := q.GetStatusComment(ctx, d.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if c.Comment != nil {
+		d.StatusComment = &Comment{Text: *c.Comment, At: c.CreatedAt, User: User{ID: c.UserID, Username: c.Username, DisplayName: c.DisplayName}}
+	}
+	return nil
 }
 
 // complete fills New and CWE, and returns the findings of the

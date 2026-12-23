@@ -1024,7 +1024,7 @@ paths:
       operationId: listVulnerabilities
       summary: List a project's vulnerabilities, most severe first
       description: >
-        The open ones or, with `scan_id`, every one that scan found, whatever its status,
+        The open and confirmed ones or, with `scan_id`, every one that scan found, whatever its status,
         unless `status` says otherwise (F-011). A vulnerability must match every filter
         given. They compare what the vulnerability shows, with severity and score in the
         CVSS version the project displays. Ordered by the CVSS score in the version the project displays (F-002
@@ -1147,7 +1147,7 @@ paths:
       - $ref: "#/components/parameters/VulnerabilityId"
     get:
       operationId: getVulnerability
-      summary: Get one vulnerability with its occurrences
+      summary: Get one vulnerability with its occurrences and history
       security:
         - sessionCookie: ["project:viewer"]
       responses:
@@ -1163,6 +1163,39 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/triage:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/VulnerabilityId"
+    post:
+      operationId: triageVulnerability
+      summary: Change the status of a vulnerability, comment on it, or both
+      description: >
+        Any status can follow any other (F-012). With the status it already has, it only adds
+        the comment, which is then required. The change is refused with `status_changed` when
+        the status is no longer `seen_status`. Archived projects are read-only.
+      security:
+        - sessionCookie: ["project:analyst"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TriageRequest"
+      responses:
+        "204":
+          description: Saved
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
 
 components:
   securitySchemes:
@@ -2000,10 +2033,64 @@ components:
 
     VulnerabilityStatus:
       type: string
-      enum: [open, fixed]
+      enum: [open, confirmed, false-positive, accepted-risk, fixed]
       description: >-
-        `fixed` is set when a newer scan no longer finds it. The statuses users set arrive
-        with triage (F-012).
+        Set by users (F-012). A newer scan that no longer finds an `open` or `confirmed` one
+        sets `fixed`, and undoes it if it comes back (F-011).
+
+    TriageRequest:
+      type: object
+      required: [seen_status, status]
+      additionalProperties: false
+      properties:
+        seen_status:
+          $ref: "#/components/schemas/VulnerabilityStatus"
+        status:
+          $ref: "#/components/schemas/VulnerabilityStatus"
+        comment:
+          type: string
+          maxLength: 2000
+          description: Plain text. It cannot be edited or deleted later.
+
+    StatusComment:
+      type: object
+      description: The latest comment written since the vulnerability has its status. Reports include it.
+      required: [text, user, at]
+      properties:
+        text:
+          type: string
+          description: Plain text a user wrote, escaped when displayed (SEC-16)
+        user:
+          $ref: "#/components/schemas/MemberUser"
+        at:
+          type: string
+          format: date-time
+
+    HistoryEntry:
+      type: object
+      description: >-
+        Something that happened to a vulnerability. `found`: `scan` found it first. `status`:
+        it went from `from_status` to `to_status`, by `user` or because of `scan`, with an
+        optional `comment` by the user. `comment`: `user` wrote it.
+      required: [kind, at]
+      properties:
+        kind:
+          type: string
+          enum: [found, status, comment]
+        at:
+          type: string
+          format: date-time
+        user:
+          $ref: "#/components/schemas/MemberUser"
+        scan:
+          $ref: "#/components/schemas/ScanRef"
+        from_status:
+          $ref: "#/components/schemas/VulnerabilityStatus"
+        to_status:
+          $ref: "#/components/schemas/VulnerabilityStatus"
+        comment:
+          type: string
+          description: Plain text a user wrote, escaped when displayed (SEC-16)
 
     ScanRef:
       type: object
@@ -2167,7 +2254,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Vulnerability"
         - type: object
-          required: [advisories, occurrences, occurrences_total]
+          required: [advisories, occurrences, occurrences_total, history, history_total]
           properties:
             advisories:
               type: array
@@ -2180,6 +2267,16 @@ components:
               items:
                 $ref: "#/components/schemas/Occurrence"
             occurrences_total:
+              type: integer
+              format: int64
+            status_comment:
+              $ref: "#/components/schemas/StatusComment"
+            history:
+              type: array
+              description: What happened to it, newest first, at most 100
+              items:
+                $ref: "#/components/schemas/HistoryEntry"
+            history_total:
               type: integer
               format: int64
 
@@ -2283,7 +2380,8 @@ components:
 
     VulnerabilityStatusFilter:
       type: string
-      enum: [open, fixed, all]
+      description: One status, `active` (open and confirmed) or `all`
+      enum: [active, open, confirmed, false-positive, accepted-risk, fixed, all]
 
     OWASPCode:
       type: string
@@ -2313,7 +2411,7 @@ components:
     VulnerabilityStatusFilter:
       name: status
       in: query
-      description: Without it, `open`, or `all` when `scan_id` is given
+      description: Without it, `active`, or `all` when `scan_id` is given
       schema:
         $ref: "#/components/schemas/VulnerabilityStatusFilter"
     VulnerabilityCategory:
@@ -2428,7 +2526,7 @@ components:
         `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`,
         `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload
         was rejected or its code deleted), `upload_used` (another scan uses the upload),
-        `tool_unavailable`, `scan_finished`.
+        `tool_unavailable`, `scan_finished`, `status_changed`.
       content:
         application/json:
           schema:
