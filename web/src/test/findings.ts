@@ -123,6 +123,8 @@ export function detail(
   return merge<VulnerabilityDetail>(
     {
       ...v,
+      weaknesses: v.cwe.map((id) => ({ id, name: `Weakness ${id}` })),
+      attack_patterns: [{ id: 66, name: "SQL Injection" }],
       advisories: d
         ? [
             {

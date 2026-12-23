@@ -245,6 +245,9 @@ type Occurrence struct {
 // Detail is a vulnerability with everything its page shows.
 type Detail struct {
 	Vulnerability
+	// AttackPatterns are the CAPEC ones related to its CWE IDs, the lead's
+	// first.
+	AttackPatterns []taxonomy.AttackPattern
 	// Advisories is empty for anything but dependencies.
 	Advisories []Advisory
 	// Occurrences are the newest MaxOccurrences of OccurrencesTotal.
@@ -455,6 +458,7 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 			return err
 		}
 		d.Vulnerability, d.Texts, d.TextsVersion = vs[0], texts, r.TextsVersion
+		d.AttackPatterns = taxonomy.CWE().Patterns(d.Lead.CWE, d.CWE)
 		if d.Lead.Dependency != nil {
 			for _, l := range last {
 				d.Advisories = append(d.Advisories, advisory(l, by31))

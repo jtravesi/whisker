@@ -238,6 +238,10 @@ Implementation notes for the 0.2 findings screens, fourth part: several values i
 - Status starts with Open and Confirmed checked, which replaces the "Open + Confirmed" option. The footer names all the chosen ones: "Open + Confirmed + Fixed".
 - CWE takes 50 at most; the list then says so and disables the rest.
 
+Implementation notes for the 0.2 scoring screens, first part: CWE names and CAPEC (F-013):
+- The four taxonomy cards are laid out as designed; under 1200 px they are in two columns, and under 900 px in one. The CWE card uses MITRE's official names.
+- **Approved difference from the design**, which draws one attack pattern: the CAPEC card shows up to three and "Show all 6" for the rest. Its label says "CAPEC · related attacks", because they come from the CWE and prove nothing here; without any it says "MITRE lists none for this weakness" (neither drawn).
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.

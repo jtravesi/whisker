@@ -151,7 +151,7 @@ Fingerprints keep findings stable across scans so triage carries over (new / per
 ## 7. Taxonomy and scoring
 - **CWE** (MITRE) is the pivot. Tools that do not report CWE get it from per-tool mapping tables.
 - **OWASP Top 10:2025** is derived from CWE using MITRE's CWE view 1450 (*OWASP Top Ten (2025) Category*): `taxonomy/owasp-top10-2025.json`, generated from the CWE catalogue by `backend/internal/taxonomy/importcwe` (see `taxonomy/README.md`), maps each of its 249 CWEs to exactly one category.
-- **CAPEC** attack patterns derived from MITRE's CWE↔CAPEC relationships; verifiers record the CAPEC pattern they exercised. ATT&CK is not used.
+- **CAPEC** attack patterns derived from MITRE's CWE↔CAPEC relationships, computed when a finding is read from an embedded table (`taxonomy/cwe-capec.json`), so a newer table applies to every finding; verifiers record the CAPEC pattern they exercised. ATT&CK is not used.
 - **CVSS**: both 3.1 and 4.0 vectors stored per finding; the project setting selects which one is displayed and reported. SCA findings take the CVE's vectors, and a version it lacks is estimated and flagged; others get default vectors per rule (Opengrep rule metadata) or per CWE (tables in `taxonomy/`), adjustable by analysts. Qualitative rating: critical from 9.0, high from 7.0, medium from 4.0, low above 0, none at 0.
 - Mapping tables are versioned data files under `taxonomy/`, with tests.
 

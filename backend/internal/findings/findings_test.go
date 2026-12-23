@@ -387,6 +387,10 @@ func TestDependencyWithSeveralAdvisories(t *testing.T) {
 	if len(d.Occurrences) != 1 || d.OccurrencesTotal != 1 {
 		t.Fatalf("one occurrence per scan, got %d of %d", len(d.Occurrences), d.OccurrencesTotal)
 	}
+	// Those of the lead (CWE-20 and 1333) come before those of the rest (CWE-1321).
+	if n := len(d.AttackPatterns); n < 50 || d.AttackPatterns[0].Level != "Standard" || d.AttackPatterns[n-1].ID != 180 {
+		t.Errorf("attack patterns: %+v", d.AttackPatterns)
+	}
 	// The other version has another lead and order.
 	f.displayCVSS31()
 	d = f.get("lodash")
