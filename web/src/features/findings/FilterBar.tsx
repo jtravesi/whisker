@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "../../components/icons.tsx";
+import { MultiSelect } from "../../components/MultiSelect.tsx";
 import { SrOnly } from "../../components/ui.tsx";
-import { isArchived, type Project } from "../projects/format.ts";
-import { Select } from "../projects/parts.tsx";
+import type { Project } from "../projects/format.ts";
+import { ProjectOptions, Select } from "../projects/parts.tsx";
 import { TOOLS, type Scan } from "../scans/format.ts";
 import a from "../users/admin.module.css";
 import {
@@ -24,7 +25,6 @@ import {
   SEVERITY_LABELS,
   STATUS_LABELS,
 } from "./format.ts";
-import { MultiSelect } from "./MultiSelect.tsx";
 
 const SEARCH_MS = 300;
 
@@ -79,22 +79,14 @@ export function FilterBar({
         {projects && (
           <Select
             label="Project"
-            fieldClassName={s.filterField}
+            fieldClassName={a.filterField}
             small
             width={150}
             value={f.project ?? ""}
             // Scans belong to a project.
             onChange={(e) => onChange({ project: e.target.value || null, scan: null })}
           >
-            <option value="">All projects</option>
-            {[...projects]
-              .sort((x, y) => Number(isArchived(x)) - Number(isArchived(y)))
-              .map((x) => (
-                <option key={x.id} value={x.name}>
-                  {x.name}
-                  {isArchived(x) && " (archived)"}
-                </option>
-              ))}
+            <ProjectOptions projects={projects} />
           </Select>
         )}
         <MultiSelect
@@ -121,7 +113,7 @@ export function FilterBar({
         />
         <Select
           label="CVSS"
-          fieldClassName={s.filterField}
+          fieldClassName={a.filterField}
           small
           width={100}
           value={f.cvss ?? ""}
@@ -136,7 +128,7 @@ export function FilterBar({
         </Select>
         <Select
           label="Scan"
-          fieldClassName={s.filterField}
+          fieldClassName={a.filterField}
           small
           width={90}
           disabled={projects !== undefined && f.project === null}

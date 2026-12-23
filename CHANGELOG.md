@@ -13,6 +13,7 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 - **Report texts**: edit the title, description, impact, remediation and reproduction steps of a vulnerability on its page. Later scans never change an edited text, the search finds both the new and the original title, and the tool's text can be restored.
 - **Attack patterns**: a finding's page shows the CAPEC attack patterns MITRE relates to its CWEs, and the names of the CWEs.
 - **CVSS adjustments**: Managers, Analysts and admins can change the CVSS vector of a vulnerability on its page, with a justification, and restore the original. Lists, filters and counts use the adjusted score and mark it "adj.". Later scans keep it, unless one finds a new CVE in the package.
+- **Scans page** in the sidebar, with the scans of all your projects. Filter them by project, status and who launched them; a project's Scans tab has the same filters. The address of the page keeps them.
 
 ### Changed
 - A project's open findings count its open and confirmed vulnerabilities, not everything its newest scan reported.

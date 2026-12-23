@@ -250,6 +250,13 @@ Implementation notes for the 0.2 scoring screens, second part: adjusting the CVS
 - History has both vectors under "Jane Doe adjusted CVSS 4.0 9.3 → 8.7", and the justification (not drawn). The audit log says "Finding score adjusted in acme-webshop: CVSS 4.0 9.3 → 8.7".
 - States that are not drawn: "Calculating the score…"; when the score cannot be calculated, a warning says that it can still be saved; saving the vector it already has, or the original, says so. When someone else has changed the score, a warning shows the current one, and what was chosen and written stays. If the project shows another version or the user can no longer adjust, the editor stays read-only so that the justification can be copied.
 
+Implementation notes for the 0.2 scans screens: the global Scans page and the filters (F-011):
+- The sidebar has the designed Scans entry, between Projects and Findings. The project's Scans tab has the same filters, but for Project, and shows them once the project has a scan.
+- **Approved difference from the design**: Status takes several values, with the list of checkboxes of the Findings filters. The Mode filter, tagged 0.2, waits for 0.3: until then there is one mode.
+- "Launched by" lists usernames, like the column, without the display names drawn.
+- As in Findings, the Project filter lists archived projects last, as "a-old (archived)", and their scans show only when chosen. Changing the project clears "Launched by".
+- States that are not drawn: with no scans in any project it says "Scans are launched from a project. Those of all your projects appear here."; a project in the URL that does not exist, or is not visible, says so; someone from a link who launched none of the scans is "Unknown user".
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.

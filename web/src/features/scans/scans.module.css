@@ -244,6 +244,24 @@
 .scanLink {
   font-weight: 600;
 }
+/* The Project column makes the table wider: less room between columns. */
+@media (max-width: 1400px) {
+  table.withProject th,
+  table.withProject td {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}
+.project {
+  display: block;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  color: var(--color-text);
+}
 .statusCell {
   display: flex;
   flex-direction: column;

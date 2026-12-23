@@ -3,7 +3,14 @@ import { useId, useState, type ReactNode, type SelectHTMLAttributes } from "reac
 import { Icon } from "../../components/icons.tsx";
 import { Chip, cx } from "../../components/ui.tsx";
 import { initials } from "../../session/session.ts";
-import { memberName, ROLE_LABELS, type EffectiveRole, type MemberUser } from "./format.ts";
+import {
+  isArchived,
+  memberName,
+  ROLE_LABELS,
+  type EffectiveRole,
+  type MemberUser,
+  type Project,
+} from "./format.ts";
 import s from "./projects.module.css";
 
 /** Role chips (iteration 1c tokens): Manager accent, Analyst success, Viewer neutral, Admin violet. */
@@ -64,6 +71,23 @@ export function Select({
         </span>
       </span>
     </label>
+  );
+}
+
+/** The options of a Project filter: active projects first, both by name. */
+export function ProjectOptions({ projects }: { projects: Project[] }) {
+  return (
+    <>
+      <option value="">All projects</option>
+      {[...projects]
+        .sort((x, y) => Number(isArchived(x)) - Number(isArchived(y)))
+        .map((x) => (
+          <option key={x.id} value={x.name}>
+            {x.name}
+            {isArchived(x) && " (archived)"}
+          </option>
+        ))}
+    </>
   );
 }
 

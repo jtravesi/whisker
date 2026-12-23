@@ -42,7 +42,7 @@ function AllFindings() {
   const project = projects.data?.find((x) => x.name === filters.project) ?? null;
   const projectId = project?.id ?? "";
   // The Scan filter offers the newest page of the project's scans (50).
-  const scans = useScans(projectId, 0, project !== null);
+  const scans = useScans(projectId, undefined, project !== null);
   // Not those of the project chosen before.
   const list = (project && !scans.isPlaceholderData && scans.data?.scans) || [];
   const listed = list.find((x) => x.id === filters.scan);

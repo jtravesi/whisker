@@ -29,7 +29,7 @@ export function FindingsPage() {
   const { project, me } = useProjectContext();
   const [params, setParams] = useSearchParams();
   // The Scan filter offers the newest page of scans (50).
-  const scans = useScans(project.id, 0);
+  const scans = useScans(project.id);
   const filters = parseFilters(params);
   const requested = filters.scan;
   const list = scans.data?.scans ?? [];
