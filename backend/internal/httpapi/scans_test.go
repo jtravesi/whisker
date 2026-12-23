@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,9 @@ type fakeScans struct {
 	mu    sync.Mutex
 	err   error // returned by every method when set
 	last  scans.Launch
+	// filter is the last one requested, and project that of ListAll.
+	filter  scans.Filter
+	project *uuid.UUID
 }
 
 func cannedScan(projectID uuid.UUID) scans.Scan {
@@ -49,8 +53,20 @@ func (f *fakeScans) Launch(_ context.Context, _ auth.Principal, projectID uuid.U
 	return cannedScan(projectID), f.err
 }
 
-func (f *fakeScans) List(_ context.Context, _ auth.Principal, projectID uuid.UUID, _, _ int32) ([]scans.Scan, int64, error) {
-	return []scans.Scan{cannedScan(projectID)}, 1, f.err
+func (f *fakeScans) List(_ context.Context, _ auth.Principal, projectID uuid.UUID, filter scans.Filter) (scans.Page, error) {
+	f.mu.Lock()
+	f.filter = filter
+	f.mu.Unlock()
+	return scans.Page{Scans: []scans.Scan{cannedScan(projectID)}, Total: 1, Projects: 3, Launchers: []scans.User{{ID: uuid.New(), Username: "jose"}}}, f.err
+}
+
+func (f *fakeScans) ListAll(ctx context.Context, p auth.Principal, project *uuid.UUID, filter scans.Filter) (scans.Page, error) {
+	page, err := f.List(ctx, p, uuid.New(), filter)
+	f.mu.Lock()
+	f.project = project
+	f.mu.Unlock()
+	page.Scans[0].ProjectName = "webshop"
+	return page, err
 }
 
 func (f *fakeScans) Get(_ context.Context, _ auth.Principal, projectID, _ uuid.UUID) (scans.Scan, error) {
@@ -139,7 +155,8 @@ func TestScanShapes(t *testing.T) {
 	w := newProjectWorld(t)
 	rec := serve(w.h, http.MethodGet, w.scansPath(), "", w.as("viewer")...)
 	var list ScanList
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || list.Total != 1 || len(list.Scans) != 1 {
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || list.Total != 1 || len(list.Scans) != 1 ||
+		len(list.Launchers) != 1 || list.Launchers[0].Username != "jose" {
 		t.Fatalf("list: %d %s", rec.Code, rec.Body)
 	}
 	if jobs := list.Scans[0].Jobs; len(jobs) != 2 || jobs[0].Files != nil || jobs[1].Files == nil ||
@@ -151,6 +168,60 @@ func TestScanShapes(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &s) != nil || s.Status != ScanStatusCancelled ||
 		s.CancelledBy == nil || s.CancelledBy.Username != "lsanz" || s.FailReason != nil {
 		t.Fatalf("cancel: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestListAllScans(t *testing.T) {
+	w := newProjectWorld(t)
+	const path = "/api/v1/scans"
+	if rec := serve(w.h, http.MethodGet, path, ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("no session: %d", rec.Code)
+	}
+	rec := serve(w.h, http.MethodGet, path, "", w.as("viewer")...)
+	var list AllScanList
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || list.Total != 1 || list.Projects != 3 ||
+		len(list.Scans) != 1 || len(list.Launchers) != 1 || list.Launchers[0].Username != "jose" {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	s := list.Scans[0]
+	if s.Project.Name != "webshop" || s.Project.Id != s.ProjectId || s.Number != 13 || s.Status != ScanStatusFailed || s.FailReason == nil ||
+		s.Mode != ScanModeSast || s.Upload.FileName != "app.zip" || s.Upload.FilesDeletedAt == nil || len(s.Tools) != 2 || len(s.Jobs) != 2 ||
+		s.LaunchedBy.Username != "jose" || s.CreatedAt.IsZero() || s.StartedAt == nil || s.FinishedAt == nil {
+		t.Errorf("scan: %s", rec.Body)
+	}
+	if w.fs.project != nil || !reflect.DeepEqual(w.fs.filter, scans.Filter{Limit: 50}) {
+		t.Errorf("defaults: %v, %+v", w.fs.project, w.fs.filter)
+	}
+
+	project, by := uuid.New(), uuid.New()
+	query := "?status=done&status=failed&limit=5&offset=10&launched_by=" + by.String()
+	want := scans.Filter{Statuses: []scans.Status{"done", "failed"}, LaunchedBy: &by, Limit: 5, Offset: 10}
+	rec = serve(w.h, http.MethodGet, path+query+"&project_id="+project.String(), "", w.as("viewer")...)
+	if rec.Code != http.StatusOK || w.fs.project == nil || *w.fs.project != project || !reflect.DeepEqual(w.fs.filter, want) {
+		t.Errorf("filters: %d, %v, %+v", rec.Code, w.fs.project, w.fs.filter)
+	}
+	w.fs.filter = scans.Filter{}
+	if rec = serve(w.h, http.MethodGet, w.scansPath()+query, "", w.as("viewer")...); rec.Code != http.StatusOK || !reflect.DeepEqual(w.fs.filter, want) {
+		t.Errorf("filters of a project: %d, %+v", rec.Code, w.fs.filter)
+	}
+	for _, query := range []string{
+		"?limit=101", "?limit=0", "?offset=-1", "?status=open", "?status=", "?status=done&status=x", "?status=done,failed",
+		"?status=done" + strings.Repeat("&status=done", 5), "?launched_by=jose",
+	} {
+		for _, p := range []string{path, w.scansPath()} {
+			if rec := serve(w.h, http.MethodGet, p+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
+				t.Errorf("%s%s: %d", p, query, rec.Code)
+			}
+		}
+	}
+	if rec := serve(w.h, http.MethodGet, path+"?project_id=webshop", "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid project: %d", rec.Code)
+	}
+	for err, status := range map[error]int{projects.ErrNotFound: 404, errors.New("db on fire"): 500} {
+		w.fs.err = err
+		if rec := serve(w.h, http.MethodGet, path, "", w.as("viewer")...); rec.Code != status {
+			t.Errorf("%v: %d", err, rec.Code)
+		}
 	}
 }
 

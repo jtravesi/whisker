@@ -649,11 +649,7 @@ func fromRow(r sqlc.Finding, by31 bool) Finding {
 	f.CVSS31, f.CVSS40 = originals(r.Cvss31Vector, r.Cvss31Score, r.Cvss31Estimated, r.Cvss40Vector, r.Cvss40Score, r.Cvss40Estimated)
 	f.Severity = severity(f.CVSS31, f.CVSS40, by31)
 	if r.Owasp != nil {
-		o := OWASP{ID: *r.Owasp}
-		if c, ok := taxonomy.OWASP2025().Category(*r.Owasp); ok {
-			o.Name = c.Name
-		}
-		f.OWASP = &o
+		f.OWASP = new(owaspCategory(*r.Owasp))
 	}
 	return f
 }

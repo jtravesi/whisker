@@ -608,6 +608,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the scans of every project visible to the caller, newest first
+         * @description Members see those of their projects; admins, those of every project. Archived projects are left out unless `project_id` names one (F-011).
+         */
+        get: operations["listAllScans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count the vulnerabilities of every project visible to the caller
+         * @description Members see those of their projects; admins, those of every project. Archived projects are left out (F-011). Each vulnerability is rated in the CVSS version its own project displays, with its adjusted score if it has one (F-013).
+         */
+        get: operations["getDashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** Count a project's vulnerabilities */
+        get: operations["getProjectDashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/vulnerabilities": {
         parameters: {
             query?: never;
@@ -1224,8 +1283,36 @@ export interface components {
         };
         ScanList: {
             scans: components["schemas"]["Scan"][];
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description How many match every filter
+             */
             total: number;
+            /** @description Who launched the scans of the project, without filters, by username. Values for `launched_by`. */
+            launchers: components["schemas"]["UserRef"][];
+        };
+        /** @description A scan with its project */
+        ProjectScan: components["schemas"]["Scan"] & {
+            project: {
+                /** Format: uuid */
+                id: string;
+                name: components["schemas"]["ProjectName"];
+            };
+        };
+        AllScanList: {
+            scans: components["schemas"]["ProjectScan"][];
+            /**
+             * Format: int64
+             * @description How many match every filter
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description How many projects those belong to
+             */
+            projects: number;
+            /** @description Who launched the scans of the projects listed, without filters, by username. Values for `launched_by`. */
+            launchers: components["schemas"]["UserRef"][];
         };
         /**
          * @description Qualitative rating of the CVSS score in the version the project displays
@@ -1520,6 +1607,49 @@ export interface components {
             /** Format: int64 */
             none: number;
         };
+        /** @description Counts of vulnerabilities (F-011). Open ones are those with status open or confirmed. Each count is the total of the list of vulnerabilities with the same filter. */
+        Dashboard: {
+            /**
+             * Format: int64
+             * @description How many projects are covered
+             */
+            projects: number;
+            /** @description Whether any scan of those projects is done, failed or cancelled */
+            has_finished_scan: boolean;
+            /** @description Open vulnerabilities of each severity */
+            severities: {
+                /** Format: int64 */
+                critical: number;
+                /** Format: int64 */
+                high: number;
+                /** Format: int64 */
+                medium: number;
+                /** Format: int64 */
+                low: number;
+                /** Format: int64 */
+                none: number;
+            };
+            /** @description Open vulnerabilities of each OWASP Top 10:2025 category that has any, highest count first. Those without a category are not counted here. */
+            owasp: {
+                code: components["schemas"]["OWASPCode"];
+                /** @example Injection */
+                name: string;
+                /** Format: int64 */
+                count: number;
+            }[];
+            /** @description Open vulnerabilities each tool found, highest count first, without tools that have none */
+            tools: {
+                tool: components["schemas"]["ScanTool"];
+                /** Format: int64 */
+                count: number;
+            }[];
+            /** @description All the vulnerabilities in each status, the five of them, in order */
+            statuses: {
+                status: components["schemas"]["VulnerabilityStatus"];
+                /** Format: int64 */
+                count: number;
+            }[];
+        };
         /**
          * @description A range of scores, both ends included
          * @enum {string}
@@ -1642,6 +1772,10 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Any of these statuses */
+        ScanStatusFilter: components["schemas"]["ScanStatus"][];
+        /** @description Launched by this user. No scans, not 404, for a user the caller cannot see. */
+        ScanLaunchedBy: string;
         /** @description Text in the title, file path, rule ID, package, or any CVE or advisory ID. Any part matches, ignoring case; every character is literal. */
         VulnerabilityQuery: string;
         /** @description Any of these severities */
@@ -2517,6 +2651,10 @@ export interface operations {
     listScans: {
         parameters: {
             query?: {
+                /** @description Any of these statuses */
+                status?: components["parameters"]["ScanStatusFilter"];
+                /** @description Launched by this user. No scans, not 404, for a user the caller cannot see. */
+                launched_by?: components["parameters"]["ScanLaunchedBy"];
                 limit?: number;
                 offset?: number;
             };
@@ -2601,6 +2739,87 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listAllScans: {
+        parameters: {
+            query?: {
+                /** @description One project, archived or not. 404 when the caller cannot see it. */
+                project_id?: string;
+                /** @description Any of these statuses */
+                status?: components["parameters"]["ScanStatusFilter"];
+                /** @description Launched by this user. No scans, not 404, for a user the caller cannot see. */
+                launched_by?: components["parameters"]["ScanLaunchedBy"];
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of scans */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllScanList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dashboard"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getProjectDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dashboard"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listVulnerabilities: {
