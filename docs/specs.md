@@ -355,19 +355,21 @@ A **finding** is what one tool reported in one scan. A **vulnerability** is the 
 They work on vulnerabilities, in a project's Findings tab and on a new **Findings** page in the sidebar that covers every project the caller can see.
 
 **Filters**
-- Each filter takes one value, and a vulnerability must match all of them. They compare what the list shows for it:
+- Severity, Status, Category, Tool, CWE and OWASP take one or more values: a vulnerability matches a filter with any of them, and must match every filter. For example, Category "SAST, Secrets" with Severity "Critical, High" lists what is SAST or a secret, and also critical or high. CVSS, Scan and Project take one value. They compare what the list shows for it:
 
 | Filter | Matches |
 |---|---|
-| Severity | its severity in the project's CVSS version, None included |
+| Severity | one of these severities, in the project's CVSS version, None included |
 | CVSS | its score in that version: 9.0–10, 7.0–8.9, 4.0–6.9 or 0.1–3.9 |
-| Status | one status, all of them, or the default: `open` and `confirmed` |
-| Category, Tool | its category (SAST, SCA, Secrets) and the tool that found it |
-| CWE | any of its CWE IDs |
-| OWASP | its Top 10:2025 category |
+| Status | one of these statuses. `open` and `confirmed` by default |
+| Category, Tool | one of these categories (SAST, SCA, Secrets), found by one of these tools |
+| CWE | it has at least one of these CWE IDs |
+| OWASP | one of these Top 10:2025 categories |
 | Scan | the scan found it |
 | New in latest scan | it is new, as defined above |
 
+- A filter with several values opens a list of checkboxes, usable with the keyboard alone. The table follows each change without closing the list. "All" clears the checkboxes, and no checkbox means no filter, in Status too.
+- The closed filter names what is chosen: "All", "SAST", "SAST, Secrets", or "3 selected" when the names do not fit.
 - Choosing a scan shows every status, as it does today, unless the user has also chosen one.
 - The lists offer only what exists: the tools, categories and statuses of the installed version (DAST arrives with 0.3, the other statuses with triage), and the CWE IDs of the vulnerabilities the caller can see on that page.
 
@@ -380,7 +382,7 @@ They work on vulnerabilities, in a project's Findings tab and on a new **Finding
 - Most severe first, 50 per page. Changing a filter or the search goes back to the first page.
 - Above the table, a summary counts the vulnerabilities of each severity, None included. It follows the search and every filter except Severity, so it shows what the other severities hold.
 - With no match, the page says so and offers to clear the filters.
-- The URL keeps the search, the filters and the page, so a filtered list can be reloaded or shared. The link back from a vulnerability returns to it. A value in the URL that is not valid is ignored.
+- The URL keeps the search, the filters and the page, so a filtered list can be reloaded or shared. The link back from a vulnerability returns to it. A value in the URL that is not valid is ignored, and the valid ones of the same filter still apply. Links made before filters took several values keep working.
 
 **Findings page (all projects)**
 - It lists the vulnerabilities of every project the caller is a member of, or of every project for an admin, with a Project column and filter. Archived projects are left out, unless the Project filter names one.
@@ -390,10 +392,10 @@ They work on vulnerabilities, in a project's Findings tab and on a new **Finding
 **API**
 - The list of a project's vulnerabilities takes the filters and the search, and returns the severity counts and the CWE IDs to offer. A second list covers all the projects the caller can see, with the project of each vulnerability.
 - Access is applied in the query itself: totals, counts and CWE IDs never include a project the caller cannot see (SEC-30, SEC-31). A project or scan the caller cannot see answers 404, the same as one that does not exist.
-- Filters with invalid values are refused with 400. Search text is always a query parameter, never part of the SQL. Both lists have authorisation tests with other projects' IDs (SEC-32).
+- A filter with several values is sent as a list, with no more values than the filter offers, or 50 for CWE. Filters with invalid values are refused with 400. Search text is always a query parameter, never part of the SQL. Both lists have authorisation tests with other projects' IDs (SEC-32).
 - A list with 20,000 vulnerabilities answers in under a second.
 
-**Out of scope for this item:** several values in one filter, saved filters, sorting by other columns, export (reports, 0.8), filters by verification (0.6), and the dashboard and global Scans page (last 0.2 item).
+**Out of scope for this item:** several projects, scans or CVSS ranges at once, excluding a value, saved filters, sorting by other columns, export (reports, 0.8), filters by verification (0.6), and the dashboard and global Scans page (last 0.2 item).
 
 ### F-012 Triage
 - Statuses: `open`, `confirmed`, `false-positive`, `accepted-risk`, `fixed`.
@@ -414,7 +416,7 @@ Triage works on vulnerabilities (F-011), on the finding's page.
 - A person can move a vulnerability from any status to any other: `open`, `confirmed`, `false-positive`, `accepted-risk` or `fixed`. The change can carry a comment, which is optional.
 - What scans do with each status is defined in F-011 ("Across scans"). This work completes it: a `confirmed` vulnerability that is no longer found becomes `fixed` and goes back to `confirmed` if it returns; one that a person marked `fixed` goes back to `open`; `false-positive` and `accepted-risk` stay, except for a dependency with a CVE or advisory it did not have.
 - If the status has changed since the page was loaded, by a scan or another person, the change is refused with 409. The page then shows the current status and keeps the comment being written.
-- The Findings lists and the projects list's Open findings count `open` and `confirmed` by default, and the Status filter offers every status and "Open + Confirmed".
+- The Findings lists and the projects list's Open findings count `open` and `confirmed` by default, and the Status filter offers every status.
 
 **Comments**
 - Saving a comment without changing the status adds it to the history. A comment is plain text of up to 2,000 characters, and cannot be edited or deleted.
