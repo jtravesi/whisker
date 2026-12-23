@@ -73,7 +73,7 @@ func TestListAllShowsOnlyVisibleProjects(t *testing.T) {
 
 	// No filter reaches what the caller cannot see.
 	for name, filter := range map[string]findings.Filter{
-		"search": {Query: "foreign"}, "CWE": {CWE: new(int32(666))}, "all statuses": {Status: "all", Query: "x.py"},
+		"search": {Query: "foreign"}, "CWE": {CWEs: []int32{666}}, "all statuses": {Statuses: findings.Statuses, Query: "x.py"},
 	} {
 		if page := f.all(f.viewer, nil, filter); page.Total != 0 || page.Projects != 0 || len(page.CVSSVersions) != 0 || page.Severities["critical"] != 0 {
 			t.Errorf("%s: %+v", name, page)
@@ -120,7 +120,7 @@ func TestListAllLeavesArchivedProjectsOut(t *testing.T) {
 	if page := f.all(f.viewer, nil, findings.Filter{}); page.Total != 0 || len(page.CWEs) != 0 {
 		t.Errorf("viewer: %+v", page)
 	}
-	page := f.all(f.viewer, &f.project, findings.Filter{ScanID: &f.scan, Severity: new(findings.SeverityHigh)})
+	page := f.all(f.viewer, &f.project, findings.Filter{ScanID: &f.scan, Severities: []findings.Severity{findings.SeverityHigh}})
 	if placed(page) != "webshop/hash,webshop/tls" || page.Projects != 1 || !slices.Equal(page.CWEs, []int32{89}) {
 		t.Errorf("named: %s, %+v", placed(page), page)
 	}
@@ -147,7 +147,7 @@ func TestListAllRatesInEachProjectsVersion(t *testing.T) {
 		t.Errorf("rated %+v", v)
 	}
 	// The versions and projects are those of what matches, severity included.
-	page = f.all(f.admin, nil, findings.Filter{Severity: new(findings.SeverityHigh)})
+	page = f.all(f.admin, nil, findings.Filter{Severities: []findings.Severity{findings.SeverityHigh}})
 	if placed(page) != "webshop/hash,webshop/tls" || page.Projects != 1 || !slices.Equal(page.CVSSVersions, []string{"4.0"}) || page.Severities["critical"] != 2 {
 		t.Errorf("high: %s, %+v", placed(page), page)
 	}

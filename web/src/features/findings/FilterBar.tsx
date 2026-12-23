@@ -6,7 +6,15 @@ import { isArchived, type Project } from "../projects/format.ts";
 import { Select } from "../projects/parts.tsx";
 import { TOOLS, type Scan } from "../scans/format.ts";
 import a from "../users/admin.module.css";
-import { cleanQuery, MAX_QUERY, shownStatus, type Filters } from "./filters.ts";
+import {
+  chooseStatus,
+  cleanQuery,
+  keysOf,
+  MAX_CWES,
+  MAX_QUERY,
+  shownStatus,
+  type Filters,
+} from "./filters.ts";
 import s from "./findings.module.css";
 import {
   CATEGORY_LABELS,
@@ -14,8 +22,9 @@ import {
   cweLabel,
   OWASP_NAMES,
   SEVERITY_LABELS,
-  STATUS_FILTER_LABELS,
+  STATUS_LABELS,
 } from "./format.ts";
+import { MultiSelect } from "./MultiSelect.tsx";
 
 const SEARCH_MS = 300;
 
@@ -38,40 +47,31 @@ export function FilterBar({
   cwes: number[];
   onChange: (change: Partial<Filters>) => void;
 }) {
-  // A CWE from a link stays selectable when no vulnerability has it now.
-  const allCwes = f.cwe === null || cwes.includes(f.cwe) ? cwes : [f.cwe, ...cwes];
+  // A CWE from a link stays in the list when no vulnerability has it now.
+  const allCwes = [...new Set([...cwes, ...f.cwe])].sort((x, y) => x - y);
   return (
     <div className={s.filters}>
       <div className={s.filterRow}>
         <SearchBox value={f.q} onSearch={(q) => onChange({ q })} />
-        <FilterSelect
+        <MultiSelect
           label="Severity"
-          width={120}
-          all="All"
-          value={f.severity}
-          options={SEVERITY_LABELS}
+          width={140}
+          values={f.severity}
+          options={optionsOf(SEVERITY_LABELS)}
           onChange={(severity) => onChange({ severity })}
         />
-        <Select
+        <MultiSelect
           label="Status"
-          fieldClassName={s.filterField}
-          small
           width={170}
-          value={shownStatus(f)}
-          onChange={(e) => onChange({ status: e.target.value as Filters["status"] })}
-        >
-          {Object.entries(STATUS_FILTER_LABELS).map(([status, label]) => (
-            <option key={status} value={status}>
-              {label}
-            </option>
-          ))}
-        </Select>
-        <FilterSelect
+          values={shownStatus(f)}
+          options={optionsOf(STATUS_LABELS)}
+          onChange={(status) => onChange({ status: chooseStatus(f, status) })}
+        />
+        <MultiSelect
           label="Category"
-          width={110}
-          all="All"
-          value={f.category}
-          options={CATEGORY_LABELS}
+          width={152}
+          values={f.category}
+          options={optionsOf(CATEGORY_LABELS)}
           onChange={(category) => onChange({ category })}
         />
       </div>
@@ -97,45 +97,43 @@ export function FilterBar({
               ))}
           </Select>
         )}
-        <FilterSelect
+        <MultiSelect
           label="Tool"
           width={190}
-          all="All"
-          value={f.tool}
-          options={TOOL_LABELS}
+          values={f.tool}
+          options={optionsOf(TOOL_LABELS)}
           onChange={(tool) => onChange({ tool })}
         />
-        <Select
+        <MultiSelect
           label="CWE"
+          width={130}
+          max={MAX_CWES}
+          values={f.cwe}
+          options={allCwes.map((id) => ({ value: id, label: cweLabel(id) }))}
+          onChange={(cwe) => onChange({ cwe })}
+        />
+        <MultiSelect
+          label="OWASP"
+          width={130}
+          values={f.owasp}
+          options={OWASP_OPTIONS}
+          onChange={(owasp) => onChange({ owasp })}
+        />
+        <Select
+          label="CVSS"
           fieldClassName={s.filterField}
           small
-          width={110}
-          value={f.cwe ?? ""}
-          onChange={(e) => onChange({ cwe: e.target.value ? Number(e.target.value) : null })}
+          width={100}
+          value={f.cvss ?? ""}
+          onChange={(e) => onChange({ cvss: (e.target.value || null) as Filters["cvss"] })}
         >
-          <option value="">All</option>
-          {allCwes.map((id) => (
-            <option key={id} value={id}>
-              {cweLabel(id)}
+          <option value="">Any</option>
+          {optionsOf(CVSS_LABELS).map((x) => (
+            <option key={x.value} value={x.value}>
+              {x.label}
             </option>
           ))}
         </Select>
-        <FilterSelect
-          label="OWASP"
-          width={130}
-          all="All"
-          value={f.owasp}
-          options={OWASP_LABELS}
-          onChange={(owasp) => onChange({ owasp })}
-        />
-        <FilterSelect
-          label="CVSS"
-          width={100}
-          all="Any"
-          value={f.cvss}
-          options={CVSS_LABELS}
-          onChange={(cvss) => onChange({ cvss })}
-        />
         <Select
           label="Scan"
           fieldClassName={s.filterField}
@@ -169,44 +167,15 @@ const TOOL_LABELS = Object.fromEntries(
   Object.entries(TOOLS).map(([id, t]) => [id, t.label]),
 ) as Record<keyof typeof TOOLS, string>;
 
-const OWASP_LABELS = Object.fromEntries(
-  Object.entries(OWASP_NAMES).map(([code, name]) => [code, `${code} ${name}`]),
-) as typeof OWASP_NAMES;
+const OWASP_OPTIONS = keysOf(OWASP_NAMES).map((code) => ({
+  value: code,
+  label: `${code} ${OWASP_NAMES[code]}`,
+  short: code,
+}));
 
-/** A filter with one option per label, in their order. */
-function FilterSelect<K extends string>({
-  label,
-  width,
-  all,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  width: number;
-  /** The option that does not filter. */
-  all: string;
-  value: K | null;
-  options: Record<K, string>;
-  onChange: (value: K | null) => void;
-}) {
-  return (
-    <Select
-      label={label}
-      fieldClassName={s.filterField}
-      small
-      width={width}
-      value={value ?? ""}
-      onChange={(e) => onChange((e.target.value || null) as K | null)}
-    >
-      <option value="">{all}</option>
-      {(Object.keys(options) as K[]).map((key) => (
-        <option key={key} value={key}>
-          {options[key]}
-        </option>
-      ))}
-    </Select>
-  );
+/** One option per label, in their order. */
+function optionsOf<K extends string>(labels: Record<K, string>) {
+  return keysOf(labels).map((value) => ({ value, label: labels[value] }));
 }
 
 function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) => void }) {

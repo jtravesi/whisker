@@ -231,6 +231,13 @@ Implementation notes for the 0.2 triage screens, third part: report texts (F-012
 - When someone else has changed the texts, a warning says so, what was written stays, and each text that changed shows the current one under it. Saving again replaces it. Someone who can no longer edit keeps what they wrote, read-only.
 - History says "Jane Doe edited Remediation" and "Jane Doe restored the original Remediation"; the audit log, "Finding texts edited in acme-webshop: Title, Impact" (not drawn).
 
+Implementation notes for the 0.2 findings screens, fourth part: several values in one filter (F-011). They replace the notes above where they differ:
+- **Approved difference from the design**, which draws native selects: Severity, Status, Category, Tool, CWE and OWASP open a list of checkboxes. The closed filter looks like the other selects, its list like the row menu, and the checkboxes like "New in latest scan". Project, CVSS and Scan are still selects.
+- The first checkbox is All: it is checked when no other is, and clears them. The list stays open while the table changes; Escape, a click outside or leaving it with Tab closes it. The arrow keys move between the checkboxes.
+- The closed filter names what is chosen, or says "3 selected" when the names do not fit. OWASP names the codes only: "A01, A05". Severity, Category and CWE are a little wider than drawn, so that two names or the count fit.
+- Status starts with Open and Confirmed checked, which replaces the "Open + Confirmed" option. The footer names all the chosen ones: "Open + Confirmed + Fixed".
+- CWE takes 50 at most; the list then says so and disables the rest.
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.
