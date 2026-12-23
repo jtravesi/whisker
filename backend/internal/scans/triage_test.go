@@ -177,3 +177,71 @@ func TestReportTextsMigrationDownAndUp(t *testing.T) {
 	}
 	events(0)
 }
+
+func TestScoreAdjustmentsMigrationDownAndUp(t *testing.T) {
+	f := newVulnFixture(t)
+	f.scan("opengrep", found(sampleFinding(0)))
+	f.decide("app/f0.py", "confirmed")
+	var id uuid.UUID
+	var original string
+	if err := f.pool.QueryRow(f.ctx, `SELECT v.id, f.cvss40_vector FROM vulnerabilities v JOIN findings f ON f.id = v.cvss40_finding_id`).Scan(&id, &original); err != nil {
+		t.Fatal(err)
+	}
+	adjust := func() {
+		t.Helper()
+		c := triage.ScoreChange{Version: "4.0", Seen: original, Vector: new("CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"), Justification: "x"}
+		if err := triage.NewService(f.pool).SaveScore(f.ctx, f.manager, f.project, id, c, auth.RequestMeta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := func(table string, want int) {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != want {
+			t.Fatalf("%d in %s, want %d: %v", n, table, want, err)
+		}
+	}
+	if err := triage.NewService(f.pool).SaveTexts(f.ctx, f.manager, f.project, id, triage.TextChange{Texts: map[string]*string{"impact": new("x")}}, auth.RequestMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	adjust()
+	rows("vulnerability_events", 3)
+	m, err := db.NewMigrator(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.Close() }()
+	if err := m.DownTo(f.ctx, 14); err != nil {
+		t.Fatal(err)
+	}
+	rows("vulnerability_events", 2)
+	if err := m.Up(f.ctx, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	rows("vulnerability_scores", 0)
+	adjust()
+	rows("vulnerability_events", 3)
+
+	const both = `'4.0', 'a', 1, 'b', 2`
+	for name, c := range map[string]struct{ values, constraint string }{
+		"adjusted without a justification": {`'score_adjusted', u.id, NULL, NULL, ` + both + `, NULL`, "score"},
+		"restored with one":                {`'score_restored', u.id, NULL, NULL, ` + both + `, 'x'`, "score"},
+		"ended by a person":                {`'score_ended', u.id, NULL, NULL, ` + both + `, NULL`, "score"},
+		"adjusted by a scan":               {`'score_adjusted', NULL, v.last_scan_id, NULL, ` + both + `, 'x'`, "score"},
+		"without a score":                  {`'score_adjusted', u.id, NULL, NULL, '4.0', 'a', 1, 'b', NULL, 'x'`, "score"},
+		"a comment with a justification":   {`'comment', u.id, NULL, 'x', NULL, NULL, NULL, NULL, NULL, 'x'`, "score"},
+		"adjusted with a comment":          {`'score_adjusted', u.id, NULL, 'x', ` + both + `, 'x'`, "shape"},
+	} {
+		_, err := f.pool.Exec(f.ctx, `INSERT INTO vulnerability_events (vulnerability_id, kind, user_id, scan_id, comment, cvss_version, from_vector, from_score, to_vector, to_score, justification, created_at)
+			SELECT v.id, `+c.values+`, now() FROM vulnerabilities v, users u LIMIT 1`)
+		if err == nil || !strings.Contains(err.Error(), "vulnerability_events_"+c.constraint) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Deleting the project deletes its adjustments.
+	if _, err := f.pool.Exec(f.ctx, `DELETE FROM projects`); err != nil {
+		t.Fatal(err)
+	}
+	rows("vulnerability_scores", 0)
+	rows("vulnerability_events", 0)
+}

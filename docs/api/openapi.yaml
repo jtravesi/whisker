@@ -1231,6 +1231,69 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/score:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/VulnerabilityId"
+    post:
+      operationId: adjustVulnerabilityScore
+      summary: Adjust or restore the CVSS vector of a vulnerability
+      description: >
+        Changes the version the project shows; the other one keeps its own vector (F-013). The
+        server calculates the score. Refused with 400 and `same_vector` when `vector` is the
+        original one or the one it already has. Refused with 409 and `vector_changed` when the
+        vector is no longer `seen_vector`, or `cvss_version_changed` when the project shows
+        another version. Archived projects are read-only.
+      security:
+        - sessionCookie: ["project:analyst"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdjustScoreRequest"
+      responses:
+        "204":
+          description: Saved
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/cvss:
+    get:
+      operationId: scoreVector
+      summary: Calculate the score of a CVSS vector
+      description: Scores it as findings are scored (F-013). It saves nothing.
+      parameters:
+        - name: vector
+          in: query
+          required: true
+          description: A CVSS 3.1 or 4.0 vector with all its base metrics and no others
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      responses:
+        "200":
+          description: The score
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScoredVector"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -2045,7 +2108,7 @@ components:
 
     CVSSScore:
       type: object
-      required: [vector, score, estimated]
+      required: [vector, score, estimated, adjusted]
       properties:
         vector:
           type: string
@@ -2058,7 +2121,43 @@ components:
           type: boolean
           description: >-
             Whether the source did not publish this version: it was derived from the other one,
-            or from the published severity
+            or from the published severity. Never true for an adjusted one.
+        estimated_from:
+          type: string
+          enum: [other_version, published_severity]
+          description: What an estimated one was derived from
+        adjusted:
+          type: boolean
+          description: Whether someone adjusted it (F-013)
+
+    ScoredVector:
+      type: object
+      required: [version, vector, score, severity]
+      properties:
+        version:
+          $ref: "#/components/schemas/CvssVersion"
+        vector:
+          type: string
+          description: The same vector, with its metrics in their usual order
+        score:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 10
+        severity:
+          $ref: "#/components/schemas/Severity"
+
+    CVSSAdjustment:
+      type: object
+      required: [original, user, at]
+      properties:
+        original:
+          $ref: "#/components/schemas/CVSSScore"
+        user:
+          $ref: "#/components/schemas/MemberUser"
+        at:
+          type: string
+          format: date-time
 
     FindingCategory:
       type: string
@@ -2105,6 +2204,27 @@ components:
           additionalProperties:
             type: [string, "null"]
             maxLength: 10000
+
+    AdjustScoreRequest:
+      type: object
+      required: [cvss_version, seen_vector, vector]
+      additionalProperties: false
+      properties:
+        cvss_version:
+          $ref: "#/components/schemas/CvssVersion"
+        seen_vector:
+          type: string
+          maxLength: 300
+          description: The vector the vulnerability had when deciding
+        vector:
+          type: [string, "null"]
+          maxLength: 200
+          description: The new one, with all the base metrics of `cvss_version` and no others, or null to restore the original
+        justification:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Plain text. Required to adjust, and not accepted when restoring.
 
     ReportText:
       type: object
@@ -2162,11 +2282,14 @@ components:
         it went from `from_status` to `to_status`, by `user` or because of `scan`, with an
         optional `comment` by the user. `comment`: `user` wrote it. `edited` and `restored`:
         `user` changed the report text `text_field`, or went back to the tool's.
+        `score_adjusted` and `score_restored`: `user` changed the vector of `cvss_version`, with
+        a `justification`, or went back to the original. `score_ended`: `scan` found a new CVE
+        or advisory, so the original applies again.
       required: [kind, at]
       properties:
         kind:
           type: string
-          enum: [found, status, comment, edited, restored]
+          enum: [found, status, comment, edited, restored, score_adjusted, score_restored, score_ended]
         at:
           type: string
           format: date-time
@@ -2184,6 +2307,25 @@ components:
         text_field:
           type: string
           enum: [title, description, impact, remediation, reproduction]
+        cvss_version:
+          $ref: "#/components/schemas/CvssVersion"
+        from_cvss:
+          $ref: "#/components/schemas/HistoryScore"
+        to_cvss:
+          $ref: "#/components/schemas/HistoryScore"
+        justification:
+          type: string
+          description: Plain text a user wrote, escaped when displayed (SEC-16)
+
+    HistoryScore:
+      type: object
+      required: [vector, score]
+      properties:
+        vector:
+          type: string
+        score:
+          type: number
+          format: double
 
     ScanRef:
       type: object
@@ -2201,8 +2343,9 @@ components:
       description: >-
         One issue of a project: the findings with the same fingerprint, across scans (F-011).
         Its data comes from the last scan that found it. When that scan has several findings
-        for it (the CVEs of one package), the one with the highest score in the project's CVSS
-        version gives everything but `cwe`.
+        for it (the CVEs of one package), the one with the highest original score in the
+        project's CVSS version gives everything but `cwe`. `cvss` and `severity` follow what
+        people adjusted (F-013).
       required: [id, status, new, first_scan, last_scan, category, tool, tool_version, rule_id, title, description, cwe, cvss, severity, confidence, location]
       properties:
         id:
@@ -2348,7 +2491,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Vulnerability"
         - type: object
-          required: [weaknesses, attack_patterns, advisories, occurrences, occurrences_total, history, history_total, texts]
+          required: [weaknesses, attack_patterns, advisories, occurrences, occurrences_total, history, history_total, texts, adjustments]
           properties:
             weaknesses:
               type: array
@@ -2380,6 +2523,14 @@ components:
                     type: string
             texts:
               $ref: "#/components/schemas/ReportTexts"
+            adjustments:
+              type: object
+              description: The adjusted versions of `cvss` (F-013)
+              properties:
+                v3_1:
+                  $ref: "#/components/schemas/CVSSAdjustment"
+                v4_0:
+                  $ref: "#/components/schemas/CVSSAdjustment"
             advisories:
               type: array
               description: For dependencies, every CVE or advisory in the last scan, highest score first. Empty for the rest.
@@ -2668,7 +2819,8 @@ components:
         `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`,
         `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload
         was rejected or its code deleted), `upload_used` (another scan uses the upload),
-        `tool_unavailable`, `scan_finished`, `status_changed`.
+        `tool_unavailable`, `scan_finished`, `status_changed`, `texts_changed`,
+        `vector_changed`, `cvss_version_changed`.
       content:
         application/json:
           schema:
@@ -2678,7 +2830,8 @@ components:
         Invalid request. Codes besides `invalid request`: `invalid_user` (the user does
         not exist or is disabled), `confirm_mismatch` (the confirmation does not match
         the project name), `unsupported_archive` (the upload is neither a zip nor a
-        tar.gz archive), `invalid_upload` (no such upload in the project).
+        tar.gz archive), `invalid_upload` (no such upload in the project), `same_vector` (the
+        CVSS vector changes nothing).
       content:
         application/json:
           schema:

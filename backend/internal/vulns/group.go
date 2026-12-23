@@ -24,6 +24,8 @@ type Job struct {
 // Changes counts what a job changed.
 type Changes struct {
 	Found, Reopened, Fixed int64
+	// Unadjusted are the adjusted scores that ended (F-013).
+	Unadjusted int64
 }
 
 // Group updates the project's vulnerabilities with a job that finished
@@ -60,6 +62,12 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 	})
 	if err != nil {
 		return Changes{}, fmt.Errorf("store vulnerabilities: %w", err)
+	}
+	c.Unadjusted, err = q.EndScoreAdjustments(ctx, sqlc.EndScoreAdjustmentsParams{
+		ProjectID: job.ProjectID, ScanID: job.ScanID, ScanJobID: job.ID, Now: now,
+	})
+	if err != nil {
+		return Changes{}, fmt.Errorf("end score adjustments: %w", err)
 	}
 	missing, err := q.ListMissingVulnerabilities(ctx, sqlc.ListMissingVulnerabilitiesParams{
 		ProjectID: job.ProjectID, Tool: job.Tool, ScanID: job.ScanID,

@@ -65,6 +65,8 @@ export const ACTION_LABELS: Record<string, string> = {
   vulnerability_commented: "Finding commented",
   vulnerability_texts_edited: "Finding texts edited",
   vulnerability_texts_restored: "Finding texts restored",
+  vulnerability_score_adjusted: "Finding score adjusted",
+  vulnerability_score_restored: "Finding score restored",
 };
 
 /** Rejection reasons of uploads, as F-003 words them. */
@@ -136,6 +138,12 @@ export function actionLabel(
     const names = TEXT_FIELDS.filter((f) => Array.isArray(texts) && texts.includes(f));
     return names.length > 0
       ? `${base} in ${project}: ${names.map((f) => TEXT_LABELS[f]).join(", ")}`
+      : `${base} in ${project}`;
+  }
+  if (e.action === "vulnerability_score_adjusted" || e.action === "vulnerability_score_restored") {
+    const { cvss_version: version, from, to } = e.details;
+    return typeof version === "string" && typeof from === "number" && typeof to === "number"
+      ? `${base} in ${project}: CVSS ${version} ${from.toFixed(1)} → ${to.toFixed(1)}`
       : `${base} in ${project}`;
   }
   if (e.action === "vulnerability_commented") return `${base} in ${project}`;

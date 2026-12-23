@@ -72,6 +72,16 @@ describe("audit labels", () => {
     expect(
       actionLabel({ action: "vulnerability_texts_restored", details: { texts: "x" }, project }),
     ).toBe("Finding texts restored in acme-webshop");
+    expect(
+      actionLabel({
+        action: "vulnerability_score_adjusted",
+        details: { cvss_version: "4.0", from: 9.3, to: 5 },
+        project,
+      }),
+    ).toBe("Finding score adjusted in acme-webshop: CVSS 4.0 9.3 → 5.0");
+    expect(
+      actionLabel({ action: "vulnerability_score_restored", details: { from: "x" }, project }),
+    ).toBe("Finding score restored in acme-webshop");
   });
 
   it("labels code upload events", () => {

@@ -167,10 +167,17 @@ export interface ShownScore {
 
 /** The score in the project's CVSS version, and the other one. */
 export function scores(f: Pick<Vulnerability, "cvss">, version: Project["cvss_version"]) {
-  // With no published version, both come from the source's severity (F-013).
-  const none = f.cvss.v3_1.estimated && f.cvss.v4_0.estimated;
-  const v31: ShownScore = { version: "3.1", ...f.cvss.v3_1, basis: none ? "severity" : "4.0" };
-  const v40: ShownScore = { version: "4.0", ...f.cvss.v4_0, basis: none ? "severity" : "3.1" };
+  const { v3_1, v4_0 } = f.cvss;
+  const v31: ShownScore = {
+    version: "3.1",
+    ...v3_1,
+    basis: v3_1.estimated_from === "published_severity" ? "severity" : "4.0",
+  };
+  const v40: ShownScore = {
+    version: "4.0",
+    ...v4_0,
+    basis: v4_0.estimated_from === "published_severity" ? "severity" : "3.1",
+  };
   return version === "3.1" ? { shown: v31, other: v40 } : { shown: v40, other: v31 };
 }
 

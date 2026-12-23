@@ -73,6 +73,30 @@ ON CONFLICT (project_id, fingerprint) DO UPDATE SET
     updated_at = EXCLUDED.updated_at
 WHERE sqlc.arg(newest)::bool;
 
+-- Ends the adjusted scores (F-013) of the dependencies in which the job found
+-- a CVE or advisory that no other scan found, whatever their status: an old
+-- decision never hides a new one. Runs after UpsertVulnerabilities, so that
+-- the history has the original scores that apply now.
+-- name: EndScoreAdjustments :execrows
+WITH ended AS (
+    DELETE FROM vulnerability_scores s USING vulnerabilities v
+    WHERE v.id = s.vulnerability_id AND v.project_id = @project_id AND v.category = 'sca' AND EXISTS (
+        SELECT 1 FROM findings f
+        WHERE f.scan_job_id = @scan_job_id AND f.fingerprint = v.fingerprint
+          AND NOT EXISTS (SELECT 1 FROM findings x
+                          WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint
+                            AND x.scan_id <> sqlc.arg(scan_id)::uuid AND x.rule_id = f.rule_id))
+    RETURNING s.vulnerability_id, s.version, s.vector, s.score,
+        CASE WHEN s.version = '3.1' THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END AS lead_id
+)
+INSERT INTO vulnerability_events (vulnerability_id, kind, scan_id, cvss_version, from_vector, from_score, to_vector, to_score, created_at)
+SELECT e.vulnerability_id, 'score_ended', sqlc.arg(scan_id)::uuid, e.version, e.vector, e.score,
+    CASE WHEN e.version = '3.1' THEN f.cvss31_vector ELSE f.cvss40_vector END,
+    CASE WHEN e.version = '3.1' THEN f.cvss31_score ELSE f.cvss40_score END, sqlc.arg(now)::timestamptz
+FROM ended e
+JOIN findings f ON f.id = e.lead_id
+ORDER BY e.vulnerability_id, e.version;
+
 -- Open and confirmed vulnerabilities of the tool that the scan did not find.
 -- Runs after UpsertVulnerabilities.
 -- name: ListMissingVulnerabilities :many
@@ -92,8 +116,8 @@ INSERT INTO vulnerability_events (vulnerability_id, kind, scan_id, from_status, 
 SELECT id, 'status', sqlc.arg(scan_id)::uuid, from_status, 'fixed', sqlc.arg(now)::timestamptz FROM fixed;
 
 -- Reads for the API (F-011). Each vulnerability comes with its lead: the
--- finding of its last scan with the highest score in the displayed CVSS
--- version.
+-- finding of its last scan with the highest original score in the displayed
+-- CVSS version.
 
 -- The scan of each project whose new vulnerabilities are marked: the newest
 -- finished one, unless no tool had finished in an older one. Without
@@ -112,7 +136,8 @@ WHERE EXISTS (SELECT 1 FROM scans o JOIN scan_jobs j ON j.scan_id = o.id
 -- The vulnerabilities that match the filters, of one project or of all those
 -- not archived: a page of their IDs, most severe first, then by location, and
 -- how many there are. Only projects the caller may see count for anything
--- (SEC-30, SEC-31). Each one is scored in the CVSS version of its project.
+-- (SEC-30, SEC-31). Each one is scored in the CVSS version of its project,
+-- with its adjusted score if it has one (F-013).
 -- A filter that is null does not apply; the others match any of their values.
 -- severities applies to the page and the totals, not to the count of each
 -- severity (thresholds of findings.Rating). scan_id needs project_id.
@@ -124,10 +149,11 @@ WITH visible AS (
       AND (p.id = sqlc.narg(project_id)::uuid OR (sqlc.narg(project_id)::uuid IS NULL AND p.archived_at IS NULL))
 ), scored AS (
     SELECT v.*, p.name AS project_name, p.cvss_version,
-        CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_score ELSE v.cvss40_score END AS score,
+        COALESCE(a.score, CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_score ELSE v.cvss40_score END) AS score,
         CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END AS lead_id
     FROM visible p
     JOIN vulnerabilities v ON v.project_id = p.id
+    LEFT JOIN vulnerability_scores a ON a.vulnerability_id = v.id AND a.version = p.cvss_version
 ), matched AS MATERIALIZED (
     SELECT v.id, v.project_id, v.project_name, v.cvss_version, v.score,
         CASE WHEN v.score >= 9.0 THEN 'critical' WHEN v.score >= 7.0 THEN 'high' WHEN v.score >= 4.0 THEN 'medium'

@@ -59,6 +59,36 @@ func base(prefix string, metrics []string, v getter) (string, error) {
 	return prefix + strings.Join(parts, "/"), nil
 }
 
+// Versions of CVSS, as projects name them.
+const (
+	Version31 = "3.1"
+	Version40 = "4.0"
+)
+
+// Base parses the vector a person gives and says its version. Unlike V31 and
+// V40, it refuses any metric that is not a base one, and CVSS 3.0.
+func Base(vector string) (version string, s Score, err error) {
+	var metrics []string
+	switch {
+	case strings.HasPrefix(vector, prefix31):
+		version, metrics = Version31, metrics31
+		s, err = V31(vector)
+	case strings.HasPrefix(vector, prefix40):
+		version, metrics = Version40, metrics40
+		s, err = V40(vector)
+	default:
+		return "", Score{}, errors.New("not a CVSS 3.1 or 4.0 vector")
+	}
+	if err != nil {
+		return "", Score{}, err
+	}
+	// It has every base metric, or it would not have parsed.
+	if strings.Count(vector, "/") != len(metrics) {
+		return "", Score{}, errors.New("the vector has metrics that are not base metrics")
+	}
+	return version, s, nil
+}
+
 // V31 parses a CVSS 3.1 vector and scores its base metrics; any others are
 // left out. A 3.0 vector is read as 3.1: the base metrics are the same.
 func V31(vector string) (Score, error) {

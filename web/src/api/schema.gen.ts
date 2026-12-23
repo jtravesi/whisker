@@ -716,6 +716,49 @@ export interface paths {
         patch: operations["updateVulnerabilityTexts"];
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/score": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                vulnerabilityId: components["parameters"]["VulnerabilityId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adjust or restore the CVSS vector of a vulnerability
+         * @description Changes the version the project shows; the other one keeps its own vector (F-013). The server calculates the score. Refused with 400 and `same_vector` when `vector` is the original one or the one it already has. Refused with 409 and `vector_changed` when the vector is no longer `seen_vector`, or `cvss_version_changed` when the project shows another version. Archived projects are read-only.
+         */
+        post: operations["adjustVulnerabilityScore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cvss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Calculate the score of a CVSS vector
+         * @description Scores it as findings are scored (F-013). It saves nothing.
+         */
+        get: operations["scoreVector"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1195,8 +1238,29 @@ export interface components {
             vector: string;
             /** Format: double */
             score: number;
-            /** @description Whether the source did not publish this version: it was derived from the other one, or from the published severity */
+            /** @description Whether the source did not publish this version: it was derived from the other one, or from the published severity. Never true for an adjusted one. */
             estimated: boolean;
+            /**
+             * @description What an estimated one was derived from
+             * @enum {string}
+             */
+            estimated_from?: "other_version" | "published_severity";
+            /** @description Whether someone adjusted it (F-013) */
+            adjusted: boolean;
+        };
+        ScoredVector: {
+            version: components["schemas"]["CvssVersion"];
+            /** @description The same vector, with its metrics in their usual order */
+            vector: string;
+            /** Format: double */
+            score: number;
+            severity: components["schemas"]["Severity"];
+        };
+        CVSSAdjustment: {
+            original: components["schemas"]["CVSSScore"];
+            user: components["schemas"]["MemberUser"];
+            /** Format: date-time */
+            at: string;
         };
         /**
          * @description Code analysis, vulnerable dependency or hard-coded secret
@@ -1224,6 +1288,15 @@ export interface components {
             texts: {
                 [key: string]: string | null;
             };
+        };
+        AdjustScoreRequest: {
+            cvss_version: components["schemas"]["CvssVersion"];
+            /** @description The vector the vulnerability had when deciding */
+            seen_vector: string;
+            /** @description The new one, with all the base metrics of `cvss_version` and no others, or null to restore the original */
+            vector: string | null;
+            /** @description Plain text. Required to adjust, and not accepted when restoring. */
+            justification?: string;
         };
         /** @description A text reports show. Plain text, escaped when displayed (SEC-16). */
         ReportText: {
@@ -1254,10 +1327,10 @@ export interface components {
             /** Format: date-time */
             at: string;
         };
-        /** @description Something that happened to a vulnerability. `found`: `scan` found it first. `status`: it went from `from_status` to `to_status`, by `user` or because of `scan`, with an optional `comment` by the user. `comment`: `user` wrote it. `edited` and `restored`: `user` changed the report text `text_field`, or went back to the tool's. */
+        /** @description Something that happened to a vulnerability. `found`: `scan` found it first. `status`: it went from `from_status` to `to_status`, by `user` or because of `scan`, with an optional `comment` by the user. `comment`: `user` wrote it. `edited` and `restored`: `user` changed the report text `text_field`, or went back to the tool's. `score_adjusted` and `score_restored`: `user` changed the vector of `cvss_version`, with a `justification`, or went back to the original. `score_ended`: `scan` found a new CVE or advisory, so the original applies again. */
         HistoryEntry: {
             /** @enum {string} */
-            kind: "found" | "status" | "comment" | "edited" | "restored";
+            kind: "found" | "status" | "comment" | "edited" | "restored" | "score_adjusted" | "score_restored" | "score_ended";
             /** Format: date-time */
             at: string;
             user?: components["schemas"]["MemberUser"];
@@ -1268,6 +1341,16 @@ export interface components {
             comment?: string;
             /** @enum {string} */
             text_field?: "title" | "description" | "impact" | "remediation" | "reproduction";
+            cvss_version?: components["schemas"]["CvssVersion"];
+            from_cvss?: components["schemas"]["HistoryScore"];
+            to_cvss?: components["schemas"]["HistoryScore"];
+            /** @description Plain text a user wrote, escaped when displayed (SEC-16) */
+            justification?: string;
+        };
+        HistoryScore: {
+            vector: string;
+            /** Format: double */
+            score: number;
         };
         ScanRef: {
             /** Format: uuid */
@@ -1275,7 +1358,7 @@ export interface components {
             /** Format: int64 */
             number: number;
         };
-        /** @description One issue of a project: the findings with the same fingerprint, across scans (F-011). Its data comes from the last scan that found it. When that scan has several findings for it (the CVEs of one package), the one with the highest score in the project's CVSS version gives everything but `cwe`. */
+        /** @description One issue of a project: the findings with the same fingerprint, across scans (F-011). Its data comes from the last scan that found it. When that scan has several findings for it (the CVEs of one package), the one with the highest original score in the project's CVSS version gives everything but `cwe`. `cvss` and `severity` follow what people adjusted (F-013). */
         Vulnerability: {
             /** Format: uuid */
             id: string;
@@ -1369,6 +1452,11 @@ export interface components {
                 name: string;
             }[];
             texts: components["schemas"]["ReportTexts"];
+            /** @description The adjusted versions of `cvss` (F-013) */
+            adjustments: {
+                v3_1?: components["schemas"]["CVSSAdjustment"];
+                v4_0?: components["schemas"]["CVSSAdjustment"];
+            };
             /** @description For dependencies, every CVE or advisory in the last scan, highest score first. Empty for the rest. */
             advisories: components["schemas"]["Advisory"][];
             /** @description The scans that found it, newest first, at most 100 */
@@ -1489,7 +1577,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `scan_finished`, `status_changed`. */
+        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`. */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -1498,7 +1586,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Invalid request. Codes besides `invalid request`: `invalid_user` (the user does not exist or is disabled), `confirm_mismatch` (the confirmation does not match the project name), `unsupported_archive` (the upload is neither a zip nor a tar.gz archive), `invalid_upload` (no such upload in the project). */
+        /** @description Invalid request. Codes besides `invalid request`: `invalid_user` (the user does not exist or is disabled), `confirm_mismatch` (the confirmation does not match the project name), `unsupported_archive` (the upload is neither a zip nor a tar.gz archive), `invalid_upload` (no such upload in the project), `same_vector` (the CVSS vector changes nothing). */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -2695,6 +2783,62 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    adjustVulnerabilityScore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                vulnerabilityId: components["parameters"]["VulnerabilityId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustScoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    scoreVector: {
+        parameters: {
+            query: {
+                /** @description A CVSS 3.1 or 4.0 vector with all its base metrics and no others */
+                vector: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The score */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoredVector"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
 }

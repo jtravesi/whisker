@@ -246,7 +246,9 @@ export function History({ vulnerability: f }: { vulnerability: VulnerabilityDeta
               <span className={s.historyWhen}>
                 <When at={h.at} />
               </span>
-              {h.comment && <p className={s.historyComment}>“{h.comment}”</p>}
+              {(h.comment ?? h.justification) && (
+                <p className={s.historyComment}>“{h.comment ?? h.justification}”</p>
+              )}
             </div>
           </li>
         ))}
@@ -275,7 +277,21 @@ function historyText(h: HistoryEntry): string {
       return h.from_status && h.to_status
         ? `changed status ${STATUS_LABELS[h.from_status]} → ${STATUS_LABELS[h.to_status]}${scan}`
         : `changed status${scan}`;
+    case "score_adjusted":
+      return `adjusted ${scoreChange(h)}`;
+    case "score_restored":
+      return `restored the original ${scoreChange(h)}`;
+    case "score_ended":
+      return `ended the adjusted ${scoreChange(h)}${scan}, which found a new CVE or advisory`;
   }
+}
+
+/** "CVSS 4.0 9.3 → 5.1" of a history entry. */
+function scoreChange({ cvss_version, from_cvss, to_cvss }: HistoryEntry): string {
+  const name = cvss_version ? `CVSS ${cvss_version}` : "CVSS";
+  return from_cvss && to_cvss
+    ? `${name} ${from_cvss.score.toFixed(1)} → ${to_cvss.score.toFixed(1)}`
+    : name;
 }
 
 function When({ at }: { at: string }) {

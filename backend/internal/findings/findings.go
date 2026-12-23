@@ -19,6 +19,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/db"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/projects"
+	"github.com/jtravesi/whisker/backend/internal/scoring"
 	"github.com/jtravesi/whisker/backend/internal/taxonomy"
 )
 
@@ -66,6 +67,19 @@ type Score struct {
 	Score  float64
 	// Estimated: the source did not publish this version (F-013).
 	Estimated bool
+	// FromSeverity: it published neither, so an estimated score comes from
+	// its severity and not from the other version.
+	FromSeverity bool
+	// Adjusted is set when people changed the vector of a vulnerability.
+	Adjusted *Adjustment
+}
+
+// Adjustment is who changed the CVSS vector of a vulnerability, and what it
+// was (F-013).
+type Adjustment struct {
+	Original Score
+	By       User
+	At       time.Time
 }
 
 // OWASP is an OWASP Top 10:2025 category.
@@ -119,7 +133,15 @@ func NewService(pool *pgxpool.Pool) *Service {
 }
 
 // cvss31 is the CVSS version of projects that do not display 4.0.
-const cvss31 = "3.1"
+const cvss31 = scoring.Version31
+
+// displayed is the CVSS version a project displays.
+func displayed(by31 bool) string {
+	if by31 {
+		return cvss31
+	}
+	return scoring.Version40
+}
 
 // viewer checks that p may read the project and returns the CVSS version
 // it displays.
@@ -172,6 +194,10 @@ const (
 	HistoryComment  = "comment"
 	HistoryEdited   = "edited"
 	HistoryRestored = "restored"
+	// People adjust and restore scores, and scans end adjustments.
+	HistoryScoreAdjusted = "score_adjusted"
+	HistoryScoreRestored = "score_restored"
+	HistoryScoreEnded    = "score_ended"
 )
 
 // HistoryEntry is something that happened to a vulnerability.
@@ -187,6 +213,16 @@ type HistoryEntry struct {
 	Comment *string
 	// Text is which text was edited or restored.
 	Text *string
+	// Score is set for the changes of a score.
+	Score *ScoreChange
+}
+
+// ScoreChange is a change of the CVSS vector in one version.
+type ScoreChange struct {
+	Version  string
+	From, To Score
+	// Justification is text a user wrote (SEC-16), when they adjusted it.
+	Justification *string
 }
 
 // Comment is a comment with its author.
@@ -211,15 +247,19 @@ type Project struct {
 // Vulnerability is one issue of a project, across scans.
 type Vulnerability struct {
 	ID uuid.UUID
-	// Project has only its ID outside lists.
+	// Project has no name outside lists.
 	Project Project
 	Status  string
 	// New: the newest finished scan is the first that found it.
 	New         bool
 	First, Last ScanRef
 	// Lead is the finding of its last scan with the highest score in the
-	// CVSS version the project displays.
+	// CVSS version the project displays, before any adjustment.
 	Lead Finding
+	// CVSS31, CVSS40 and Severity are those people adjusted or, by default,
+	// the lead's.
+	CVSS31, CVSS40 Score
+	Severity       Severity
 	// CWE has those of all its findings in that scan, the lead's first.
 	CWE []int
 	// Title and Description are those people wrote or, by default, the
@@ -450,7 +490,7 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 		}
 		vs := []Vulnerability{{
 			Title: texts[TextTitle].Text, Description: texts[TextDescription].Text,
-			ID: r.ID, Project: Project{ID: projectID}, Status: r.Status, Lead: fromRow(r.Finding, by31),
+			ID: r.ID, Project: Project{ID: projectID, CVSSVersion: displayed(by31)}, Status: r.Status, Lead: fromRow(r.Finding, by31),
 			First: ScanRef{ID: r.FirstScanID, Number: r.FirstScanNumber}, Last: ScanRef{ID: r.LastScanID, Number: r.LastScanNumber},
 		}}
 		last, err := complete(ctx, q, vs)
@@ -495,6 +535,12 @@ func addHistory(ctx context.Context, q *sqlc.Queries, d *Detail, found time.Time
 	}
 	for _, e := range events {
 		h := HistoryEntry{Kind: e.Kind, At: e.CreatedAt, From: e.FromStatus, To: e.ToStatus, Comment: e.Comment, Text: e.TextField}
+		if e.CvssVersion != nil && e.FromVector != nil && e.FromScore != nil && e.ToVector != nil && e.ToScore != nil {
+			h.Score = &ScoreChange{
+				Version: *e.CvssVersion, Justification: e.Justification,
+				From: Score{Vector: *e.FromVector, Score: *e.FromScore}, To: Score{Vector: *e.ToVector, Score: *e.ToScore},
+			}
+		}
 		if e.UserID != nil && e.Username != nil && e.DisplayName != nil {
 			h.User = &User{ID: *e.UserID, Username: *e.Username, DisplayName: *e.DisplayName}
 		}
@@ -525,7 +571,7 @@ func addHistory(ctx context.Context, q *sqlc.Queries, d *Detail, found time.Time
 	return nil
 }
 
-// complete fills New and CWE, and returns the findings of the
+// complete fills New, CWE and the scores, and returns the findings of the
 // vulnerabilities' last scans, highest score first.
 func complete(ctx context.Context, q *sqlc.Queries, vs []Vulnerability) ([]sqlc.ListLastFindingsRow, error) {
 	if len(vs) == 0 {
@@ -549,6 +595,9 @@ func complete(ctx context.Context, q *sqlc.Queries, vs []Vulnerability) ([]sqlc.
 		v.New = slices.Contains(newest, v.First.ID)
 		v.CWE = slices.Clone(v.Lead.CWE)
 	}
+	if err := addScores(ctx, q, ids, byID); err != nil {
+		return nil, err
+	}
 	last, err := q.ListLastFindings(ctx, ids)
 	if err != nil {
 		return nil, err
@@ -567,9 +616,8 @@ func complete(ctx context.Context, q *sqlc.Queries, vs []Vulnerability) ([]sqlc.
 func advisory(l sqlc.ListLastFindingsRow, by31 bool) Advisory {
 	a := Advisory{
 		ID: l.RuleID, FixedVersion: l.FixedVersion,
-		CVSS31: Score{Vector: l.Cvss31Vector, Score: l.Cvss31Score, Estimated: l.Cvss31Estimated},
-		CVSS40: Score{Vector: l.Cvss40Vector, Score: l.Cvss40Score, Estimated: l.Cvss40Estimated},
 	}
+	a.CVSS31, a.CVSS40 = originals(l.Cvss31Vector, l.Cvss31Score, l.Cvss31Estimated, l.Cvss40Vector, l.Cvss40Score, l.Cvss40Estimated)
 	a.Severity = severity(a.CVSS31, a.CVSS40, by31)
 	return a
 }
@@ -590,9 +638,7 @@ func fromRow(r sqlc.Finding, by31 bool) Finding {
 	f := Finding{
 		ID: r.ID, ScanID: r.ScanID, Category: r.Category, Tool: r.Tool, ToolVersion: r.ToolVersion, RuleID: r.RuleID,
 		Title: r.Title, Description: r.Description, CWE: cwe, Confidence: r.Confidence,
-		CVSS31: Score{Vector: r.Cvss31Vector, Score: r.Cvss31Score, Estimated: r.Cvss31Estimated},
-		CVSS40: Score{Vector: r.Cvss40Vector, Score: r.Cvss40Score, Estimated: r.Cvss40Estimated},
-		File:   r.FilePath, StartLine: r.StartLine, StartCol: r.StartCol,
+		File: r.FilePath, StartLine: r.StartLine, StartCol: r.StartCol,
 		EndLine: r.EndLine, EndCol: r.EndCol, Snippet: r.Snippet, SecretType: r.SecretType, CreatedAt: r.CreatedAt,
 	}
 	if r.Package != nil && r.InstalledVersion != nil && r.Ecosystem != nil {
@@ -600,6 +646,7 @@ func fromRow(r sqlc.Finding, by31 bool) Finding {
 			Package: *r.Package, InstalledVersion: *r.InstalledVersion, Ecosystem: *r.Ecosystem, FixedVersion: r.FixedVersion,
 		}
 	}
+	f.CVSS31, f.CVSS40 = originals(r.Cvss31Vector, r.Cvss31Score, r.Cvss31Estimated, r.Cvss40Vector, r.Cvss40Score, r.Cvss40Estimated)
 	f.Severity = severity(f.CVSS31, f.CVSS40, by31)
 	if r.Owasp != nil {
 		o := OWASP{ID: *r.Owasp}
