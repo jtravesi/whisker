@@ -133,7 +133,7 @@ An open source **aggregator of security tools** for web applications. It runs SA
 **Targets**
 - A project has up to 50 targets. Managers and admins add, edit and delete them; Analysts and Viewers read them. In an archived project they are read-only.
 - Name: 1–64 characters, unique in the project, ignoring case. Start URL: `http` or `https`, without credentials or fragment, and inside the target's own scope.
-- Maximum requests per second: 1 to 100, 10 by default.
+- Maximum requests per second: 1 to 50, 10 by default.
 - Accept invalid certificates: off by default. When it is off, whisker does not connect to a host whose certificate is not valid.
 - A target used by a queued or running scan cannot be deleted. Deleting one also deletes its authorisations and address approvals; its scans and findings are kept, with the target's name.
 
@@ -151,7 +151,7 @@ An open source **aggregator of security tools** for web applications. It runs SA
 
 **Private addresses (SEC-02)**
 - A host is private when it is, or its name resolves to, an address that is not public: private and shared ranges, and IPv6 unique local addresses. If it has several addresses, all count.
-- Saving a target with a private host asks the admins to approve it. Only an admin can approve or refuse it. An approval is for one host with one address, in one target: another target, or the same name with another private address, needs its own.
+- Saving a target with a private host asks the admins to approve it. Only an admin can approve or refuse it. An approval is for one host and port with one address, in one target: another target, another port, or the same name with another private address, needs its own. A refusal can carry a reason of up to 200 characters, shown on the target.
 - Loopback, link-local, multicast and unspecified addresses, cloud metadata services and whisker's own networks can never be approved, however the address is written (for example, IPv4 inside IPv6). A target with one is refused.
 - A host that does not resolve can be saved, with a warning. Every host is checked again when a scan starts and on every connection (F-007).
 - A Manager sees that a host is private and whether it is approved. Only admins see the address a name resolves to, so targets cannot be used to map the internal network.
@@ -325,9 +325,9 @@ Targets, their scope and their authorisation are in F-002.
 
 **Launching**
 - A Manager or Analyst launches a black box scan on one target of an active project. It needs no upload. Its only tool in 0.3 is ZAP.
-- Whoever launches it chooses the intensity. None is chosen for them:
+- Whoever launches it chooses the intensity, Passive unless they change it:
   - **Passive** crawls the target and analyses its responses. It sends no attacks, and only `GET`, `HEAD` and `OPTIONS` requests.
-  - **Full** adds the active scan, which sends attacks and may change data in the target. It can also submit forms while crawling. The screen says so before launching.
+  - **Full** adds the active scan, which sends attacks and may change data in the target. It can also submit forms while crawling. The screen says so, and launching needs a confirmation that data in the target can change.
 - Launching is refused, with the reason, when the target has no valid authorisation or has a private address that is not approved.
 - The scan keeps a copy of the target's name, start URL, scope, speed and certificate option, and which authorisation it used. Later changes to the target do not affect it.
 
