@@ -148,6 +148,41 @@ type Session struct {
 	ExpiresAt  time.Time
 }
 
+type Target struct {
+	ID                        uuid.UUID
+	ProjectID                 uuid.UUID
+	Name                      string
+	StartUrl                  string
+	AllowedPaths              []string
+	ExcludedPaths             []string
+	MaxRequestsPerSecond      int32
+	AcceptInvalidCertificates bool
+	Version                   int32
+	CreatedBy                 uuid.UUID
+	CreatedAt                 time.Time
+	UpdatedAt                 time.Time
+}
+
+type TargetAuthorisation struct {
+	ID         uuid.UUID
+	TargetID   uuid.UUID
+	Number     int32
+	Scope      []byte
+	Reference  string
+	RecordedBy uuid.UUID
+	RecordedAt time.Time
+	EndedBy    *uuid.UUID
+	EndedAt    *time.Time
+	Widened    []byte
+}
+
+type TargetHost struct {
+	TargetID uuid.UUID
+	Host     string
+	Port     int32
+	Position int32
+}
+
 type User struct {
 	ID                 uuid.UUID
 	Username           string

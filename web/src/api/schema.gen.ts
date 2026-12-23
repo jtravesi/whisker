@@ -456,6 +456,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** List the targets of a project */
+        get: operations["listTargets"];
+        put?: never;
+        /**
+         * Add a target to an active project
+         * @description A project has up to 50 targets.
+         */
+        post: operations["addTarget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/targets/{targetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        /** Get a target with its scope and its current authorisation */
+        get: operations["getTarget"];
+        /**
+         * Edit a target of an active project
+         * @description Widening the scope of an authorised target ends its authorisation, so it is refused with `scope_widened`, and what widens it, unless `end_authorisation` is true.
+         */
+        put: operations["updateTarget"];
+        post?: never;
+        /** Delete a target of an active project and its authorisations */
+        delete: operations["deleteTarget"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/targets/{targetId}/authorisations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        /** List the authorisations of a target */
+        get: operations["listTargetAuthorisations"];
+        put?: never;
+        /**
+         * Record that testing a target, with its current scope, is authorised
+         * @description Recording it again adds another record. The newest one counts.
+         */
+        post: operations["authoriseTarget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/uploads": {
         parameters: {
             query?: never;
@@ -1052,6 +1124,148 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        /** @description An exact host name or IP address, with its port. No wildcards. */
+        TargetHost: {
+            host: string;
+            /** @description 1 to 65535 */
+            port: number;
+        };
+        TargetScope: {
+            /** @description 1 to 20 */
+            hosts: components["schemas"]["TargetHost"][];
+            /** @description At most 50. For all the hosts, with everything below each one. Empty means every path. */
+            allowed_paths: string[];
+            /** @description At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones. */
+            excluded_paths: string[];
+        };
+        TargetInput: {
+            /** @description 1 to 64 characters, unique in the project ignoring case */
+            name: string;
+            /** @description http or https, inside the target's own scope */
+            start_url: string;
+            /** @description 1 to 20 */
+            hosts: components["schemas"]["TargetHost"][];
+            /** @description At most 50. For all the hosts, with everything below each one. Empty means every path. */
+            allowed_paths: string[];
+            /** @description At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones. */
+            excluded_paths: string[];
+            /** @description 1 to 50 */
+            max_requests_per_second: number;
+            accept_invalid_certificates: boolean;
+        };
+        UpdateTargetRequest: {
+            /**
+             * Format: int32
+             * @description The version the person saw. Refused with `target_changed` if it is another.
+             */
+            version: number;
+            /**
+             * @description Accepts that widening the scope ends the authorisation
+             * @default false
+             */
+            end_authorisation: boolean;
+            /** @description 1 to 64 characters, unique in the project ignoring case */
+            name: string;
+            /** @description http or https, inside the target's own scope */
+            start_url: string;
+            /** @description 1 to 20 */
+            hosts: components["schemas"]["TargetHost"][];
+            /** @description At most 50. For all the hosts, with everything below each one. Empty means every path. */
+            allowed_paths: string[];
+            /** @description At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones. */
+            excluded_paths: string[];
+            /** @description 1 to 50 */
+            max_requests_per_second: number;
+            accept_invalid_certificates: boolean;
+        };
+        AuthoriseTargetRequest: {
+            /**
+             * Format: int32
+             * @description The version whose scope the person saw. Refused with `target_changed` if it is another.
+             */
+            version: number;
+            /** @description At most 200 characters. For example, a contract or ticket number */
+            reference?: string;
+        };
+        /** @description Something a scan can reach since a change and could not before */
+        TargetScopeChange: {
+            /** @enum {string} */
+            kind: "host_added" | "allowed_path_added" | "allowed_paths_removed" | "excluded_path_removed";
+            host?: components["schemas"]["TargetHost"];
+            path?: string;
+        };
+        TargetAuthorisation: {
+            /** Format: uuid */
+            id: string;
+            scope: components["schemas"]["TargetScope"];
+            /** @description Empty when none was given */
+            reference: string;
+            recorded_by: components["schemas"]["UserRef"];
+            /** Format: date-time */
+            recorded_at: string;
+            end?: components["schemas"]["TargetAuthorisationEnd"];
+        };
+        /** @description Set when the scope was widened after it was recorded */
+        TargetAuthorisationEnd: {
+            by: components["schemas"]["UserRef"];
+            /** Format: date-time */
+            at: string;
+            widened: components["schemas"]["TargetScopeChange"][];
+        };
+        TargetAuthorisationList: {
+            authorisations: components["schemas"]["TargetAuthorisation"][];
+        };
+        Target: {
+            /** Format: uuid */
+            id: string;
+            /** @description 1 to 64 characters, unique in the project ignoring case */
+            name: string;
+            /** @description http or https, inside the target's own scope */
+            start_url: string;
+            /** @description 1 to 20 */
+            hosts: components["schemas"]["TargetHost"][];
+            /** @description At most 50. For all the hosts, with everything below each one. Empty means every path. */
+            allowed_paths: string[];
+            /** @description At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones. */
+            excluded_paths: string[];
+            /** @description 1 to 50 */
+            max_requests_per_second: number;
+            accept_invalid_certificates: boolean;
+            /** Format: int32 */
+            version: number;
+            /**
+             * @description Whether the target's current scope is authorised
+             * @enum {string}
+             */
+            authorisation_state: "authorised" | "not_recorded" | "scope_changed";
+            authorisation?: components["schemas"]["TargetAuthorisation"];
+            created_by: components["schemas"]["UserRef"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TargetList: {
+            targets: components["schemas"]["Target"][];
+        };
+        TargetFieldError: {
+            /** @enum {string} */
+            field: "name" | "start_url" | "hosts" | "allowed_paths" | "excluded_paths" | "max_requests_per_second" | "reference";
+            /** @description Position in the list, from 0, for the fields that are lists */
+            index?: number;
+            /**
+             * @description `out_of_range`: too long, too many or outside the limits. `out_of_scope`: the start URL is not inside the target's own scope.
+             * @enum {string}
+             */
+            reason: "invalid" | "duplicate" | "out_of_range" | "out_of_scope";
+        };
+        TargetError: {
+            error: string;
+            /** @description With `invalid_target`, everything that is wrong */
+            fields?: components["schemas"]["TargetFieldError"][];
+            /** @description With `scope_widened`, what widens the scope */
+            widened?: components["schemas"]["TargetScopeChange"][];
         };
         /**
          * @description `uploaded` until the worker extracts the archive in a sandboxed job, `extracting` meanwhile, then `ready` (scans can use it) or `rejected` (with a reason; its files are deleted).
@@ -1698,6 +1912,24 @@ export interface components {
                 "application/json": components["schemas"]["User"];
             };
         };
+        /** @description Invalid request. Code `invalid_target` when it says which fields are wrong. */
+        InvalidTarget: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["TargetError"];
+            };
+        };
+        /** @description The change conflicts with the current state. Codes: `archived`, `name_taken`, `target_limit` (the project has no room for another target), `target_changed` (someone else edited it) and `scope_widened`. */
+        TargetConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["TargetError"];
+            };
+        };
         /** @description No such resource */
         NotFound: {
             headers: {
@@ -1796,6 +2028,7 @@ export interface components {
         UserId: string;
         ProjectId: string;
         MemberUserId: string;
+        TargetId: string;
         UploadId: string;
         ScanId: string;
         VulnerabilityId: string;
@@ -2483,6 +2716,203 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listTargets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Targets, sorted by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TargetInput"];
+            };
+        };
+        responses: {
+            /** @description The target */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Target"];
+                };
+            };
+            400: components["responses"]["InvalidTarget"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TargetConflict"];
+        };
+    };
+    getTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The target */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Target"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTargetRequest"];
+            };
+        };
+        responses: {
+            /** @description The target after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Target"];
+                };
+            };
+            400: components["responses"]["InvalidTarget"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TargetConflict"];
+        };
+    };
+    deleteTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Target deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TargetConflict"];
+        };
+    };
+    listTargetAuthorisations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorisations, newest first, at most 100 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetAuthorisationList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    authoriseTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthoriseTargetRequest"];
+            };
+        };
+        responses: {
+            /** @description The target with its new authorisation */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Target"];
+                };
+            };
+            400: components["responses"]["InvalidTarget"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TargetConflict"];
         };
     };
     listCodeUploads: {
