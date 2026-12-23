@@ -342,9 +342,14 @@ table.tableAll td {
 }
 .cards {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
   gap: 14px;
   align-items: start;
+}
+@media (max-width: 1200px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 @media (max-width: 900px) {
   .cards {
@@ -360,6 +365,7 @@ table.tableAll td {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .cardLabel {
   font-size: 12px;
@@ -416,6 +422,22 @@ table.tableAll td {
   font-family: var(--font-mono);
   font-size: 15px;
   color: var(--color-text);
+}
+.cweItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cweItem + .cweItem {
+  margin-top: 6px;
+}
+.cweName {
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+.card .cardMore {
+  align-self: flex-start;
+  font-size: 13px;
 }
 .owaspCode {
   font-size: 15px;

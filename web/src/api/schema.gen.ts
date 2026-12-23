@@ -1355,6 +1355,19 @@ export interface components {
             location: components["schemas"]["FindingLocation"];
         };
         VulnerabilityDetail: components["schemas"]["Vulnerability"] & {
+            /** @description The entries of `cwe`, in the same order, with their names in MITRE's catalogue */
+            weaknesses: {
+                /** Format: int64 */
+                id: number;
+                /** @description Missing when the catalogue whisker has does not know the ID */
+                name?: string;
+            }[];
+            /** @description The CAPEC attack patterns MITRE relates to those CWE IDs: ways to attack that kind of weakness, not proof that one works here (F-013). Those of the highest-scored finding first, then from standard to detailed and meta patterns, and by ID. */
+            attack_patterns: {
+                /** Format: int64 */
+                id: number;
+                name: string;
+            }[];
             texts: components["schemas"]["ReportTexts"];
             /** @description For dependencies, every CVE or advisory in the last scan, highest score first. Empty for the rest. */
             advisories: components["schemas"]["Advisory"][];

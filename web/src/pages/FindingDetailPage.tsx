@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 
 import { Chip, cx, Notice, SrOnly } from "../components/ui.tsx";
@@ -36,7 +37,7 @@ import a from "../features/users/admin.module.css";
 
 /**
  * Finding detail (design: FindingDetail): one vulnerability with its header,
- * CVSS, CWE and OWASP, location, occurrences, report texts, triage and
+ * CVSS, CWE, OWASP and CAPEC, location, occurrences, report texts, triage and
  * history. What comes from the tool, the scanned code or people's comments is
  * rendered as text (SEC-16).
  */
@@ -93,9 +94,10 @@ export function FindingDetailPage() {
         <section className={s.card} aria-label="CWE">
           <span className={s.cardLabel}>CWE</span>
           <ul className={s.cardList}>
-            {f.cwe.map((id) => (
-              <li key={id} className={s.cweBig}>
-                {cweLabel(id)}
+            {f.weaknesses.map((w) => (
+              <li key={w.id} className={s.cweItem}>
+                <span className={s.cweBig}>{cweLabel(w.id)}</span>
+                {w.name && <span className={s.cweName}>{w.name}</span>}
               </li>
             ))}
           </ul>
@@ -111,6 +113,7 @@ export function FindingDetailPage() {
             <span className={s.notMapped}>Not mapped</span>
           )}
         </section>
+        <CapecCard key={f.id} patterns={f.attack_patterns} />
       </div>
       <LocationSection vulnerability={f} project={project} />
       <div className={s.columns}>
@@ -230,6 +233,44 @@ function Occurrences({
         <span className={s.descriptionNote}>
           Showing the newest {formatCount(shown)} of {formatCount(f.occurrences_total)}.
         </span>
+      )}
+    </section>
+  );
+}
+
+const PATTERNS_SHOWN = 3;
+
+/**
+ * The attack patterns MITRE relates to the CWE IDs (design: FindingDetail,
+ * which draws one). They are not proof of anything here.
+ */
+function CapecCard({ patterns }: { patterns: VulnerabilityDetail["attack_patterns"] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? patterns : patterns.slice(0, PATTERNS_SHOWN);
+  return (
+    <section className={s.card} aria-label="CAPEC">
+      <span className={s.cardLabel}>CAPEC · related attacks</span>
+      {patterns.length === 0 ? (
+        <span className={s.notMapped}>MITRE lists none for this weakness</span>
+      ) : (
+        <ul className={s.cardList}>
+          {shown.map((x) => (
+            <li key={x.id} className={s.cweItem}>
+              <span className={s.cweBig}>CAPEC-{x.id}</span>
+              <span className={s.owaspName}>{x.name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {patterns.length > PATTERNS_SHOWN && (
+        <button
+          type="button"
+          className={cx(s.restore, s.cardMore)}
+          aria-expanded={all}
+          onClick={() => setAll((x) => !x)}
+        >
+          {all ? "Show fewer" : `Show all ${patterns.length}`}
+        </button>
       )}
     </section>
   );

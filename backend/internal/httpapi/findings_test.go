@@ -17,6 +17,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/findings"
 	"github.com/jtravesi/whisker/backend/internal/projects"
+	"github.com/jtravesi/whisker/backend/internal/taxonomy"
 	"github.com/jtravesi/whisker/backend/internal/triage"
 )
 
@@ -96,7 +97,8 @@ func (f *fakeFindings) ListAll(ctx context.Context, p auth.Principal, project *u
 func (f *fakeFindings) Get(_ context.Context, _ auth.Principal, _, _ uuid.UUID) (findings.Detail, error) {
 	v := cannedVulnerability(cannedFinding(uuid.New()))
 	return findings.Detail{
-		Vulnerability: v, Occurrences: []findings.Occurrence{{Scan: v.Last, Finding: v.Lead}}, OccurrencesTotal: 120,
+		Vulnerability: v, AttackPatterns: []taxonomy.AttackPattern{{ID: 35, Name: "Leverage Executable Code", Level: "Detailed"}},
+		Occurrences: []findings.Occurrence{{Scan: v.Last, Finding: v.Lead}}, OccurrencesTotal: 120,
 		StatusComment: &findings.Comment{Text: "<i>why</i>", User: findings.User{ID: uuid.New(), Username: "ana", DisplayName: "Ana"}, At: time.Now()},
 		History: []findings.HistoryEntry{
 			{Kind: "status", At: time.Now(), User: &findings.User{Username: "ana"}, From: new("open"), To: new("accepted-risk"), Comment: new("<i>why</i>")},
@@ -224,6 +226,12 @@ func TestGetVulnerability(t *testing.T) {
 		v.Advisories == nil || len(v.Advisories) != 0 || v.OccurrencesTotal != 120 || len(v.Occurrences) != 1 ||
 		v.Occurrences[0].Scan.Number != 5 || v.Occurrences[0].Tool != Opengrep || v.Occurrences[0].Location.File != "app/views.py" {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body)
+	}
+	if w := v.Weaknesses; len(w) != 2 || w[0].Id != 95 || w[0].Name == nil || !strings.Contains(*w[0].Name, "Directives") || w[1].Id != 94 {
+		t.Errorf("weaknesses: %+v", w)
+	}
+	if a := v.AttackPatterns; len(a) != 1 || a[0].Id != 35 || a[0].Name != "Leverage Executable Code" {
+		t.Errorf("attack patterns: %+v", a)
 	}
 }
 

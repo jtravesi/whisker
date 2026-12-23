@@ -108,6 +108,10 @@ describe("FindingDetailPage", () => {
     expect(cvss.getByText("9.8").parentElement?.textContent).toBe("CVSS 3.1 9.8");
     expect(cvss.getByText("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")).toBeTruthy();
     expect(card("CWE").getByText("CWE-89")).toBeTruthy();
+    expect(card("CWE").getByText("Weakness 89")).toBeTruthy();
+    expect(card("CAPEC").getByText("CAPEC-66")).toBeTruthy();
+    expect(card("CAPEC").getByText("SQL Injection")).toBeTruthy();
+    expect(card("CAPEC").queryByRole("button")).toBeNull();
     expect(card("OWASP Top 10:2025").getByText("A05")).toBeTruthy();
     expect(card("OWASP Top 10:2025").getByText("Injection")).toBeTruthy();
 
@@ -163,7 +167,38 @@ describe("FindingDetailPage", () => {
       card("CWE")
         .getAllByRole("listitem")
         .map((l) => l.textContent),
-    ).toEqual(["CWE-78", "CWE-77"]);
+    ).toEqual(["CWE-78Weakness 78", "CWE-77Weakness 77"]);
+  });
+
+  it("shows three attack patterns and offers the rest", async () => {
+    const pattern = (id: number) => ({ id, name: `Pattern <b>${id}</b>` });
+    const { user } = setup(project(), vulnerability(), {
+      attack_patterns: [66, 7, 108, 109].map(pattern),
+      weaknesses: [{ id: 89 }],
+    });
+    await screen.findByRole("region", { name: "CAPEC" });
+    const items = () =>
+      card("CAPEC")
+        .getAllByRole("listitem")
+        .map((l) => l.textContent);
+    expect(items()).toEqual([
+      "CAPEC-66Pattern <b>66</b>",
+      "CAPEC-7Pattern <b>7</b>",
+      "CAPEC-108Pattern <b>108</b>",
+    ]);
+    // A CWE that MITRE's catalogue does not have.
+    expect(card("CWE").getByRole("listitem").textContent).toBe("CWE-89");
+    await user.click(card("CAPEC").getByRole("button", { name: "Show all 4" }));
+    expect(items()).toHaveLength(4);
+    await user.click(card("CAPEC").getByRole("button", { name: "Show fewer" }));
+    expect(items()).toHaveLength(3);
+  });
+
+  it("says when there is no attack pattern", async () => {
+    setup(project(), vulnerability(), { attack_patterns: [] });
+    const capec = within(await screen.findByRole("region", { name: "CAPEC" }));
+    expect(capec.getByText("MITRE lists none for this weakness")).toBeTruthy();
+    expect(capec.queryByRole("list")).toBeNull();
   });
 
   const fields = (panel: { getAllByRole: typeof screen.getAllByRole }) =>

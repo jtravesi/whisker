@@ -10,6 +10,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/findings"
 	"github.com/jtravesi/whisker/backend/internal/projects"
+	"github.com/jtravesi/whisker/backend/internal/taxonomy"
 	"github.com/jtravesi/whisker/backend/internal/triage"
 )
 
@@ -104,6 +105,18 @@ func toProjectVulnerability(p findings.Vulnerability) ProjectVulnerability {
 	return out
 }
 
+// Items of a vulnerability's detail, which the contract leaves unnamed.
+type (
+	weakness = struct {
+		Id   int64   `json:"id"`
+		Name *string `json:"name,omitempty"`
+	}
+	attackPattern = struct {
+		Id   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+)
+
 func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 	v := toVulnerability(d.Vulnerability)
 	out := VulnerabilityDetail{
@@ -112,13 +125,23 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 		Title: v.Title, Description: v.Description, Cwe: v.Cwe, Owasp: v.Owasp, Cvss: v.Cvss,
 		Severity: v.Severity, Confidence: v.Confidence, Location: v.Location,
 		Advisories: make([]Advisory, 0, len(d.Advisories)), Occurrences: make([]Occurrence, 0, len(d.Occurrences)),
-		OccurrencesTotal: d.OccurrencesTotal,
-		History:          make([]HistoryEntry, 0, len(d.History)), HistoryTotal: d.HistoryTotal,
+		OccurrencesTotal: d.OccurrencesTotal, Weaknesses: make([]weakness, 0, len(d.CWE)), AttackPatterns: make([]attackPattern, 0, len(d.AttackPatterns)),
+		History: make([]HistoryEntry, 0, len(d.History)), HistoryTotal: d.HistoryTotal,
 		Texts: ReportTexts{
 			Version: d.TextsVersion, Title: toReportText(d.Texts[findings.TextTitle]), Description: toReportText(d.Texts[findings.TextDescription]),
 			Impact: toReportText(d.Texts[findings.TextImpact]), Remediation: toReportText(d.Texts[findings.TextRemediation]),
 			Reproduction: toReportText(d.Texts[findings.TextReproduction]),
 		},
+	}
+	for _, id := range d.CWE {
+		w := weakness{Id: int64(id)}
+		if name := taxonomy.CWE().Name(id); name != "" {
+			w.Name = &name
+		}
+		out.Weaknesses = append(out.Weaknesses, w)
+	}
+	for _, p := range d.AttackPatterns {
+		out.AttackPatterns = append(out.AttackPatterns, attackPattern{Id: int64(p.ID), Name: p.Name})
 	}
 	if c := d.StatusComment; c != nil {
 		out.StatusComment = &StatusComment{Text: c.Text, User: toHistoryUser(c.User), At: c.At}

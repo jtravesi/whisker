@@ -11,6 +11,7 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 - An issue that a later scan no longer finds becomes fixed on its own, and open again if it comes back. Its page shows the scans that found it.
 - **Triage**: Managers, Analysts and admins can mark a vulnerability as open, confirmed, false positive, accepted risk or fixed on its page, and comment on it. Later scans keep the decision, and each vulnerability shows its history. The lists show open and confirmed ones by default.
 - **Report texts**: edit the title, description, impact, remediation and reproduction steps of a vulnerability on its page. Later scans never change an edited text, the search finds both the new and the original title, and the tool's text can be restored.
+- **Attack patterns**: a finding's page shows the CAPEC attack patterns MITRE relates to its CWEs, and the names of the CWEs.
 
 ### Changed
 - A project's open findings count its open and confirmed vulnerabilities, not everything its newest scan reported.

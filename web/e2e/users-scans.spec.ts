@@ -212,7 +212,12 @@ test("the project opens on the findings of the scan", async () => {
   const cvss = sara.getByRole("region", { name: "CVSS" });
   await expect(cvss.getByText("CVSS · shown version 4.0")).toBeVisible();
   await expect(cvss.getByText("CVSS 3.1 9.8")).toBeVisible();
-  await expect(sara.getByRole("region", { name: "CWE" })).toHaveText("CWECWE-95");
+  await expect(sara.getByRole("region", { name: "CWE" })).toHaveText(
+    /^CWECWE-95Improper Neutralization of Directives/,
+  );
+  await expect(sara.getByRole("region", { name: "CAPEC" })).toHaveText(
+    /CAPEC-35Leverage Executable Code in Non-Executable Files$/,
+  );
   await expect(sara.getByRole("region", { name: "OWASP Top 10:2025" })).toContainText(
     "A05Injection",
   );
@@ -254,7 +259,29 @@ test("dependency and secret findings show their own location", async () => {
     /^CVE-2020-8203.*→4\.17\.19$/,
     /^CVE-2020-28500.*→4\.17\.21$/,
   ]);
-  await expect(sara.getByRole("region", { name: "CWE" })).toHaveText("CWECWE-1321CWE-1333");
+  await expect(sara.getByRole("region", { name: "CWE" })).toHaveText(
+    /^CWECWE-1321Improperly .*CWE-1333Inefficient Regular Expression Complexity$/,
+  );
+  // Those of the CVE with the highest score first; the fourth is the other's.
+  const capec = sara.getByRole("region", { name: "CAPEC" });
+  await expect(capec.getByRole("listitem")).toHaveText([/^CAPEC-1A/, /^CAPEC-77/, /^CAPEC-180/]);
+  await expect(capec.getByRole("button")).toHaveCSS("font-size", "13px");
+  await capec.getByRole("button", { name: "Show all 4" }).click();
+  await expect(capec.getByRole("listitem").last()).toHaveText(/^CAPEC-492/);
+  await shot(sara, "finding-capec");
+  // In a narrow window nothing runs out of its card.
+  const size = sara.viewportSize();
+  for (const width of [1210, 1000, 910, 600]) {
+    await sara.setViewportSize({ width, height: 800 });
+    for (const name of ["CVSS", "CWE", "OWASP Top 10:2025", "CAPEC"]) {
+      const over = await sara
+        .getByRole("region", { name, exact: true })
+        .evaluate((x) => x.scrollWidth - x.clientWidth);
+      expect(over, `${name} at ${width}`).toBe(0);
+    }
+    if (width === 1000) await shot(sara, "finding-capec-narrow");
+  }
+  if (size) await sara.setViewportSize(size);
   await expect(dependency.getByText("shop/package-lock.json")).toBeVisible();
   await expect(sara.getByText("4.0 estimated from 3.1")).toBeVisible();
   await shot(sara, "finding-dependency");

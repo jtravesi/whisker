@@ -2348,8 +2348,36 @@ components:
       allOf:
         - $ref: "#/components/schemas/Vulnerability"
         - type: object
-          required: [advisories, occurrences, occurrences_total, history, history_total, texts]
+          required: [weaknesses, attack_patterns, advisories, occurrences, occurrences_total, history, history_total, texts]
           properties:
+            weaknesses:
+              type: array
+              description: The entries of `cwe`, in the same order, with their names in MITRE's catalogue
+              items:
+                type: object
+                required: [id]
+                properties:
+                  id:
+                    type: integer
+                    format: int64
+                  name:
+                    type: string
+                    description: Missing when the catalogue whisker has does not know the ID
+            attack_patterns:
+              type: array
+              description: >-
+                The CAPEC attack patterns MITRE relates to those CWE IDs: ways to attack that kind of
+                weakness, not proof that one works here (F-013). Those of the highest-scored finding
+                first, then from standard to detailed and meta patterns, and by ID.
+              items:
+                type: object
+                required: [id, name]
+                properties:
+                  id:
+                    type: integer
+                    format: int64
+                  name:
+                    type: string
             texts:
               $ref: "#/components/schemas/ReportTexts"
             advisories:
