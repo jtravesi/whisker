@@ -269,6 +269,44 @@ Implementation notes for the 0.2 Dashboard and Overview (F-011):
 The version in the sidebar (F-016), asked for by the maintainer and not drawn in any source:
 - "v0.2.0" to the right of the wordmark, on its baseline, 12px in `muted`. Only in the sidebar: the sign-in and account setup pages keep the logo as drawn.
 
+## Iteration 1e (version 0.3, F-002, F-007)
+Targets, their scope and authorisation, private addresses, and black box scans. Reuses the tokens, shell, tables, chips and dialogs of the earlier iterations; there are no new tokens. Each screen comes in dark and light (`*Light.dc.html`). Behaviour: `docs/specs.md`, F-002 and F-007 (0.3).
+
+| Screen | Source (authoritative) | Notes |
+|---|---|---|
+| Targets tab, target page | `source/Targets.dc.html` | List with authorisation and private address chips, row menu, empty states, loading and errors; the target's page with its scope, authorisation record and recent scans; Viewer and archived project |
+| Add and edit target | `source/TargetForm.dc.html` | Full page with a scope preview; scope widened, validation errors, private address |
+| Target dialogs | `source/TargetDialogs.dc.html` | Record authorisation, save a wider scope, delete target |
+| Private addresses | `source/AdminAddresses.dc.html` | Admin tab next to Users and Audit log; approve, refuse and revoke dialogs; count in the sidebar and the tab, and the notice on the Dashboard |
+| New scan, 0.3 | `source/ScanNew03.dc.html` | SAST only and Black box, target, intensity, Full's warning and confirmation, and why launching is disabled, for Managers and Analysts |
+| Scan detail, black box | `source/ScanDetail03.dc.html` | Facts, ZAP card with figures, scope used, blocked requests, failures and partial results |
+| Finding detail, HTTP | `source/FindingHttp.dc.html` | Affected URLs, no parameter, cut and binary evidence |
+
+Placement choices made by the design:
+- The authorisation record is read on the target's page. Recording it is a dialog, opened from the Targets tab, the target's page and New scan.
+- Up to 10 affected URLs are shown; with more, there is a filter, Show all and Copy list.
+
+States the design describes instead of drawing them:
+- Loading, load errors and saving errors follow the ones drawn in Targets. A saving error keeps what was written.
+- New scan on an archived project: the 1d notice "This project is archived".
+
+Where the app differs from the design, because of the specs:
+- **Only admins see the address a name resolves to.** The target form, New scan and the scan's "Address not allowed" say "resolves to a private address", without the address. The Private addresses screen shows it.
+- A name is resolved when the target is saved, not while it is written, so its private address notice shows on the target's page. An address written as such, like 169.254.169.254, is checked in the form.
+- **Revoking an approval cancels the queued and running scans of the target.** The dialog says so. The target then says "Private address · revoked", with "Ask again" for Managers, as after a refusal; it does not go back to waiting on its own.
+- Adding the first allowed path narrows the scope and removing the last one widens it, although the dialog's note speaks only of adding.
+- Blocked URLs have no query string. The reasons also include "Method not allowed in a passive scan" and "Ambiguous path".
+- Limits in the texts (2 h, 64 KB) are illustrative: the app shows the real ones.
+
+States the specs need that are not drawn, to be built from the drawn patterns:
+- A host name that does not resolve: a warning on the target's page.
+- The scan failure "Certificate not valid", like "Target unreachable".
+- Deleting a target that a queued or running scan uses: the dialog says that it cannot be deleted yet.
+- The scope changed while someone was authorising it: the dialog shows the current scope and asks for the confirmation again.
+- The target in the lists of scans: its name under the mode.
+
+The user in the sidebar is always an admin in these boards; the role that matters is the one in the project header. The light sources use the off-palette values of iteration 1b; the existing tokens are kept.
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.
