@@ -404,6 +404,42 @@ They work on vulnerabilities, in a project's Findings tab and on a new **Finding
 - Triage persists across re-scans of the same finding.
 - No assignment or approval workflow for now.
 
+#### Acceptance criteria (0.2)
+Triage works on vulnerabilities (F-011), on the finding's page.
+
+**Who**
+- Managers, Analysts and admins triage. Viewers read everything, history included, and see no form. Nobody triages in an archived project.
+
+**Status**
+- A person can move a vulnerability from any status to any other: `open`, `confirmed`, `false-positive`, `accepted-risk` or `fixed`. The change can carry a comment, which is optional.
+- What scans do with each status is defined in F-011 ("Across scans"). This work completes it: a `confirmed` vulnerability that is no longer found becomes `fixed` and goes back to `confirmed` if it returns; one that a person marked `fixed` goes back to `open`; `false-positive` and `accepted-risk` stay, except for a dependency with a CVE or advisory it did not have.
+- If the status has changed since the page was loaded, by a scan or another person, the change is refused with 409. The page then shows the current status and keeps the comment being written.
+- The Findings lists and the projects list's Open findings count `open` and `confirmed` by default, and the Status filter offers every status and "Open + Confirmed".
+
+**Comments**
+- Saving a comment without changing the status adds it to the history. A comment is plain text of up to 2,000 characters, and cannot be edited or deleted.
+- The **status comment**, the one reports include, is the latest comment written since the vulnerability got its current status. A new status without a comment has none, so a report never shows the reason of an earlier decision.
+
+**Report texts**
+- Title, description, impact, remediation and reproduction steps are edited together on the finding's page. Title: one line, 1–200 characters. The others: plain text of up to 10,000 characters each.
+- The tools give the title and description. Impact, remediation and reproduction steps start empty until someone writes them.
+- An edited title is the vulnerability's title everywhere: its page, the lists and the search. The search also finds the tool's title.
+- Each edited text says who edited it last and can be restored, after confirming, to the tool's text, or to empty when the tool gives none. A later scan never changes an edited text; one that is not edited follows the newest scan.
+- If someone else has edited the texts since they were loaded, saving is refused with 409 and keeps what was written on screen.
+
+**History**
+- Newest first: when it was first found, each status change (by a person, or by whisker with the scan that caused it), comments, and which texts were edited or restored. People appear with their name, disabled users included.
+- Replaced texts are kept in the history's data. The page shows that a text was edited, by whom and when, not its earlier versions.
+- History entries are never changed or deleted, except with their project.
+
+**Data and API**
+- The change, its history entry and its audit entry are saved in one transaction.
+- Audited events: status changed (from and to), comment added, texts edited and texts restored (which ones), with the vulnerability's ID. The audit log never holds the comment or the texts (SEC-60, SEC-61).
+- Comments and texts are untrusted: length limits on the server, and always shown as text, never as HTML or Markdown (SEC-16).
+- Each endpoint has authorisation tests for every role, non-members, archived projects and other projects' IDs, which answer 404 (SEC-30, SEC-31, SEC-32).
+
+**Out of scope for this item:** adjusting the CVSS vector and CAPEC (next 0.2 item, F-013); changing several vulnerabilities at once; verification (0.6); the reports that use the texts and the comment (0.8); assignment and mentions.
+
 ### F-013 Taxonomy and scoring
 - Every finding has CWE and OWASP Top 10:2025 category; plus **CAPEC** attack patterns derived from MITRE's CWE↔CAPEC relationships. CAPEC is shown in the finding detail and the technical report, and verifiers record which CAPEC pattern they exercised. ATT&CK is not used.
 - **CVSS 3.1 and 4.0** vectors and scores are stored for every finding. Each project chooses which version is shown in the UI and used in reports (default: 4.0).
