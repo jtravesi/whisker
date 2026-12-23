@@ -454,6 +454,42 @@ Triage works on vulnerabilities (F-011), on the finding's page.
 - Deriving one version from the other keeps the metrics both share and uses fixed, documented and tested values for the rest (for example 4.0 `AT:N`). The derived vector is scored like any other.
 - CAPEC, analyst adjustments and history are 0.2.
 
+#### Acceptance criteria (0.2): adjusting the CVSS vector
+An adjustment belongs to a vulnerability (F-011), like its status and its report texts (F-012).
+
+**Adjusting**
+- `analyst` and above, and admins, adjust the base metrics of the CVSS version the project shows, on the finding's page. Each version is adjusted separately: the other one keeps its own vector and score.
+- The editor starts from the current vector. The vector, score and severity follow each change, calculated by the server with the same code that scores findings.
+- A justification is required, at most 2,000 characters. A vector equal to the original is not an adjustment and is refused.
+- Restoring brings the original back, after confirming. It needs no justification.
+- Any status can be adjusted. In an archived project nothing can be adjusted or restored.
+
+**What it changes**
+- The adjusted score and its severity are the vulnerability's everywhere in whisker: its page, the lists with their order, filters and counts, and the open findings of projects. The dashboard (0.2) and reports (0.8) use them too.
+- An adjusted score is marked: "adj." in the lists; on the page, "Adjusted · original 9.3", who adjusted it and when. It is never marked as estimated.
+- The CVEs and advisories of a dependency keep their own scores. The title and description still come from the finding with the highest original score.
+
+**Across scans**
+- A later scan never changes an adjusted vector. The original it is compared with is that of the newest scan that found the vulnerability.
+- Exception: when a scan finds in a dependency a CVE or advisory it did not have, the adjustments of that vulnerability end, whatever its status, and its original score applies again. A new CVE is never hidden by an old decision, as with statuses (F-011). The history says which scan ended them.
+
+**History, data and API**
+- The history shows each adjustment with the version, both vectors and scores, the justification, who made it and when; and each restoration. The original is never overwritten.
+- The audit log records that a vector was adjusted or restored, the version and both scores, without the justification.
+- The change, its history entry and its audit entry are one transaction. The request says which vector the person saw: if it has changed since, it is refused with 409, and the page keeps what was chosen and written.
+- The server accepts only the base metrics of the project's version, and always calculates the score itself. Every endpoint has authorisation tests with other projects' IDs (SEC-32). The justification is untrusted text, always escaped (SEC-16).
+
+**Out of scope:** threat, environmental and supplemental metrics; adjusting the version that is not shown, one CVE of a dependency, or several vulnerabilities at once; changing the CWE.
+
+#### Acceptance criteria (0.2): CAPEC
+- The finding's page shows the CAPEC attack patterns that MITRE's catalogue relates to the vulnerability's CWE IDs. They are ways to attack that kind of weakness, not proof that one works here: only a verifier records the pattern it exercised (0.6).
+- Each has its ID and name. Order: those of the highest-scored finding's CWE IDs first, then by MITRE's level (Standard, Detailed, Meta), then by number. The page shows the first three and offers the rest, because some CWEs have more than 50.
+- Only the relationships of each CWE itself count, not those of broader or narrower CWEs. Deprecated patterns are left out. When there is none, the page says so: MITRE relates patterns to about a third of the CWEs.
+- The CWE IDs on that page also show their names.
+- The data is a versioned table in `taxonomy/`, generated from MITRE's published catalogues and embedded in the backend. whisker never downloads it when it runs. An ID the table does not know is shown without a name.
+
+**Out of scope:** filtering or searching by CAPEC; CAPEC in lists; links to MITRE's site.
+
 ### F-014 Reports
 - **Executive report**: summary of vulnerabilities and risk.
 - **Technical report**: full detail of each vulnerability.
