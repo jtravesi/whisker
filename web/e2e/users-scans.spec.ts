@@ -695,6 +695,45 @@ test("the Findings page lists the vulnerabilities of every project of the user",
   await expect(sara.getByText(/^Showing 1–1 of 1 vulnerabilities in 1 project · /)).toBeVisible();
 });
 
+test("the Scans page lists the scans of every project the user can see", async () => {
+  await sara.getByRole("navigation", { name: "Main" }).getByText("Scans").click();
+  await expect(sara).toHaveURL(/\/scans$/);
+  await expect(sara.getByText("Showing 1–3 of 3 scans in 2 projects · newest first")).toBeVisible();
+  const table = sara.getByRole("table").locator("..");
+  expect(await table.evaluate((x) => x.scrollWidth - x.clientWidth)).toBe(0);
+  await shot(sara, "all-scans");
+  await sara.getByRole("button", { name: /Sara Molina/ }).click();
+  await sara.getByRole("button", { name: "Light" }).click();
+  await sara.keyboard.press("Escape");
+  await shot(sara, "all-scans-light");
+  await sara.getByRole("button", { name: /Sara Molina/ }).click();
+  await sara.getByRole("button", { name: "Dark" }).click();
+  await sara.keyboard.press("Escape");
+
+  await sara.getByRole("combobox", { name: "Project" }).selectOption("scan-demo");
+  await check(sara, "Status", "Done", "Failed");
+  await sara.getByRole("combobox", { name: "Launched by" }).selectOption("sara");
+  await expect(sara.getByText("Showing 1–2 of 2 scans in 1 project · newest first")).toBeVisible();
+  await expect(sara).toHaveURL(
+    /\/scans\?project=scan-demo&status=done&status=failed&launched_by=[0-9a-f-]{36}$/,
+  );
+  await sara.reload();
+  await expect(sara.getByText("Showing 1–2 of 2 scans in 1 project · newest first")).toBeVisible();
+  await expect(
+    sara.getByRole("combobox", { name: "Launched by" }).locator("option:checked"),
+  ).toHaveText("sara");
+  await check(sara, "Status", "All", "Cancelled");
+  await expect(sara.getByText("No scans match these filters")).toBeVisible();
+  await shot(sara, "all-scans-no-match");
+  await sara.getByRole("button", { name: "Clear filters" }).click();
+  await expect(sara.getByRole("link", { name: "scan-other" })).toBeVisible();
+
+  // Vera is a member of one of the projects.
+  await vera.goto("/scans");
+  await expect(vera.getByText("Showing 1–2 of 2 scans in 1 project · newest first")).toBeVisible();
+  await expect(vera.getByText("scan-other")).toHaveCount(0);
+});
+
 test("the Scans tab lists the scans, and a Manager deletes the uploaded code", async () => {
   await sara.goto("/projects/scan-demo");
   await sara.getByRole("navigation", { name: "Project sections" }).getByText("Scans").click();

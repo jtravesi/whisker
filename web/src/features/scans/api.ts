@@ -5,6 +5,8 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client.ts";
+import type { components } from "../../api/schema.gen.ts";
+import { NO_SCAN_FILTERS, type ScanFilters } from "./filters.ts";
 import {
   isActive,
   PAGE_SIZE,
@@ -22,20 +24,66 @@ const SCAN_POLL_MS = 3000;
 const UPLOAD_POLL_MS = 2000;
 const TOOLS_POLL_MS = 10_000;
 
-export function useScans(projectId: string, page: number, enabled = true) {
+type ScanList = components["schemas"]["ScanList"];
+type AllScanList = components["schemas"]["AllScanList"];
+
+/** The filters as the API takes them, but for the project. */
+function filterQuery(f: ScanFilters, limit: number) {
+  return {
+    limit,
+    offset: f.page * limit,
+    ...(f.status.length && { status: [...f.status] }),
+    ...(f.launchedBy && { launched_by: f.launchedBy }),
+  };
+}
+
+const pollWhileActive = (q: { state: { data?: { scans: Scan[] } | undefined } }) =>
+  q.state.data?.scans.some((s) => isActive(s.status)) ? LIST_POLL_MS : false;
+
+/** A page of the project's scans, newest first; without filters, the newest 50. */
+export function useScans(
+  projectId: string,
+  filters: ScanFilters = NO_SCAN_FILTERS,
+  enabled = true,
+) {
   return useQuery({
-    queryKey: [...SCANS_KEY, projectId, "list", page],
-    queryFn: async (): Promise<{ scans: Scan[]; total: number }> => {
+    queryKey: [...SCANS_KEY, projectId, "list", filters],
+    queryFn: async (): Promise<ScanList> => {
       const { data, response } = await api.GET("/api/v1/projects/{projectId}/scans", {
-        params: { path: { projectId }, query: { limit: PAGE_SIZE, offset: page * PAGE_SIZE } },
+        params: { path: { projectId }, query: filterQuery(filters, PAGE_SIZE) },
       });
       if (!data) throw new Error(`GET scans failed: ${response.status}`);
       return data;
     },
     enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: (q) =>
-      q.state.data?.scans.some((s) => isActive(s.status)) ? LIST_POLL_MS : false,
+    refetchInterval: pollWhileActive,
+  });
+}
+
+/**
+ * The same for every project the caller can see, or for the one with
+ * projectId, whose name is filters.project. While the next page loads, the
+ * data is still the previous one: `of` says which project it is of.
+ */
+export function useAllScans(projectId: string | null, filters: ScanFilters, enabled = true) {
+  return useQuery({
+    queryKey: [...SCANS_KEY, "all", projectId, filters],
+    queryFn: async (): Promise<AllScanList & { of: string | null }> => {
+      const { data, response } = await api.GET("/api/v1/scans", {
+        params: {
+          query: {
+            ...filterQuery(filters, PAGE_SIZE),
+            ...(projectId && { project_id: projectId }),
+          },
+        },
+      });
+      if (!data) throw new Error(`GET all scans failed: ${response.status}`);
+      return { ...data, of: projectId };
+    },
+    enabled,
+    placeholderData: keepPreviousData,
+    refetchInterval: pollWhileActive,
   });
 }
 

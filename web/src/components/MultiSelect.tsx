@@ -1,11 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { Icon } from "../../components/icons.tsx";
-import menu from "../../components/RowMenu.module.css";
-import { cx } from "../../components/ui.tsx";
-import p from "../projects/projects.module.css";
-import f from "./findings.module.css";
+import p from "../features/projects/projects.module.css";
+import a from "../features/users/admin.module.css";
+import { Icon } from "./icons.tsx";
 import s from "./MultiSelect.module.css";
+import menu from "./RowMenu.module.css";
+import { cx } from "./ui.tsx";
 
 /** Room kept between an open list and the edge of the window. */
 const EDGE = 16;
@@ -99,7 +99,7 @@ export function MultiSelect<V extends string | number>({
   return (
     <div
       ref={wrap}
-      className={cx(f.filterField, s.wrap)}
+      className={cx(a.filterField, s.wrap)}
       onBlur={(e) => {
         if (e.relatedTarget && !wrap.current?.contains(e.relatedTarget)) setOpen(false);
       }}

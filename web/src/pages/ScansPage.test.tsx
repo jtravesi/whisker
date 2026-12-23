@@ -6,6 +6,7 @@ import { setSession } from "../api/client.ts";
 import type { Project } from "../features/projects/format.ts";
 import type { Scan } from "../features/scans/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
+import { check, filterButton } from "../test/filters.ts";
 import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
 import { job, projectCode, scan, SCAN_ID } from "../test/scans.ts";
@@ -17,6 +18,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const launchers = [
+  { id: "6f1c2b1e-0000-4000-8000-000000000002", username: "jdoe" },
+  { id: "6f1c2b1e-0000-4000-8000-000000000003", username: "srivera" },
+];
 const base = `/api/v1/projects/${PROJECT_ID}`;
 
 const running = scan({
@@ -41,10 +46,11 @@ const failed = scan({
 
 function setup(
   p: Project,
-  { scans = [running, done, failed], total, me = regularUser, extra = {} } = {} as {
+  { scans = [running, done, failed], total, me = regularUser, search = "", extra = {} } = {} as {
     scans?: Scan[];
     total?: number;
     me?: typeof adminUser;
+    search?: string;
     extra?: Parameters<typeof fakeApi>[0];
   },
 ) {
@@ -54,11 +60,14 @@ function setup(
       const name = new URL(req.url).searchParams.get("name");
       return { status: 200, body: { projects: name === p.name ? [p] : [] } };
     },
-    [`GET ${base}/scans`]: () => ({ status: 200, body: { scans, total: total ?? scans.length } }),
+    [`GET ${base}/scans`]: () => ({
+      status: 200,
+      body: { scans, total: total ?? scans.length, launchers },
+    }),
     [`GET ${base}/code`]: () => ({ status: 200, body: projectCode() }),
     ...extra,
   });
-  const app = renderApp(`/projects/${p.name}/scans`);
+  const app = renderApp(`/projects/${p.name}/scans${search}`);
   return { api, ...app, user: userEvent.setup() };
 }
 
@@ -198,7 +207,7 @@ describe("ScansPage", () => {
           const q = new URL(req.url).searchParams;
           offsets.push(q.get("offset"));
           expect(q.get("limit")).toBe("50");
-          return { status: 200, body: { scans: [done], total: 51 } };
+          return { status: 200, body: { scans: [done], total: 51, launchers } };
         },
       },
     });
@@ -207,5 +216,45 @@ describe("ScansPage", () => {
     expect(await screen.findByText("Showing 51–51 of 51 scans · newest first")).toBeTruthy();
     expect(offsets).toEqual(["0", "50"]);
     expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("filters by status and launcher, and keeps them in the URL", async () => {
+    const asked: string[] = [];
+    const { user, router } = setup(project(), {
+      search: "?page=2&status=nope",
+      extra: {
+        [`GET ${base}/scans`]: (req) => {
+          const q = new URL(req.url).searchParams;
+          asked.push(decodeURIComponent(q.toString()));
+          const none = q.has("launched_by");
+          return {
+            status: 200,
+            body: { scans: none ? [] : [done], total: none ? 0 : 51, launchers },
+          };
+        },
+      },
+    });
+    await screen.findByText("Showing 51–51 of 51 scans · newest first");
+    await check(user, "Status", "Done", "Failed");
+    await waitFor(() => expect(router.state.location.search).toBe("?status=done&status=failed"));
+    expect(filterButton("Status").textContent).toContain("Done, Failed");
+    const by = screen.getByRole("combobox", { name: "Launched by" }) as HTMLSelectElement;
+    expect([...by.options].map((o) => o.textContent)).toEqual(["Anyone", "jdoe", "srivera"]);
+    await user.selectOptions(by, "srivera");
+    expect(await screen.findByText("No scans match these filters")).toBeTruthy();
+    expect(asked.at(-1)).toBe(
+      `limit=50&offset=0&status=done&status=failed&launched_by=${launchers[1]?.id}`,
+    );
+    // The filters stay in reach.
+    expect(filterButton("Status")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByText("Showing 1–1 of 51 scans · newest first")).toBeTruthy();
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("has no filters while the project has no scans", async () => {
+    setup(project(), { scans: [] });
+    expect(await screen.findByText("No scans yet")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Launched by" })).toBeNull();
   });
 });
