@@ -22,11 +22,14 @@ test.beforeAll(async ({ browser }) => {
   noraPage = await newPage(browser);
   omarPage = await newPage(browser);
   await signIn(adminPage, admin.username, admin.password, admin.app);
-  await expect(adminPage).toHaveURL(/\/projects$/);
+  await expect(adminPage).toHaveURL(/\/dashboard$/);
 });
 
 test("a user with no projects creates one and becomes its Manager", async () => {
   await firstSignIn(noraPage, "nora", await createUser(adminPage, "nora", "Nora Vidal"));
+  await expect(noraPage.getByText("Nothing to show yet")).toBeVisible();
+  await shot(noraPage, "dashboard-empty");
+  await noraPage.getByRole("button", { name: "Go to projects" }).click();
   await expect(noraPage.getByText("No projects yet")).toBeVisible();
   await shot(noraPage, "projects-empty");
 
@@ -69,6 +72,7 @@ test("the Manager adds a Viewer, who sees the project read-only", async () => {
   await expect(noraPage.getByText("2 members")).toBeVisible();
 
   await firstSignIn(omarPage, "omar", temporary);
+  await omarPage.goto("/projects");
   const row = omarPage.getByRole("row").filter({ hasText: "acme-webshop" });
   await expect(row).toContainText("Viewer");
   await expect(row).toContainText("No scans yet");
@@ -102,7 +106,7 @@ test("renaming changes the project URL", async () => {
 });
 
 test("an admin who is not a member sees every project", async () => {
-  await adminPage.reload();
+  await adminPage.goto("/projects");
   await expect(adminPage.getByText("Admins see every project")).toBeVisible();
   const row = adminPage.getByRole("row").filter({ hasText: "acme-store" });
   await expect(row).toContainText("Admin");

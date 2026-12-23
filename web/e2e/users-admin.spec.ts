@@ -29,7 +29,7 @@ test.beforeAll(async ({ browser }) => {
 
 test("the admin opens Users; own-row actions explain why they are disabled", async () => {
   await signIn(adminPage, admin.username, admin.password, admin.app);
-  await expect(adminPage).toHaveURL(/\/projects$/);
+  await expect(adminPage).toHaveURL(/\/dashboard$/);
   await adminPage.getByRole("link", { name: "Users" }).click();
   await expect(adminPage).toHaveURL(/\/users$/);
   await expect(adminPage.getByRole("heading", { name: "Users", level: 1 })).toBeVisible();
@@ -73,7 +73,7 @@ test("the new user must choose a password at first sign-in", async () => {
   await martaPage.getByLabel("New password", { exact: true }).fill(next);
   await martaPage.getByLabel("Confirm new password").fill(next);
   await martaPage.getByRole("button", { name: "Change password and continue" }).click();
-  await expect(martaPage).toHaveURL(/\/projects$/);
+  await expect(martaPage).toHaveURL(/\/dashboard$/);
   martaPassword = next;
 });
 
@@ -113,7 +113,7 @@ test("a role change to Admin requires MFA at the next sign-in", async () => {
   martaApp.secret = secretFrom(await martaPage.getByLabel("Setup key").textContent());
   await martaPage.getByLabel("Code from your app").fill(await martaApp.code());
   await martaPage.getByRole("button", { name: "Confirm and turn on" }).click();
-  await expect(martaPage).toHaveURL(/\/projects$/);
+  await expect(martaPage).toHaveURL(/\/dashboard$/);
 });
 
 test("disable signs the user out and blocks sign-in; enable restores it", async () => {
@@ -157,7 +157,7 @@ test("a locked account can be unlocked", async () => {
   await expect(row("marta")).toContainText("Active");
 
   await signIn(martaPage, "marta", martaPassword, martaApp);
-  await expect(martaPage).toHaveURL(/\/projects$/);
+  await expect(martaPage).toHaveURL(/\/dashboard$/);
 });
 
 test("resetting MFA removes the authenticator and signs the user out", async () => {

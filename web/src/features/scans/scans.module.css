@@ -252,6 +252,13 @@
     padding-right: 8px;
   }
 }
+@media (max-width: 1400px) {
+  table.withProject.inPanel th,
+  table.withProject.inPanel td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+}
 .project {
   display: block;
   max-width: 160px;

@@ -19,7 +19,7 @@ import {
 /** Prefix of every scan query: invalidating it refreshes them all. */
 export const SCANS_KEY = ["scans"] as const;
 
-const LIST_POLL_MS = 5000;
+export const LIST_POLL_MS = 5000;
 const SCAN_POLL_MS = 3000;
 const UPLOAD_POLL_MS = 2000;
 const TOOLS_POLL_MS = 10_000;

@@ -93,5 +93,5 @@ export async function firstSignIn(page: Page, username: string, temporary: strin
   await page.getByLabel("New password", { exact: true }).fill(password);
   await page.getByLabel("Confirm new password").fill(password);
   await page.getByRole("button", { name: "Change password and continue" }).click();
-  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
 }

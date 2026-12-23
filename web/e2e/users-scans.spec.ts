@@ -83,7 +83,7 @@ const NEXT_SOURCE = tarGz({
 test.beforeAll(async ({ browser }) => {
   const adminPage = await newPage(browser);
   await signIn(adminPage, admin.username, admin.password, admin.app);
-  await expect(adminPage).toHaveURL(/\/projects$/);
+  await expect(adminPage).toHaveURL(/\/dashboard$/);
   sara = await newPage(browser);
   await firstSignIn(sara, "sara", await createUser(adminPage, "sara", "Sara Molina"));
   vera = await newPage(browser);
@@ -102,6 +102,7 @@ async function check(page: Page, name: string, ...options: string[]) {
 }
 
 test("a Manager opens the Scans tab of a new project and starts a scan", async () => {
+  await sara.goto("/projects");
   await sara.getByRole("button", { name: "New project" }).first().click();
   const form = sara.getByRole("form", { name: "New project" });
   await form.getByLabel("Name").fill("scan-demo");
@@ -731,6 +732,83 @@ test("the Scans page lists the scans of every project the user can see", async (
   // Vera is a member of one of the projects.
   await vera.goto("/scans");
   await expect(vera.getByText("Showing 1–2 of 2 scans in 1 project · newest first")).toBeVisible();
+  await expect(vera.getByText("scan-other")).toHaveCount(0);
+});
+
+test("the Dashboard counts what its links list, and Overview does for a project", async () => {
+  const total = (page: Page) => page.getByText(/^Showing .* vulnerabilities/);
+  /** Follows every count there and checks that its list has as many. */
+  const followAll = async (page: Page, url: string) => {
+    await page.goto(url);
+    const panels = page.getByRole("region", {
+      name: /^(Open vulnerabilities by OWASP|By triage status|Open by tool)/,
+    });
+    const cards = page.getByLabel("Open vulnerabilities by severity");
+    await expect(panels).toHaveCount(3);
+    const counts = [];
+    for (const link of [
+      ...(await cards.getByRole("link").all()),
+      ...(await panels.getByRole("link").all()),
+    ]) {
+      const text = (await link.textContent()) ?? "";
+      counts.push({ text, to: (await link.getAttribute("href")) ?? "" });
+    }
+    expect(counts.length).toBeGreaterThan(12);
+    for (const { text, to } of counts) {
+      const n = Number(/\d+$/.exec(text)?.[0]);
+      await page.goto(to);
+      if (n === 0) await expect(page.getByText(/^No vulnerabilities match/), to).toBeVisible();
+      else await expect(total(page), to).toContainText(` of ${n} vulnerabilities`);
+    }
+  };
+
+  await sara.getByRole("navigation", { name: "Main" }).getByText("Dashboard").click();
+  await expect(sara.getByText("Open vulnerabilities by severity · 2 projects")).toBeVisible();
+  const recent = sara.getByRole("region", { name: "Recent scans" });
+  await expect(recent.getByRole("row")).toHaveCount(4);
+  const projects = sara.getByRole("region", { name: "Projects" });
+  await expect(projects.getByRole("rowheader")).toHaveText([/^scan-other/, /^scan-demo/]);
+  // Every column fits, and nothing runs out of the page in other widths.
+  const table = recent.getByRole("table").locator("..");
+  expect(await table.evaluate((x) => x.scrollWidth - x.clientWidth)).toBe(0);
+  const label = sara.getByText("Trivy (dependencies)");
+  expect(await label.evaluate((x) => x.scrollWidth - x.clientWidth)).toBe(0);
+  const theme = async (name: "Light" | "Dark") => {
+    await sara.getByRole("button", { name: /Sara Molina/ }).click();
+    await sara.getByRole("button", { name }).click();
+    await sara.keyboard.press("Escape");
+  };
+  const size = sara.viewportSize();
+  for (const width of [1440, 1280, 1000, 700]) {
+    await sara.setViewportSize({ width, height: 900 });
+    const over = () =>
+      sara.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(await over(), `at ${width}`).toBeLessThanOrEqual(0);
+    await shot(sara, `dashboard-${width}`);
+  }
+  await sara.setViewportSize({ width: 1440, height: 900 });
+  await theme("Light");
+  await shot(sara, "dashboard-1440-light");
+  await sara.goto("/projects/scan-demo/overview");
+  await expect(sara.getByRole("region", { name: "Recent scans" })).toBeVisible();
+  await shot(sara, "overview-1440-light");
+  await theme("Dark");
+  await shot(sara, "overview-1440");
+  // The Scans page, at the design's width.
+  await sara.goto("/scans");
+  await expect(sara.getByRole("table")).toBeVisible();
+  await shot(sara, "all-scans-1440");
+  if (size) await sara.setViewportSize(size);
+
+  await followAll(sara, "/dashboard");
+  await followAll(sara, "/projects/scan-demo/overview");
+
+  // Vera only sees her project.
+  await vera.goto("/dashboard");
+  await expect(vera.getByText("Open vulnerabilities by severity · 1 project")).toBeVisible();
+  await expect(vera.getByRole("region", { name: "Projects" }).getByRole("rowheader")).toHaveCount(
+    1,
+  );
   await expect(vera.getByText("scan-other")).toHaveCount(0);
 });
 
