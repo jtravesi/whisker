@@ -1,7 +1,5 @@
 # Architecture
 
-Status: Draft for review.
-
 ![Architecture overview](architecture.svg)
 
 ## 1. Style
@@ -41,7 +39,7 @@ Backend language: **Go**. Single static binary per service (`api`, `worker`), sm
 | Verification | sqlmap, Playwright headless browser, interactsh (OOB) | GPLv2 / Apache-2.0 / MIT | Decided |
 | Import | Generic SARIF | — | Proposed |
 
-Licence note: GPL tools run as separate processes in their own containers and are not linked or vendored, which is compatible with an MIT project. Check every new tool's licence. Trivy had its release pipeline compromised in March 2026 (CVE-2026-33634): its image is pinned by digest to a release outside the affected range, its signature is verified, and upgrades are reviewed manually (security.md SEC-74). Its vulnerability DB is refreshed by a separate job and mounted read-only. Opengrep has no official image: `tools/opengrep/` builds one from the release binary, pinned by version and SHA-256 per architecture with its Cosign signature verified at build time against the exact workflow identity of Opengrep's release pipeline, on a distroless static base pinned by digest, with the project rules baked in at `/rules` (`tools/README.md` explains upgrades). Its rules are the project's own (roadmap A-04).
+Licence note: GPL tools run as separate processes in their own containers and are not linked or vendored, which is compatible with an MIT project. Check every new tool's licence. Trivy had its release pipeline compromised in March 2026 (CVE-2026-33634): its image is pinned by digest to a release outside the affected range, its signature is verified, and upgrades are reviewed manually (security.md SEC-74). Its vulnerability DB is refreshed by a separate job and mounted read-only. Opengrep has no official image: `tools/opengrep/` builds one from the release binary, pinned by version and SHA-256 per architecture with its Cosign signature verified at build time against the exact workflow identity of Opengrep's release pipeline, on a distroless static base pinned by digest, with the project rules baked in at `/rules` (`tools/README.md` explains upgrades). Its rules are the project's own (A-04).
 
 ### Adapter interface
 Every tool is a plugin (`scans.Tool` in Go) with:
@@ -182,5 +180,13 @@ Formats: HTML and PDF from a single HTML template (PDF rendered in a sandboxed h
 /tests/targets    vulnerable apps for local integration tests
 /.github          PR and issue templates (no workflows until 1.0)
 ```
+
+## 11. Decisions
+| ID | Decision |
+|---|---|
+| A-01 | Backend in Go |
+| A-02 | Frontend in React + TypeScript + Vite |
+| A-03 | chi + oapi-codegen (spec-first) + sqlc + pgx |
+| A-04 | Opengrep rules are written by the project (MIT). Third-party rule sets under the Commons Clause (`opengrep-rules`, `semgrep-rules`) are not vendored |
 
 Security requirements are in `security.md`.

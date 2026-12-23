@@ -1,6 +1,6 @@
 # Security requirements
 
-Status: Draft. The tool stores source code, target credentials and lists of unpatched vulnerabilities, and it sends attack traffic. It must be held to a higher bar than the apps it scans.
+The tool stores source code, target credentials and lists of unpatched vulnerabilities, and it sends attack traffic. It must be held to a higher bar than the apps it scans.
 
 Baseline: **OWASP ASVS 5.0 level 2**. Requirement IDs (`SEC-xx`) are referenced from PRs.
 

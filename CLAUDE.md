@@ -9,10 +9,10 @@ Guidance for Claude Code in this repository. Read it at the start of every sessi
 | File | Contents |
 |---|---|
 | `docs/specs.md` | What the tool does: features with IDs (`F-xxx`), requirements, acceptance criteria |
-| `docs/architecture.md` | How it is built: components, data model, Docker deployment (diagram in `docs/architecture.svg`) |
+| `docs/architecture.md` | How it is built: components, data model, Docker deployment, decisions (diagram in `docs/architecture.svg`) |
 | `docs/api/openapi.yaml` | API contract (spec-first). Change it first, then regenerate code with oapi-codegen |
 | `docs/security.md` | Security requirements for the tool itself and for its scanning behaviour |
-| `docs/roadmap.md` | Versions from 0.1 to 1.0, what goes in each, open questions |
+| `docs/roadmap.md` | Versions from 0.1 to 1.0, what goes in each |
 | `docs/ui/` | Design handoff from Claude Design. Each version adds its screens here before they are implemented |
 | `docs/brand/` | Logo, wordmark, app icon and favicon (SVG). Use as-is |
 
@@ -31,7 +31,7 @@ Everything in the repo is written in **English**: code, comments, docs, commits,
 
 ## No CI/CD until 1.0
 - There are **no GitHub Actions workflows** before the 1.0 release, to keep iteration fast. Do not add any.
-- Quality gates run **locally** instead: `make check` must pass before every commit that goes into a PR.
+- Quality gates run **locally** instead: `make check` must pass before every commit that goes into a PR, except in PRs that only change text or documentation (Markdown files, diagrams). `docs/api/openapi.yaml` and `docs/ui/tokens.json` generate code, so they are not documentation here.
 - CI/CD (tests, image builds, signing, SBOM, dogfooding scans) is part of the 1.0 scope.
 
 ## Workflow
@@ -40,7 +40,7 @@ Everything in the repo is written in **English**: code, comments, docs, commits,
 3. Enter plan mode, present the plan (files, steps, tests) and wait for approval before coding.
 4. Short-lived branch from `main`: `feat/F-012-short-name`, `fix/...`, `docs/...`, `chore/...`.
 5. Conventional Commits (`feat(correlation): ...`). Small PRs, one feature or one slice of a feature. **No AI attribution**: commit messages and PR descriptions must not include `Co-Authored-By` trailers, "Generated with" lines or any other attribution to Claude or AI tools.
-6. Before opening a PR: `make check` green, run `/code-review` and `/security-review`.
+6. Before opening a PR: `make check` green (not needed when it only changes text or documentation), run `/code-review` and `/security-review`.
 7. Fill in the PR template, including the security section. Squash merge after review.
 8. Add a line under "Unreleased" in `CHANGELOG.md` when a PR changes something users notice. Update `docs/` in the same PR when behaviour, data model, architecture or security requirements change. Tick the feature in `docs/roadmap.md` when done.
 

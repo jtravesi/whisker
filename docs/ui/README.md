@@ -266,6 +266,9 @@ Implementation notes for the 0.2 Dashboard and Overview (F-011):
 - "Nothing to show yet" has no charts nor projects; Recent scans is under it if one is queued or running.
 - States that are not drawn: a chart without bars says "Nothing open", or "None of the open ones has a category" when vulnerabilities are open but none has an OWASP category; what cannot be loaded says so in its place.
 
+The version in the sidebar (F-016), asked for by the maintainer and not drawn in any source:
+- "v0.2.0" to the right of the wordmark, on its baseline, 12px in `muted`. Only in the sidebar: the sign-in and account setup pages keep the logo as drawn.
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.
