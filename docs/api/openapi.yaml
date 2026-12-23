@@ -944,6 +944,8 @@ paths:
       security:
         - sessionCookie: ["project:viewer"]
       parameters:
+        - $ref: "#/components/parameters/ScanStatusFilter"
+        - $ref: "#/components/parameters/ScanLaunchedBy"
         - name: limit
           in: query
           schema:
@@ -1016,6 +1018,96 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+
+  /api/v1/scans:
+    get:
+      operationId: listAllScans
+      summary: List the scans of every project visible to the caller, newest first
+      description: >
+        Members see those of their projects; admins, those of every project. Archived
+        projects are left out unless `project_id` names one (F-011).
+      parameters:
+        - name: project_id
+          in: query
+          description: One project, archived or not. 404 when the caller cannot see it.
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/ScanStatusFilter"
+        - $ref: "#/components/parameters/ScanLaunchedBy"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100000
+            default: 0
+      responses:
+        "200":
+          description: A page of scans
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AllScanList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/dashboard:
+    get:
+      operationId: getDashboard
+      summary: Count the vulnerabilities of every project visible to the caller
+      description: >
+        Members see those of their projects; admins, those of every project. Archived
+        projects are left out (F-011). Each vulnerability is rated in the CVSS version its
+        own project displays, with its adjusted score if it has one (F-013).
+      responses:
+        "200":
+          description: The counts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dashboard"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/projects/{projectId}/dashboard:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: getProjectDashboard
+      summary: Count a project's vulnerabilities
+      security:
+        - sessionCookie: ["project:viewer"]
+      responses:
+        "200":
+          description: The counts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dashboard"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/v1/projects/{projectId}/vulnerabilities:
     parameters:
@@ -2087,7 +2179,7 @@ components:
 
     ScanList:
       type: object
-      required: [scans, total]
+      required: [scans, total, launchers]
       properties:
         scans:
           type: array
@@ -2096,6 +2188,51 @@ components:
         total:
           type: integer
           format: int64
+          description: How many match every filter
+        launchers:
+          type: array
+          description: Who launched the scans of the project, without filters, by username. Values for `launched_by`.
+          items:
+            $ref: "#/components/schemas/UserRef"
+
+    ProjectScan:
+      description: A scan with its project
+      allOf:
+        - $ref: "#/components/schemas/Scan"
+        - type: object
+          required: [project]
+          properties:
+            project:
+              type: object
+              required: [id, name]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  $ref: "#/components/schemas/ProjectName"
+
+    AllScanList:
+      type: object
+      required: [scans, total, projects, launchers]
+      properties:
+        scans:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectScan"
+        total:
+          type: integer
+          format: int64
+          description: How many match every filter
+        projects:
+          type: integer
+          format: int64
+          description: How many projects those belong to
+        launchers:
+          type: array
+          description: Who launched the scans of the projects listed, without filters, by username. Values for `launched_by`.
+          items:
+            $ref: "#/components/schemas/UserRef"
 
     Severity:
       type: string
@@ -2648,6 +2785,82 @@ components:
           type: integer
           format: int64
 
+    Dashboard:
+      type: object
+      description: >
+        Counts of vulnerabilities (F-011). Open ones are those with status open or confirmed.
+        Each count is the total of the list of vulnerabilities with the same filter.
+      required: [projects, has_finished_scan, severities, owasp, tools, statuses]
+      properties:
+        projects:
+          type: integer
+          format: int64
+          description: How many projects are covered
+        has_finished_scan:
+          type: boolean
+          description: Whether any scan of those projects is done, failed or cancelled
+        severities:
+          type: object
+          description: Open vulnerabilities of each severity
+          required: [critical, high, medium, low, none]
+          properties:
+            critical:
+              type: integer
+              format: int64
+            high:
+              type: integer
+              format: int64
+            medium:
+              type: integer
+              format: int64
+            low:
+              type: integer
+              format: int64
+            none:
+              type: integer
+              format: int64
+        owasp:
+          type: array
+          description: >
+            Open vulnerabilities of each OWASP Top 10:2025 category that has any, highest
+            count first. Those without a category are not counted here.
+          items:
+            type: object
+            required: [code, name, count]
+            properties:
+              code:
+                $ref: "#/components/schemas/OWASPCode"
+              name:
+                type: string
+                example: Injection
+              count:
+                type: integer
+                format: int64
+        tools:
+          type: array
+          description: Open vulnerabilities each tool found, highest count first, without tools that have none
+          items:
+            type: object
+            required: [tool, count]
+            properties:
+              tool:
+                $ref: "#/components/schemas/ScanTool"
+              count:
+                type: integer
+                format: int64
+        statuses:
+          type: array
+          description: All the vulnerabilities in each status, the five of them, in order
+          items:
+            type: object
+            required: [status, count]
+            properties:
+              status:
+                $ref: "#/components/schemas/VulnerabilityStatus"
+              count:
+                type: integer
+                format: int64
+
     CVSSRange:
       type: string
       description: A range of scores, both ends included
@@ -2659,6 +2872,22 @@ components:
       enum: [A01, A02, A03, A04, A05, A06, A07, A08, A09, A10]
 
   parameters:
+    ScanStatusFilter:
+      name: status
+      in: query
+      description: Any of these statuses
+      schema:
+        type: array
+        maxItems: 5
+        items:
+          $ref: "#/components/schemas/ScanStatus"
+    ScanLaunchedBy:
+      name: launched_by
+      in: query
+      description: Launched by this user. No scans, not 404, for a user the caller cannot see.
+      schema:
+        type: string
+        format: uuid
     VulnerabilityQuery:
       name: q
       in: query

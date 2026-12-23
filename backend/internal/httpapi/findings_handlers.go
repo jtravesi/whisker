@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -21,6 +22,8 @@ type FindingService interface {
 	List(ctx context.Context, p auth.Principal, projectID uuid.UUID, f findings.Filter) (findings.Page, error)
 	ListAll(ctx context.Context, p auth.Principal, projectID *uuid.UUID, f findings.Filter) (findings.Page, error)
 	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (findings.Detail, error)
+	Dashboard(ctx context.Context, p auth.Principal, projectID uuid.UUID) (findings.Dashboard, error)
+	DashboardAll(ctx context.Context, p auth.Principal) (findings.Dashboard, error)
 }
 
 // TriageService is the part of *triage.Service the handlers use. It checks
@@ -38,6 +41,9 @@ func (e findingErrorResponse) VisitListVulnerabilitiesResponse(w http.ResponseWr
 	return e.visit(w)
 }
 func (e findingErrorResponse) VisitListAllVulnerabilitiesResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e findingErrorResponse) VisitGetProjectDashboardResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
 func (e findingErrorResponse) VisitTriageVulnerabilityResponse(w http.ResponseWriter) error {
@@ -309,6 +315,72 @@ func (s *Server) ListAllVulnerabilities(ctx context.Context, req ListAllVulnerab
 	return ListAllVulnerabilities200JSONResponse(out), nil
 }
 
+// GetDashboard counts the vulnerabilities of every project the caller can see.
+func (s *Server) GetDashboard(ctx context.Context, _ GetDashboardRequestObject) (GetDashboardResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.findings.DashboardAll(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return GetDashboard200JSONResponse(toDashboard(d)), nil
+}
+
+// GetProjectDashboard counts the vulnerabilities of one project.
+func (s *Server) GetProjectDashboard(ctx context.Context, req GetProjectDashboardRequestObject) (GetProjectDashboardResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.findings.Dashboard(ctx, p, req.ProjectId)
+	if r, ok := findingError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return GetProjectDashboard200JSONResponse(toDashboard(d)), nil
+}
+
+// Items of the dashboard, which the contract leaves unnamed.
+type (
+	owaspCount = struct {
+		Code  OWASPCode `json:"code"`
+		Count int64     `json:"count"`
+		Name  string    `json:"name"`
+	}
+	statusCount = struct {
+		Count  int64               `json:"count"`
+		Status VulnerabilityStatus `json:"status"`
+	}
+	toolCount = struct {
+		Count int64    `json:"count"`
+		Tool  ScanTool `json:"tool"`
+	}
+)
+
+func toDashboard(d findings.Dashboard) Dashboard {
+	out := Dashboard{
+		Projects: d.Projects, HasFinishedScan: d.HasFinishedScan, Owasp: make([]owaspCount, 0, len(d.OWASP)),
+		Tools: make([]toolCount, 0, len(d.Tools)), Statuses: make([]statusCount, 0, len(findings.Statuses)),
+	}
+	n := toSeverityCounts(d.Severities)
+	out.Severities.Critical, out.Severities.High, out.Severities.Medium = n.Critical, n.High, n.Medium
+	out.Severities.Low, out.Severities.None = n.Low, n.None
+	for _, c := range d.OWASP {
+		out.Owasp = append(out.Owasp, owaspCount{Code: OWASPCode(strings.TrimSuffix(c.ID, owaspYear)), Name: c.Name, Count: c.Count})
+	}
+	for _, c := range d.Tools {
+		out.Tools = append(out.Tools, toolCount{Tool: ScanTool(c.Tool), Count: c.Count})
+	}
+	for _, st := range findings.Statuses {
+		out.Statuses = append(out.Statuses, statusCount{Status: VulnerabilityStatus(st), Count: d.Statuses[st]})
+	}
+	return out
+}
+
 func toSeverityCounts(n map[findings.Severity]int64) SeverityCounts {
 	return SeverityCounts{
 		Critical: n[findings.SeverityCritical], High: n[findings.SeverityHigh], Medium: n[findings.SeverityMedium],
@@ -340,6 +412,9 @@ func values[To, From ~string](from *[]From) []To {
 	return out
 }
 
+// owaspYear ends the category IDs stored; the API's codes leave it out.
+const owaspYear = ":2025"
+
 // toFilter converts parameters that the spec has already validated.
 func toFilter(r ListVulnerabilitiesParams) findings.Filter {
 	f := findings.Filter{
@@ -357,7 +432,7 @@ func toFilter(r ListVulnerabilitiesParams) findings.Filter {
 		f.CWEs = *r.Cwe
 	}
 	for i := range f.OWASP {
-		f.OWASP[i] += ":2025"
+		f.OWASP[i] += owaspYear
 	}
 	if r.Limit != nil {
 		f.Limit = int32(*r.Limit) //nolint:gosec // bounded by the spec (100)

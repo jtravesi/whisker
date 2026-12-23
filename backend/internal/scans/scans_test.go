@@ -38,7 +38,7 @@ func TestLaunchAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantErr(t, "archived", try(f.manager, f.project), projects.ErrArchived)
-	if n, _ := f.q.CountScans(f.ctx, f.project); n != 3 {
+	if n := f.scans(f.admin, &f.project, Filter{}).Total; n != 3 {
 		t.Errorf("scans recorded: %d, want 3", n)
 	}
 }
@@ -127,7 +127,7 @@ func TestLaunchRefusalsWriteNothing(t *testing.T) {
 	_, err := none.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: upload, Tools: []string{"opengrep"}}, testMeta)
 	wantErr(t, "no tools offered", err, ErrToolUnavailable)
 
-	if n, _ := f.q.CountScans(f.ctx, f.project); n != 0 {
+	if n := f.scans(f.admin, &f.project, Filter{}).Total; n != 0 {
 		t.Errorf("%d scans recorded", n)
 	}
 	if st, _ := f.q.GetUploadScanState(f.ctx, sqlGetUploadScanState(f.project, upload)); st.Scanned {
@@ -198,17 +198,18 @@ func TestListAndGet(t *testing.T) {
 	first := f.launch(f.upload(f.project, "ready"), "opengrep")
 	second := f.launch(f.upload(f.project, "uploaded"), "opengrep", "trivy-sca")
 
-	list, total, err := f.svc.List(f.ctx, f.viewer, f.project, 50, 0)
+	page, err := f.svc.List(f.ctx, f.viewer, f.project, Filter{Limit: 50})
+	list, total := page.Scans, page.Total
 	if err != nil || total != 2 || len(list) != 2 || list[0].ID != second.ID || list[1].ID != first.ID {
 		t.Fatalf("list newest first: %v %d %v", list, total, err)
 	}
 	if len(list[0].Jobs) != 2 || len(list[1].Jobs) != 1 {
 		t.Errorf("jobs attached: %d %d", len(list[0].Jobs), len(list[1].Jobs))
 	}
-	if page, total, err := f.svc.List(f.ctx, f.viewer, f.project, 1, 1); err != nil || total != 2 || len(page) != 1 || page[0].ID != first.ID {
-		t.Errorf("page: %v %d %v", page, total, err)
+	if page, err := f.svc.List(f.ctx, f.viewer, f.project, Filter{Limit: 1, Offset: 1}); err != nil || page.Total != 2 || len(page.Scans) != 1 || page.Scans[0].ID != first.ID {
+		t.Errorf("page: %+v %v", page, err)
 	}
-	if _, _, err := f.svc.List(f.ctx, f.outsider, f.project, 50, 0); !errors.Is(err, projects.ErrNotFound) {
+	if _, err := f.svc.List(f.ctx, f.outsider, f.project, Filter{Limit: 50}); !errors.Is(err, projects.ErrNotFound) {
 		t.Errorf("outsider list: %v", err)
 	}
 	if _, err := f.svc.Get(f.ctx, f.admin, f.project, first.ID); err != nil {
@@ -232,7 +233,7 @@ func TestListAndGet(t *testing.T) {
 	if got := f.get(first.ID); got.CodeDeletedAt == nil || !got.CodeDeletedAt.Equal(f.clock) {
 		t.Errorf("get: code deleted at %v", got.CodeDeletedAt)
 	}
-	if list, _, _ := f.svc.List(f.ctx, f.viewer, f.project, 50, 0); list[1].CodeDeletedAt == nil || list[0].CodeDeletedAt != nil {
+	if list := f.scans(f.viewer, &f.project, Filter{}).Scans; list[1].CodeDeletedAt == nil || list[0].CodeDeletedAt != nil {
 		t.Errorf("list: code deleted at %v / %v", list[1].CodeDeletedAt, list[0].CodeDeletedAt)
 	}
 }

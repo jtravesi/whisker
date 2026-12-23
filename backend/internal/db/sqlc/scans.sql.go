@@ -58,14 +58,43 @@ func (q *Queries) ClearVulnerabilityDB(ctx context.Context) error {
 }
 
 const countScans = `-- name: CountScans :one
-SELECT count(*) FROM scans WHERE project_id = $1
+WITH visible AS (
+    SELECT p.id, p.name FROM projects p
+    WHERE ($3::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $4))
+      AND (p.id = $5::uuid OR ($5::uuid IS NULL AND p.archived_at IS NULL))
+)
+SELECT count(*) AS total, count(DISTINCT s.project_id) AS projects
+FROM visible p
+JOIN scans s ON s.project_id = p.id
+WHERE ($1::text[] IS NULL OR s.status = ANY($1::text[]))
+  AND ($2::uuid IS NULL OR s.launched_by = $2::uuid)
 `
 
-func (q *Queries) CountScans(ctx context.Context, projectID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countScans, projectID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+type CountScansParams struct {
+	Statuses   []string
+	LaunchedBy *uuid.UUID
+	IsAdmin    bool
+	UserID     uuid.UUID
+	ProjectID  *uuid.UUID
+}
+
+type CountScansRow struct {
+	Total    int64
+	Projects int64
+}
+
+func (q *Queries) CountScans(ctx context.Context, arg CountScansParams) (CountScansRow, error) {
+	row := q.db.QueryRow(ctx, countScans,
+		arg.Statuses,
+		arg.LaunchedBy,
+		arg.IsAdmin,
+		arg.UserID,
+		arg.ProjectID,
+	)
+	var i CountScansRow
+	err := row.Scan(&i.Total, &i.Projects)
+	return i, err
 }
 
 const createScan = `-- name: CreateScan :one
@@ -390,35 +419,103 @@ func (q *Queries) ListScanJobs(ctx context.Context, scanIds []uuid.UUID) ([]Scan
 	return items, nil
 }
 
+const listScanLaunchers = `-- name: ListScanLaunchers :many
+WITH visible AS (
+    SELECT p.id, p.name FROM projects p
+    WHERE ($1::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
+      AND (p.id = $3::uuid OR ($3::uuid IS NULL AND p.archived_at IS NULL))
+)
+SELECT u.id, u.username FROM users u
+WHERE u.id IN (SELECT s.launched_by FROM visible p JOIN scans s ON s.project_id = p.id)
+ORDER BY u.username
+`
+
+type ListScanLaunchersParams struct {
+	IsAdmin   bool
+	UserID    uuid.UUID
+	ProjectID *uuid.UUID
+}
+
+type ListScanLaunchersRow struct {
+	ID       uuid.UUID
+	Username string
+}
+
+// Who launched the scans of those projects, without the other filters.
+func (q *Queries) ListScanLaunchers(ctx context.Context, arg ListScanLaunchersParams) ([]ListScanLaunchersRow, error) {
+	rows, err := q.db.Query(ctx, listScanLaunchers, arg.IsAdmin, arg.UserID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListScanLaunchersRow
+	for rows.Next() {
+		var i ListScanLaunchersRow
+		if err := rows.Scan(&i.ID, &i.Username); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScans = `-- name: ListScans :many
-SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
+WITH visible AS (
+    SELECT p.id, p.name FROM projects p
+    WHERE ($6::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $7))
+      AND (p.id = $3::uuid OR ($3::uuid IS NULL AND p.archived_at IS NULL))
+)
+SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, p.name AS project_name, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
     c.file_name AS upload_file_name, c.files_deleted_at AS upload_files_deleted_at
-FROM scans s
+FROM visible p
+JOIN scans s ON s.project_id = p.id
 JOIN users lu ON lu.id = s.launched_by
 LEFT JOIN users cu ON cu.id = s.cancelled_by
 JOIN code_uploads c ON c.id = s.upload_id
-WHERE s.project_id = $1
-ORDER BY s.number DESC
-LIMIT $3 OFFSET $2
+WHERE ($1::text[] IS NULL OR s.status = ANY($1::text[]))
+  AND ($2::uuid IS NULL OR s.launched_by = $2::uuid)
+ORDER BY CASE WHEN $3::uuid IS NOT NULL THEN s.number END DESC, s.created_at DESC, s.number DESC, s.id
+LIMIT $5::int OFFSET $4::int
 `
 
 type ListScansParams struct {
-	ProjectID uuid.UUID
-	Off       int32
-	Lim       int32
+	Statuses   []string
+	LaunchedBy *uuid.UUID
+	ProjectID  *uuid.UUID
+	Off        int32
+	Lim        int32
+	IsAdmin    bool
+	UserID     uuid.UUID
 }
 
 type ListScansRow struct {
 	Scan                 Scan
+	ProjectName          string
 	LaunchedByUsername   string
 	CancelledByUsername  *string
 	UploadFileName       string
 	UploadFilesDeletedAt *time.Time
 }
 
-// Newest first.
+// The scans that match the filters, of one project or of all those not
+// archived, newest first. Only projects the caller may see count for
+// anything, as in SearchVulnerabilities (SEC-30, SEC-31). A filter that is
+// null does not apply. CountScans and ListScanLaunchers cover the same.
 func (q *Queries) ListScans(ctx context.Context, arg ListScansParams) ([]ListScansRow, error) {
-	rows, err := q.db.Query(ctx, listScans, arg.ProjectID, arg.Off, arg.Lim)
+	rows, err := q.db.Query(ctx, listScans,
+		arg.Statuses,
+		arg.LaunchedBy,
+		arg.ProjectID,
+		arg.Off,
+		arg.Lim,
+		arg.IsAdmin,
+		arg.UserID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -440,6 +537,7 @@ func (q *Queries) ListScans(ctx context.Context, arg ListScansParams) ([]ListSca
 			&i.Scan.CreatedAt,
 			&i.Scan.StartedAt,
 			&i.Scan.FinishedAt,
+			&i.ProjectName,
 			&i.LaunchedByUsername,
 			&i.CancelledByUsername,
 			&i.UploadFileName,

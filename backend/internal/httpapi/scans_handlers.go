@@ -18,7 +18,8 @@ import (
 type ScanService interface {
 	Tools(ctx context.Context) ([]scans.ToolInfo, error)
 	Launch(ctx context.Context, p auth.Principal, projectID uuid.UUID, l scans.Launch, meta auth.RequestMeta) (scans.Scan, error)
-	List(ctx context.Context, p auth.Principal, projectID uuid.UUID, limit, offset int32) ([]scans.Scan, int64, error)
+	List(ctx context.Context, p auth.Principal, projectID uuid.UUID, f scans.Filter) (scans.Page, error)
+	ListAll(ctx context.Context, p auth.Principal, projectID *uuid.UUID, f scans.Filter) (scans.Page, error)
 	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (scans.Scan, error)
 	Cancel(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, meta auth.RequestMeta) (scans.Scan, error)
 }
@@ -36,10 +37,11 @@ func (e scanErrorResponse) visit(w http.ResponseWriter) error {
 	return json.NewEncoder(w).Encode(Error{Error: e.code})
 }
 
-func (e scanErrorResponse) VisitLaunchScanResponse(w http.ResponseWriter) error { return e.visit(w) }
-func (e scanErrorResponse) VisitListScansResponse(w http.ResponseWriter) error  { return e.visit(w) }
-func (e scanErrorResponse) VisitGetScanResponse(w http.ResponseWriter) error    { return e.visit(w) }
-func (e scanErrorResponse) VisitCancelScanResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e scanErrorResponse) VisitLaunchScanResponse(w http.ResponseWriter) error   { return e.visit(w) }
+func (e scanErrorResponse) VisitListScansResponse(w http.ResponseWriter) error    { return e.visit(w) }
+func (e scanErrorResponse) VisitListAllScansResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e scanErrorResponse) VisitGetScanResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e scanErrorResponse) VisitCancelScanResponse(w http.ResponseWriter) error   { return e.visit(w) }
 
 func scanError(err error) (scanErrorResponse, bool) {
 	cases := []struct {
@@ -154,25 +156,75 @@ func (s *Server) ListScans(ctx context.Context, req ListScansRequestObject) (Lis
 	if err != nil {
 		return nil, err
 	}
-	limit, offset := 50, 0
-	if req.Params.Limit != nil {
-		limit = *req.Params.Limit
-	}
-	if req.Params.Offset != nil {
-		offset = *req.Params.Offset
-	}
-	list, total, err := s.scans.List(ctx, p, req.ProjectId, int32(limit), int32(offset)) //nolint:gosec // bounded by the spec (100, 100000)
+	page, err := s.scans.List(ctx, p, req.ProjectId, toScanFilter(req.Params))
 	if r, ok := scanError(err); ok {
 		return r, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Scan, 0, len(list))
-	for _, sc := range list {
-		out = append(out, toScan(sc))
+	out := ScanList{Scans: make([]Scan, 0, len(page.Scans)), Total: page.Total, Launchers: toLaunchers(page.Launchers)}
+	for _, sc := range page.Scans {
+		out.Scans = append(out.Scans, toScan(sc))
 	}
-	return ListScans200JSONResponse{Scans: out, Total: total}, nil
+	return ListScans200JSONResponse(out), nil
+}
+
+// ListAllScans returns a page of the scans of every project the caller can
+// see, newest first. The service applies what that is.
+func (s *Server) ListAllScans(ctx context.Context, req ListAllScansRequestObject) (ListAllScansResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r := req.Params
+	page, err := s.scans.ListAll(ctx, p, r.ProjectId, toScanFilter(ListScansParams{
+		Status: r.Status, LaunchedBy: r.LaunchedBy, Limit: r.Limit, Offset: r.Offset,
+	}))
+	if r, ok := scanError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := AllScanList{
+		Scans: make([]ProjectScan, 0, len(page.Scans)), Total: page.Total, Projects: page.Projects, Launchers: toLaunchers(page.Launchers),
+	}
+	for _, sc := range page.Scans {
+		out.Scans = append(out.Scans, toProjectScan(sc))
+	}
+	return ListAllScans200JSONResponse(out), nil
+}
+
+func toProjectScan(sc scans.Scan) ProjectScan {
+	s := toScan(sc)
+	out := ProjectScan{
+		Id: s.Id, ProjectId: s.ProjectId, Number: s.Number, Mode: s.Mode, Status: s.Status, FailReason: s.FailReason,
+		Upload: s.Upload, Tools: s.Tools, LaunchedBy: s.LaunchedBy, CancelledBy: s.CancelledBy,
+		CreatedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt, Jobs: s.Jobs,
+	}
+	out.Project.Id, out.Project.Name = sc.ProjectID, sc.ProjectName
+	return out
+}
+
+func toLaunchers(us []scans.User) []UserRef {
+	out := make([]UserRef, len(us))
+	for i, u := range us {
+		out[i] = UserRef{Id: u.ID, Username: u.Username}
+	}
+	return out
+}
+
+// toScanFilter converts parameters that the spec has already validated.
+func toScanFilter(r ListScansParams) scans.Filter {
+	f := scans.Filter{Statuses: values[scans.Status](r.Status), LaunchedBy: r.LaunchedBy, Limit: 50}
+	if r.Limit != nil {
+		f.Limit = int32(*r.Limit) //nolint:gosec // bounded by the spec (100)
+	}
+	if r.Offset != nil {
+		f.Offset = int32(*r.Offset) //nolint:gosec // bounded by the spec (100000)
+	}
+	return f
 }
 
 // GetScan returns one scan and its jobs.

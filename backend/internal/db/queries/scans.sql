@@ -39,20 +39,53 @@ LEFT JOIN users cu ON cu.id = s.cancelled_by
 JOIN code_uploads c ON c.id = s.upload_id
 WHERE s.project_id = @project_id AND s.id = @id;
 
--- Newest first.
+-- The scans that match the filters, of one project or of all those not
+-- archived, newest first. Only projects the caller may see count for
+-- anything, as in SearchVulnerabilities (SEC-30, SEC-31). A filter that is
+-- null does not apply. CountScans and ListScanLaunchers cover the same.
 -- name: ListScans :many
-SELECT sqlc.embed(s), lu.username AS launched_by_username, cu.username AS cancelled_by_username,
+WITH visible AS (
+    SELECT p.id, p.name FROM projects p
+    WHERE (sqlc.arg(is_admin)::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = @user_id))
+      AND (p.id = sqlc.narg(project_id)::uuid OR (sqlc.narg(project_id)::uuid IS NULL AND p.archived_at IS NULL))
+)
+SELECT sqlc.embed(s), p.name AS project_name, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
     c.file_name AS upload_file_name, c.files_deleted_at AS upload_files_deleted_at
-FROM scans s
+FROM visible p
+JOIN scans s ON s.project_id = p.id
 JOIN users lu ON lu.id = s.launched_by
 LEFT JOIN users cu ON cu.id = s.cancelled_by
 JOIN code_uploads c ON c.id = s.upload_id
-WHERE s.project_id = @project_id
-ORDER BY s.number DESC
-LIMIT @lim OFFSET @off;
+WHERE (sqlc.narg(statuses)::text[] IS NULL OR s.status = ANY(sqlc.narg(statuses)::text[]))
+  AND (sqlc.narg(launched_by)::uuid IS NULL OR s.launched_by = sqlc.narg(launched_by)::uuid)
+ORDER BY CASE WHEN sqlc.narg(project_id)::uuid IS NOT NULL THEN s.number END DESC, s.created_at DESC, s.number DESC, s.id
+LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(off)::int;
 
 -- name: CountScans :one
-SELECT count(*) FROM scans WHERE project_id = @project_id;
+WITH visible AS (
+    SELECT p.id, p.name FROM projects p
+    WHERE (sqlc.arg(is_admin)::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = @user_id))
+      AND (p.id = sqlc.narg(project_id)::uuid OR (sqlc.narg(project_id)::uuid IS NULL AND p.archived_at IS NULL))
+)
+SELECT count(*) AS total, count(DISTINCT s.project_id) AS projects
+FROM visible p
+JOIN scans s ON s.project_id = p.id
+WHERE (sqlc.narg(statuses)::text[] IS NULL OR s.status = ANY(sqlc.narg(statuses)::text[]))
+  AND (sqlc.narg(launched_by)::uuid IS NULL OR s.launched_by = sqlc.narg(launched_by)::uuid);
+
+-- Who launched the scans of those projects, without the other filters.
+-- name: ListScanLaunchers :many
+WITH visible AS (
+    SELECT p.id, p.name FROM projects p
+    WHERE (sqlc.arg(is_admin)::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = @user_id))
+      AND (p.id = sqlc.narg(project_id)::uuid OR (sqlc.narg(project_id)::uuid IS NULL AND p.archived_at IS NULL))
+)
+SELECT u.id, u.username FROM users u
+WHERE u.id IN (SELECT s.launched_by FROM visible p JOIN scans s ON s.project_id = p.id)
+ORDER BY u.username;
 
 -- The jobs of these scans, in the order their tools were chosen.
 -- name: ListScanJobs :many

@@ -172,6 +172,7 @@ var projectSamples = map[string]struct{ query, body string }{
 	"GET /api/v1/projects/{projectId}/uploads/{uploadId}":                        {},
 	"GET /api/v1/projects/{projectId}/code":                                      {},
 	"POST /api/v1/projects/{projectId}/scans":                                    {body: `{"mode":"sast","upload_id":"` + uuid.NewString() + `","tools":["opengrep"]}`},
+	"GET /api/v1/projects/{projectId}/dashboard":                                 {},
 	"GET /api/v1/projects/{projectId}/scans":                                     {},
 	"GET /api/v1/projects/{projectId}/scans/{scanId}":                            {},
 	"POST /api/v1/projects/{projectId}/scans/{scanId}/cancel":                    {},

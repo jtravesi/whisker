@@ -28,6 +28,103 @@ func (q *Queries) CountOccurrences(ctx context.Context, arg CountOccurrencesPara
 	return count, err
 }
 
+const dashboardCounts = `-- name: DashboardCounts :many
+WITH visible AS (
+    SELECT p.id, p.name, p.cvss_version FROM projects p
+    WHERE ($1::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
+      AND (p.id = $3::uuid OR ($3::uuid IS NULL AND p.archived_at IS NULL))
+), scored AS MATERIALIZED (
+    SELECT v.status, v.tool, f.owasp, v.status IN ('open', 'confirmed') AS is_open,
+        COALESCE(a.score, CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_score ELSE v.cvss40_score END) AS score
+    FROM visible p
+    JOIN vulnerabilities v ON v.project_id = p.id
+    LEFT JOIN vulnerability_scores a ON a.vulnerability_id = v.id AND a.version = p.cvss_version
+    JOIN findings f ON f.id = CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
+), keyed AS (
+    SELECT 'status' AS block, status AS key FROM scored
+    UNION ALL
+    SELECT 'severity', CASE WHEN score >= 9.0 THEN 'critical' WHEN score >= 7.0 THEN 'high' WHEN score >= 4.0 THEN 'medium'
+        WHEN score > 0 THEN 'low' ELSE 'none' END FROM scored WHERE is_open
+    UNION ALL
+    SELECT 'tool', tool FROM scored WHERE is_open
+    UNION ALL
+    SELECT 'owasp', owasp FROM scored WHERE is_open AND owasp IS NOT NULL
+)
+SELECT block::text AS block, key::text AS key, count(*) AS total
+FROM keyed
+GROUP BY block, key
+ORDER BY block, total DESC, key
+`
+
+type DashboardCountsParams struct {
+	IsAdmin   bool
+	UserID    uuid.UUID
+	ProjectID *uuid.UUID
+}
+
+type DashboardCountsRow struct {
+	Block string
+	Key   string
+	Total int64
+}
+
+// The counts of the dashboard (F-011), of one project or of all those not
+// archived: how many vulnerabilities have each key of each block. Projects,
+// scores, severities and OWASP categories are those of SearchVulnerabilities,
+// so that a count is the total of the list with the same filter.
+func (q *Queries) DashboardCounts(ctx context.Context, arg DashboardCountsParams) ([]DashboardCountsRow, error) {
+	rows, err := q.db.Query(ctx, dashboardCounts, arg.IsAdmin, arg.UserID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DashboardCountsRow
+	for rows.Next() {
+		var i DashboardCountsRow
+		if err := rows.Scan(&i.Block, &i.Key, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const dashboardScope = `-- name: DashboardScope :one
+WITH visible AS (
+    SELECT p.id, p.name FROM projects p
+    WHERE ($1::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
+      AND (p.id = $3::uuid OR ($3::uuid IS NULL AND p.archived_at IS NULL))
+)
+SELECT count(*) AS projects,
+    COALESCE(bool_or(EXISTS (
+        SELECT 1 FROM scans s WHERE s.project_id = p.id AND s.status IN ('done', 'failed', 'cancelled'))), false)::bool AS has_finished_scan
+FROM visible p
+`
+
+type DashboardScopeParams struct {
+	IsAdmin   bool
+	UserID    uuid.UUID
+	ProjectID *uuid.UUID
+}
+
+type DashboardScopeRow struct {
+	Projects        int64
+	HasFinishedScan bool
+}
+
+// How many projects the dashboard covers, and whether a scan of any finished.
+func (q *Queries) DashboardScope(ctx context.Context, arg DashboardScopeParams) (DashboardScopeRow, error) {
+	row := q.db.QueryRow(ctx, dashboardScope, arg.IsAdmin, arg.UserID, arg.ProjectID)
+	var i DashboardScopeRow
+	err := row.Scan(&i.Projects, &i.HasFinishedScan)
+	return i, err
+}
+
 const endScoreAdjustments = `-- name: EndScoreAdjustments :execrows
 WITH ended AS (
     DELETE FROM vulnerability_scores s USING vulnerabilities v

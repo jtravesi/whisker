@@ -75,8 +75,10 @@ const MaxTools = 8
 
 // Scan is one scan and its jobs.
 type Scan struct {
-	ID             uuid.UUID
-	ProjectID      uuid.UUID
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	// ProjectName is set in lists only.
+	ProjectName    string
 	Number         int32
 	Mode           string
 	Status         Status
@@ -300,33 +302,90 @@ func viewer(ctx context.Context, q *sqlc.Queries, p auth.Principal, projectID uu
 	return nil
 }
 
-// List returns a page of the project's scans, newest first, and how many
-// there are.
-func (s *Service) List(ctx context.Context, p auth.Principal, projectID uuid.UUID, limit, offset int32) ([]Scan, int64, error) {
-	q := sqlc.New(s.pool)
-	if err := viewer(ctx, q, p, projectID); err != nil {
-		return nil, 0, err
+// Filter selects scans. Each one must match every field set.
+type Filter struct {
+	// Statuses matches any of them.
+	Statuses   []Status
+	LaunchedBy *uuid.UUID
+	// Limit and Offset choose the page.
+	Limit, Offset int32
+}
+
+// User is who launched a scan.
+type User struct {
+	ID       uuid.UUID
+	Username string
+}
+
+// Page is what a Filter selects, newest first.
+type Page struct {
+	Scans []Scan
+	// Total counts what matches the filter, and Projects the projects of
+	// those.
+	Total, Projects int64
+	// Launchers launched the scans of the project, or of every project
+	// listed, without a filter.
+	Launchers []User
+}
+
+// List returns a page of the project's scans.
+func (s *Service) List(ctx context.Context, p auth.Principal, projectID uuid.UUID, f Filter) (Page, error) {
+	return s.list(ctx, p, &projectID, f)
+}
+
+// ListAll returns a page of the scans of every project p can see and is not
+// archived, or of one of them, archived or not.
+func (s *Service) ListAll(ctx context.Context, p auth.Principal, projectID *uuid.UUID, f Filter) (Page, error) {
+	return s.list(ctx, p, projectID, f)
+}
+
+func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UUID, f Filter) (Page, error) {
+	var statuses []string // nil: no filter
+	for _, st := range f.Statuses {
+		statuses = append(statuses, string(st))
 	}
-	rows, err := q.ListScans(ctx, sqlc.ListScansParams{ProjectID: projectID, Lim: limit, Off: offset})
+	var out Page
+	// One snapshot, so that the page, the totals and the people agree.
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		if projectID != nil {
+			if err := viewer(ctx, q, p, *projectID); err != nil {
+				return err
+			}
+		}
+		rows, err := q.ListScans(ctx, sqlc.ListScansParams{
+			UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID, Statuses: statuses, LaunchedBy: f.LaunchedBy, Lim: f.Limit, Off: f.Offset,
+		})
+		if err != nil {
+			return err
+		}
+		n, err := q.CountScans(ctx, sqlc.CountScansParams{
+			UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID, Statuses: statuses, LaunchedBy: f.LaunchedBy,
+		})
+		if err != nil {
+			return err
+		}
+		launchers, err := q.ListScanLaunchers(ctx, sqlc.ListScanLaunchersParams{UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID})
+		if err != nil {
+			return err
+		}
+		out = Page{Scans: make([]Scan, 0, len(rows)), Total: n.Total, Projects: n.Projects, Launchers: make([]User, 0, len(launchers))}
+		for _, u := range launchers {
+			out.Launchers = append(out.Launchers, User{ID: u.ID, Username: u.Username})
+		}
+		ids := make([]uuid.UUID, 0, len(rows))
+		for _, r := range rows {
+			scan := fromRow(r.Scan, r.LaunchedByUsername, r.CancelledByUsername, r.UploadFileName)
+			scan.CodeDeletedAt, scan.ProjectName = r.UploadFilesDeletedAt, r.ProjectName
+			out.Scans = append(out.Scans, scan)
+			ids = append(ids, r.Scan.ID)
+		}
+		return attachJobs(ctx, q, out.Scans, ids)
+	})
 	if err != nil {
-		return nil, 0, err
+		return Page{}, err
 	}
-	total, err := q.CountScans(ctx, projectID)
-	if err != nil {
-		return nil, 0, err
-	}
-	out := make([]Scan, 0, len(rows))
-	ids := make([]uuid.UUID, 0, len(rows))
-	for _, r := range rows {
-		s := fromRow(r.Scan, r.LaunchedByUsername, r.CancelledByUsername, r.UploadFileName)
-		s.CodeDeletedAt = r.UploadFilesDeletedAt
-		out = append(out, s)
-		ids = append(ids, r.Scan.ID)
-	}
-	if err := attachJobs(ctx, q, out, ids); err != nil {
-		return nil, 0, err
-	}
-	return out, total, nil
+	return out, nil
 }
 
 // Get returns one scan of the project with its jobs.

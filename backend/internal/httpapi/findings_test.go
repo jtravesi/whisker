@@ -119,6 +119,51 @@ func (f *fakeFindings) Get(_ context.Context, _ auth.Principal, _, _ uuid.UUID) 
 	}, f.err
 }
 
+func (f *fakeFindings) Dashboard(context.Context, auth.Principal, uuid.UUID) (findings.Dashboard, error) {
+	return findings.Dashboard{
+		Projects: 1, HasFinishedScan: true, Severities: map[findings.Severity]int64{"critical": 1, "high": 2, "medium": 3, "low": 4, "none": 5},
+		Statuses: map[string]int64{"open": 14, "confirmed": 1, "fixed": 6},
+		OWASP:    []findings.OWASPCount{{OWASP: findings.OWASP{ID: "A05:2025", Name: "Injection"}, Count: 9}},
+		Tools:    []findings.ToolCount{{Tool: "trivy-sca", Count: 15}},
+	}, f.err
+}
+
+func (f *fakeFindings) DashboardAll(context.Context, auth.Principal) (findings.Dashboard, error) {
+	return findings.Dashboard{}, f.err
+}
+
+func TestDashboards(t *testing.T) {
+	w := newProjectWorld(t)
+	const all = "/api/v1/dashboard"
+	one := "/api/v1/projects/" + w.project.String() + "/dashboard"
+	for path, want := range map[string]string{
+		one: `{"has_finished_scan":true,"owasp":[{"code":"A05","count":9,"name":"Injection"}],"projects":1,` +
+			`"severities":{"critical":1,"high":2,"low":4,"medium":3,"none":5},"statuses":[{"count":14,"status":"open"},{"count":1,"status":"confirmed"},` +
+			`{"count":0,"status":"false-positive"},{"count":0,"status":"accepted-risk"},{"count":6,"status":"fixed"}],"tools":[{"count":15,"tool":"trivy-sca"}]}`,
+		// Nothing to count: empty lists, never null.
+		all: `{"has_finished_scan":false,"owasp":[],"projects":0,"severities":{"critical":0,"high":0,"low":0,"medium":0,"none":0},` +
+			`"statuses":[{"count":0,"status":"open"},{"count":0,"status":"confirmed"},{"count":0,"status":"false-positive"},` +
+			`{"count":0,"status":"accepted-risk"},{"count":0,"status":"fixed"}],"tools":[]}`,
+	} {
+		if rec := serve(w.h, http.MethodGet, path, ""); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s without a session: %d", path, rec.Code)
+		}
+		if rec := serve(w.h, http.MethodGet, path, "", w.as("viewer")...); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+			t.Errorf("%s: %d\n got %s\nwant %s", path, rec.Code, rec.Body, want)
+		}
+	}
+	w.ff.err = projects.ErrNotFound
+	if rec := serve(w.h, http.MethodGet, one, "", w.as("viewer")...); rec.Code != http.StatusNotFound {
+		t.Errorf("not found: %d", rec.Code)
+	}
+	w.ff.err = errors.New("db on fire")
+	for _, path := range []string{all, one} {
+		if rec := serve(w.h, http.MethodGet, path, "", w.as("viewer")...); rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+	}
+}
+
 func (w *projectWorld) vulnerabilitiesPath() string {
 	return "/api/v1/projects/" + w.project.String() + "/vulnerabilities"
 }
