@@ -4,6 +4,12 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
+Findings become vulnerabilities you can work on: whisker follows each one across scans, and you triage it, correct its score and see the whole picture on a dashboard. Scans of running applications (DAST) start in 0.3 of the [roadmap](docs/roadmap.md).
+
+**Upgrading from 0.1.0**: back up your database, get the new version and run `make up`. Existing findings are grouped on the first start, and there are no settings to change. There is no way back to 0.1.0 without the backup.
+
 ### Added
 - **Search and filters** in a project's findings: search by title, path, rule, package or CVE, and filter by severity, status, category, tool, CWE, OWASP, CVSS, scan or what is new. Most filters take several values at once, such as SAST and Secrets without SCA. A summary counts each severity, and the address of the page keeps the filters so you can share it.
 - **Findings page** in the sidebar, with the vulnerabilities of all your projects, the same search and filters, and a filter by project. Archived projects show only when you choose them.
@@ -14,8 +20,8 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 - **Attack patterns**: a finding's page shows the CAPEC attack patterns MITRE relates to its CWEs, and the names of the CWEs.
 - **CVSS adjustments**: Managers, Analysts and admins can change the CVSS vector of a vulnerability on its page, with a justification, and restore the original. Lists, filters and counts use the adjusted score and mark it "adj.". Later scans keep it, unless one finds a new CVE in the package.
 - **Dashboard**, now the home page: the open vulnerabilities of all your projects by severity, OWASP category and tool, all of them by status, the newest scans, and the projects scanned last. Each count opens the list of what it counts. A project has the same in its new **Overview** tab.
-- The **version** of whisker is next to its name in the sidebar.
 - **Scans page** in the sidebar, with the scans of all your projects. Filter them by project, status and who launched them; a project's Scans tab has the same filters. The address of the page keeps them.
+- The **version** of whisker is next to its name in the sidebar.
 
 ### Changed
 - A project's open findings count its open and confirmed vulnerabilities, not everything its newest scan reported.
@@ -25,6 +31,11 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ### Fixed
 - Changing your password from Account now says it worked. Password managers can also tell which account the new password belongs to.
+
+### Known limitations
+- Dependencies are only found when their exact versions are written down: a `package.json` without a lockfile gives no results. Maven dependencies that need the network to be resolved are missed, and a lockfile Trivy cannot read is skipped without a warning.
+- There are no prebuilt images: `make up` builds them on your machine.
+- The vulnerability database takes about 2 GB of disk, twice that while it is being replaced, and needs 4 GB free to download.
 
 ## [0.1.0] - 2026-12-22
 
@@ -48,5 +59,6 @@ First release. whisker scans the source code of a web application and shows ever
 - There are no prebuilt images: `make up` builds them on your machine.
 - The vulnerability database takes about 2 GB of disk, twice that while it is being replaced, and needs 4 GB free to download.
 
-[Unreleased]: https://github.com/jtravesi/whisker/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jtravesi/whisker/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jtravesi/whisker/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jtravesi/whisker/releases/tag/v0.1.0
