@@ -129,6 +129,7 @@ func TestPoliciesFromSpec(t *testing.T) {
 		"POST /api/v1/auth/logout": {restricted: true},
 		"GET /api/v1/auth/me":      {restricted: true},
 		"GET /api/v1/scan-tools":   {},
+		"GET /api/v1/cvss":         {},
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -200,6 +201,7 @@ var validQuery = map[string]string{
 	"confirm_name": "acme-webshop",
 	"q":            "ab",
 	"filename":     "app.zip",
+	"vector":       "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
 }
 
 func requiredQuery(t *testing.T, spec *openapi3.T, method, key string) string {

@@ -112,3 +112,27 @@ func TestPublished(t *testing.T) {
 		}
 	}
 }
+
+func TestBase(t *testing.T) {
+	const v31, v40 = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+	for in, want := range map[string]struct {
+		version string
+		score   Score
+	}{
+		v31: {"3.1", Score{v31, 9.8}}, v40: {"4.0", Score{v40, 9.3}},
+		// CVSS 3.1 does not fix the order of the metrics.
+		"CVSS:3.1/AC:L/AV:N/PR:N/UI:N/S:U/C:H/I:H/A:H": {"3.1", Score{v31, 9.8}},
+	} {
+		if version, s, err := Base(in); err != nil || version != want.version || s != want.score {
+			t.Errorf("%s: %s %+v %v", in, version, s, err)
+		}
+	}
+	for _, in := range []string{
+		"", "CVSS:3.1/", "CVSS:3.0" + v31[8:], v31 + "/E:X", v31 + "/AV:N", v31 + "/", v31 + "/MAV:L", v31[:len(v31)-4],
+		v40 + "/E:A", v40 + "/", v40[:len(v40)-5], " " + v40, "CVSS:4.0" + v31[8:], "CVSS:2.0" + v31[8:],
+	} {
+		if version, s, err := Base(in); err == nil {
+			t.Errorf("%q is accepted: %s %+v", in, version, s)
+		}
+	}
+}

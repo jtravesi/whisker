@@ -206,6 +206,21 @@ type VulnerabilityEvent struct {
 	Comment         *string
 	TextField       *string
 	TextReplaced    *string
+	CvssVersion     *string
+	FromVector      *string
+	FromScore       *float64
+	ToVector        *string
+	ToScore         *float64
+	Justification   *string
+}
+
+type VulnerabilityScore struct {
+	VulnerabilityID uuid.UUID
+	Version         string
+	Vector          string
+	Score           float64
+	UserID          uuid.UUID
+	UpdatedAt       time.Time
 }
 
 type VulnerabilityText struct {

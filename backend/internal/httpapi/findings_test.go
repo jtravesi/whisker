@@ -37,6 +37,14 @@ type fakeTriage struct {
 	id     uuid.UUID
 	change triage.Change
 	texts  triage.TextChange
+	score  triage.ScoreChange
+}
+
+func (f *fakeTriage) SaveScore(_ context.Context, _ auth.Principal, _, id uuid.UUID, c triage.ScoreChange, _ auth.RequestMeta) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.id, f.score = id, c
+	return f.err
 }
 
 func (f *fakeTriage) SaveTexts(_ context.Context, _ auth.Principal, _, id uuid.UUID, c triage.TextChange, _ auth.RequestMeta) error {
@@ -69,7 +77,7 @@ func cannedFinding(scanID uuid.UUID) findings.Finding {
 func cannedVulnerability(lead findings.Finding) findings.Vulnerability {
 	return findings.Vulnerability{
 		ID: uuid.New(), Status: findings.StatusOpen, New: true, Lead: lead, CWE: []int{95, 94},
-		Title: lead.Title, Description: lead.Description,
+		Title: lead.Title, Description: lead.Description, CVSS31: lead.CVSS31, CVSS40: lead.CVSS40, Severity: lead.Severity,
 		First: findings.ScanRef{ID: uuid.New(), Number: 3}, Last: findings.ScanRef{ID: lead.ScanID, Number: 5},
 	}
 }
@@ -415,5 +423,127 @@ func TestAdvisories(t *testing.T) {
 	if len(a) != 2 || a[0].Id != "CVE-2020-8203" || a[0].Cvss.V31.Score != 7.4 || !a[0].Cvss.V40.Estimated || a[0].Severity != SeverityCritical ||
 		*a[0].FixedVersion != "4.17.19" || a[1].FixedVersion != nil {
 		t.Fatalf("got %+v", a)
+	}
+}
+
+// adjustedFindings has a vulnerability whose 4.0 score was adjusted.
+type adjustedFindings struct{ fakeFindings }
+
+func (f *adjustedFindings) Get(ctx context.Context, p auth.Principal, project, id uuid.UUID) (findings.Detail, error) {
+	d, err := f.fakeFindings.Get(ctx, p, project, id)
+	original, user := d.CVSS40, findings.User{ID: uuid.New(), Username: "ana", DisplayName: "Ana"}
+	d.CVSS40 = findings.Score{Vector: "CVSS:4.0/new", Score: 5.1, Adjusted: &findings.Adjustment{Original: original, By: user, At: time.Now()}}
+	d.Severity = findings.SeverityMedium
+	d.History = []findings.HistoryEntry{
+		{Kind: "score_ended", At: time.Now(), Scan: &d.Last, Score: &findings.ScoreChange{Version: "3.1", From: d.CVSS31, To: d.CVSS31}},
+		{Kind: "score_adjusted", At: time.Now(), User: &user, Score: &findings.ScoreChange{Version: "4.0", From: original, To: d.CVSS40, Justification: new("<i>why</i>")}},
+	}
+	return d, err
+}
+
+func TestAdjustedScore(t *testing.T) {
+	w := newProjectWorld(t)
+	rec := serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"/"+uuid.NewString(), "", w.as("viewer")...)
+	var v VulnerabilityDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.Cvss.V40.Adjusted || v.Adjustments.V31 != nil || v.Adjustments.V40 != nil {
+		t.Fatalf("not adjusted: %v %s", err, rec.Body)
+	}
+	d, err := (&adjustedFindings{}).Get(t.Context(), auth.Principal{}, uuid.Nil, uuid.Nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = toVulnerabilityDetail(d)
+	if v.Cvss.V31.Adjusted || !v.Cvss.V40.Adjusted || v.Cvss.V40.Score != 5.1 || v.Severity != SeverityMedium || v.Adjustments.V31 != nil {
+		t.Errorf("scores: %+v, %+v", v.Cvss, v.Adjustments)
+	}
+	if a := v.Adjustments.V40; a == nil || a.Original.Score != 9.3 || a.Original.Adjusted || a.User.Username != "ana" || a.At.IsZero() {
+		t.Errorf("adjustment: %+v", a)
+	}
+	if h := v.History[0]; h.Kind != ScoreEnded || h.User != nil || h.Scan == nil || *h.CvssVersion != "3.1" || h.Justification != nil {
+		t.Errorf("ended: %+v", h)
+	}
+	if h := v.History[1]; h.Kind != ScoreAdjusted || h.FromCvss.Score != 9.3 || h.ToCvss.Vector != "CVSS:4.0/new" || *h.Justification != "<i>why</i>" || h.Comment != nil {
+		t.Errorf("adjusted: %+v", h)
+	}
+}
+
+func TestAdjustVulnerabilityScore(t *testing.T) {
+	w := newProjectWorld(t)
+	id := uuid.New()
+	path := w.vulnerabilitiesPath() + "/" + id.String() + "/score"
+	const valid = `{"cvss_version":"4.0","seen_vector":"CVSS:4.0/a","vector":"CVSS:4.0/b","justification":"Internal"}`
+	rec := serve(w.h, http.MethodPost, path, valid, w.as("analyst")...)
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if want := (triage.ScoreChange{Version: "4.0", Seen: "CVSS:4.0/a", Vector: new("CVSS:4.0/b"), Justification: "Internal"}); !reflect.DeepEqual(w.ft.score, want) || w.ft.id != id {
+		t.Errorf("change %+v of %s", w.ft.score, w.ft.id)
+	}
+	rec = serve(w.h, http.MethodPost, path, `{"cvss_version":"3.1","seen_vector":"CVSS:3.1/a","vector":null}`, w.as("analyst")...)
+	if want := (triage.ScoreChange{Version: "3.1", Seen: "CVSS:3.1/a"}); rec.Code != http.StatusNoContent || !reflect.DeepEqual(w.ft.score, want) {
+		t.Errorf("restore: %d %+v", rec.Code, w.ft.score)
+	}
+	long := strings.Repeat("a", 2001)
+	for _, body := range []string{
+		``, `{}`, `{"cvss_version":"4.0","seen_vector":"a"}`, `{"cvss_version":"4.0","vector":null}`, `{"seen_vector":"a","vector":null}`,
+		`{"cvss_version":"3.0","seen_vector":"a","vector":null}`, `{"cvss_version":"4.0","seen_vector":null,"vector":null}`,
+		`{"cvss_version":"4.0","seen_vector":"a","vector":null,"score":1}`, `{"cvss_version":"4.0","seen_vector":"a","vector":"` + long + `"}`,
+		`{"cvss_version":"4.0","seen_vector":"a","vector":"b","justification":""}`, `{"cvss_version":"4.0","seen_vector":"a","vector":"b","justification":"` + long + `"}`,
+	} {
+		if rec := serve(w.h, http.MethodPost, path, body, w.as("analyst")...); rec.Code != http.StatusBadRequest {
+			t.Errorf("%.80s: %d", body, rec.Code)
+		}
+	}
+	for err, want := range map[error]struct {
+		status int
+		code   string
+	}{
+		triage.ErrVectorChanged: {409, "vector_changed"}, triage.ErrVersionChanged: {409, "cvss_version_changed"}, projects.ErrArchived: {409, "archived"},
+		triage.ErrInvalid: {400, "invalid request"}, triage.ErrSameVector: {400, "same_vector"},
+		findings.ErrNotFound: {404, "not found"}, projects.ErrForbidden: {403, "forbidden"}, errors.New("db on fire"): {500, "internal error"},
+	} {
+		w.ft.err = err
+		if rec := serve(w.h, http.MethodPost, path, valid, w.as("analyst")...); rec.Code != want.status || errorCode(t, rec) != want.code {
+			t.Errorf("%v: %d %s", err, rec.Code, rec.Body)
+		}
+	}
+	if rec := serve(w.h, http.MethodPost, path, valid); rec.Code != http.StatusUnauthorized {
+		t.Errorf("without a session: %d", rec.Code)
+	}
+}
+
+func TestScoreVector(t *testing.T) {
+	w := newProjectWorld(t)
+	const path = "/api/v1/cvss?vector="
+	for vector, want := range map[string]ScoredVector{
+		"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N": {Version: "4.0", Score: 9.3, Severity: "critical"},
+		"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N":                    {Version: "3.1", Score: 0, Severity: "none"},
+	} {
+		rec := serve(w.h, http.MethodGet, path+vector, "", w.as("outsider")...)
+		want.Vector = vector
+		var got ScoredVector
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK || got != want {
+			t.Errorf("%s: %d %s", vector, rec.Code, rec.Body)
+		}
+	}
+	for _, vector := range []string{
+		"", "x", "CVSS:4.0/AV:N", "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/E:X", strings.Repeat("a", 201),
+	} {
+		if rec := serve(w.h, http.MethodGet, path+vector, "", w.as("viewer")...); rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "CVSS:") {
+			t.Errorf("%.60s: %d %s", vector, rec.Code, rec.Body)
+		}
+	}
+	if rec := serve(w.h, http.MethodGet, path+"x", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("without a session: %d", rec.Code)
+	}
+}
+
+func TestEstimatedFrom(t *testing.T) {
+	for want, s := range map[CVSSScoreEstimatedFrom]findings.Score{
+		"": {FromSeverity: true}, OtherVersion: {Estimated: true}, PublishedSeverity: {Estimated: true, FromSeverity: true},
+	} {
+		if got := toScore(s).EstimatedFrom; (got == nil) != (want == "") || (got != nil && *got != want) {
+			t.Errorf("%+v: %v", s, got)
+		}
 	}
 }

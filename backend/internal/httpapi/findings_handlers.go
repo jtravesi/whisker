@@ -10,6 +10,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/findings"
 	"github.com/jtravesi/whisker/backend/internal/projects"
+	"github.com/jtravesi/whisker/backend/internal/scoring"
 	"github.com/jtravesi/whisker/backend/internal/taxonomy"
 	"github.com/jtravesi/whisker/backend/internal/triage"
 )
@@ -27,6 +28,7 @@ type FindingService interface {
 type TriageService interface {
 	Save(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, c triage.Change, meta auth.RequestMeta) error
 	SaveTexts(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, c triage.TextChange, meta auth.RequestMeta) error
+	SaveScore(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, c triage.ScoreChange, meta auth.RequestMeta) error
 }
 
 // findingErrorResponse maps domain errors of the vulnerability operations.
@@ -42,6 +44,9 @@ func (e findingErrorResponse) VisitTriageVulnerabilityResponse(w http.ResponseWr
 	return e.visit(w)
 }
 func (e findingErrorResponse) VisitUpdateVulnerabilityTextsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e findingErrorResponse) VisitAdjustVulnerabilityScoreResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
 func (e findingErrorResponse) VisitGetVulnerabilityResponse(w http.ResponseWriter) error {
@@ -60,6 +65,9 @@ func findingError(err error) (findingErrorResponse, bool) {
 		{findings.ErrInvalidQuery, http.StatusBadRequest, "invalid request"},
 		{findings.ErrScanNeedsProject, http.StatusBadRequest, "invalid request"},
 		{triage.ErrInvalid, http.StatusBadRequest, "invalid request"},
+		{triage.ErrSameVector, http.StatusBadRequest, "same_vector"},
+		{triage.ErrVectorChanged, http.StatusConflict, "vector_changed"},
+		{triage.ErrVersionChanged, http.StatusConflict, "cvss_version_changed"},
 		{triage.ErrStatusChanged, http.StatusConflict, "status_changed"},
 		{triage.ErrTextsChanged, http.StatusConflict, "texts_changed"},
 		{projects.ErrArchived, http.StatusConflict, "archived"},
@@ -78,8 +86,8 @@ func toVulnerability(v findings.Vulnerability) Vulnerability {
 	out := Vulnerability{
 		Id: v.ID, Status: VulnerabilityStatus(v.Status), New: v.New, FirstScan: toScanRef(v.First), LastScan: toScanRef(v.Last),
 		Category: FindingCategory(f.Category), Tool: ScanTool(f.Tool), ToolVersion: f.ToolVersion, RuleId: f.RuleID,
-		Title: v.Title, Description: v.Description, Cwe: make([]int64, 0, len(v.CWE)), Cvss: toScores(f.CVSS31, f.CVSS40),
-		Severity: Severity(f.Severity), Confidence: Confidence(f.Confidence), Location: toLocation(f),
+		Title: v.Title, Description: v.Description, Cwe: make([]int64, 0, len(v.CWE)), Cvss: toScores(v.CVSS31, v.CVSS40),
+		Severity: Severity(v.Severity), Confidence: Confidence(f.Confidence), Location: toLocation(f),
 	}
 	for _, c := range v.CWE {
 		out.Cwe = append(out.Cwe, int64(c))
@@ -133,6 +141,7 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 			Reproduction: toReportText(d.Texts[findings.TextReproduction]),
 		},
 	}
+	out.Adjustments.V31, out.Adjustments.V40 = toAdjustment(d.CVSS31), toAdjustment(d.CVSS40)
 	for _, id := range d.CWE {
 		w := weakness{Id: int64(id)}
 		if name := taxonomy.CWE().Name(id); name != "" {
@@ -151,6 +160,11 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 			Kind: HistoryEntryKind(h.Kind), At: h.At, Comment: h.Comment,
 			FromStatus: (*VulnerabilityStatus)(h.From), ToStatus: (*VulnerabilityStatus)(h.To),
 			TextField: (*HistoryEntryTextField)(h.Text),
+		}
+		if c := h.Score; c != nil {
+			e.CvssVersion, e.Justification = new(CvssVersion(c.Version)), c.Justification
+			e.FromCvss = &HistoryScore{Vector: c.From.Vector, Score: c.From.Score}
+			e.ToCvss = &HistoryScore{Vector: c.To.Vector, Score: c.To.Score}
 		}
 		if h.User != nil {
 			e.User = new(toHistoryUser(*h.User))
@@ -188,10 +202,26 @@ func toHistoryUser(u findings.User) MemberUser {
 func toScanRef(s findings.ScanRef) ScanRef { return ScanRef{Id: s.ID, Number: int64(s.Number)} }
 
 func toScores(v31, v40 findings.Score) CVSSScores {
-	return CVSSScores{
-		V31: CVSSScore{Vector: v31.Vector, Score: v31.Score, Estimated: v31.Estimated},
-		V40: CVSSScore{Vector: v40.Vector, Score: v40.Score, Estimated: v40.Estimated},
+	return CVSSScores{V31: toScore(v31), V40: toScore(v40)}
+}
+
+func toScore(s findings.Score) CVSSScore {
+	out := CVSSScore{Vector: s.Vector, Score: s.Score, Estimated: s.Estimated, Adjusted: s.Adjusted != nil}
+	switch {
+	case s.Estimated && s.FromSeverity:
+		out.EstimatedFrom = new(PublishedSeverity)
+	case s.Estimated:
+		out.EstimatedFrom = new(OtherVersion)
 	}
+	return out
+}
+
+// toAdjustment is nil for a score that is not adjusted.
+func toAdjustment(s findings.Score) *CVSSAdjustment {
+	if s.Adjusted == nil {
+		return nil
+	}
+	return &CVSSAdjustment{Original: toScore(s.Adjusted.Original), User: toHistoryUser(s.Adjusted.By), At: s.Adjusted.At}
 }
 
 func toLocation(f findings.Finding) FindingLocation {
@@ -392,4 +422,36 @@ func (s *Server) UpdateVulnerabilityTexts(ctx context.Context, req UpdateVulnera
 		return nil, err
 	}
 	return UpdateVulnerabilityTexts204Response{}, nil
+}
+
+// AdjustVulnerabilityScore adjusts or restores the CVSS vector. Like
+// TriageVulnerability, it returns nothing.
+func (s *Server) AdjustVulnerabilityScore(ctx context.Context, req AdjustVulnerabilityScoreRequestObject) (AdjustVulnerabilityScoreResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := triage.ScoreChange{Version: string(req.Body.CvssVersion), Seen: req.Body.SeenVector, Vector: req.Body.Vector}
+	if req.Body.Justification != nil {
+		c.Justification = *req.Body.Justification
+	}
+	err = s.triage.SaveScore(ctx, p, req.ProjectId, req.VulnerabilityId, c, requestMeta(ctx))
+	if r, ok := findingError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return AdjustVulnerabilityScore204Response{}, nil
+}
+
+// ScoreVector calculates the score of a vector, for the CVSS editor.
+func (s *Server) ScoreVector(_ context.Context, req ScoreVectorRequestObject) (ScoreVectorResponseObject, error) {
+	version, score, err := scoring.Base(req.Params.Vector)
+	if err != nil {
+		return ScoreVector400JSONResponse{BadRequestJSONResponse{Error: "invalid request"}}, nil
+	}
+	return ScoreVector200JSONResponse{
+		Version: CvssVersion(version), Vector: score.Vector, Score: score.Score, Severity: Severity(findings.Rating(score.Score)),
+	}, nil
 }

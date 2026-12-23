@@ -62,6 +62,8 @@ const (
 	ActionVulnerabilityCommented     Action = "vulnerability_commented"
 	ActionVulnerabilityTextsEdited   Action = "vulnerability_texts_edited"
 	ActionVulnerabilityTextsRestored Action = "vulnerability_texts_restored"
+	ActionVulnerabilityScoreAdjusted Action = "vulnerability_score_adjusted"
+	ActionVulnerabilityScoreRestored Action = "vulnerability_score_restored"
 )
 
 // Failure reasons for ActionLogin. Visible only to admins (F-001).

@@ -62,8 +62,9 @@ SELECT p.id AS project_id,
        count(v.score) FILTER (WHERE v.score > 0 AND v.score < 4.0) AS low
 FROM projects p
 LEFT JOIN LATERAL (
-    SELECT CASE WHEN p.cvss_version = '3.1' THEN x.cvss31_score ELSE x.cvss40_score END AS score
+    SELECT COALESCE(a.score, CASE WHEN p.cvss_version = '3.1' THEN x.cvss31_score ELSE x.cvss40_score END) AS score
     FROM vulnerabilities x
+    LEFT JOIN vulnerability_scores a ON a.vulnerability_id = x.id AND a.version = p.cvss_version
     WHERE x.project_id = p.id AND x.status IN ('open', 'confirmed')
 ) v ON true
 WHERE p.id = ANY(@project_ids::uuid[])

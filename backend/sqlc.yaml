@@ -22,6 +22,11 @@ sql:
               pointer: true
           - db_type: pg_catalog.numeric
             go_type: float64
+          - db_type: pg_catalog.numeric
+            nullable: true
+            go_type:
+              type: float64
+              pointer: true
           - db_type: timestamptz
             go_type: time.Time
           - db_type: timestamptz

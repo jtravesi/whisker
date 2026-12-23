@@ -225,6 +225,8 @@ describe("FindingDetailPage", () => {
   it("says when nothing fixes a dependency and its scores come from the severity", async () => {
     const f = dependencyVulnerability({ id: FINDING_ID, rule_id: "NSWG-ECO-516" });
     f.cvss.v3_1.estimated = true;
+    f.cvss.v3_1.estimated_from = "published_severity";
+    f.cvss.v4_0.estimated_from = "published_severity";
     f.location = {
       file: "yarn.lock",
       dependency: { package: "a", installed_version: "1", ecosystem: "npm" },
@@ -321,8 +323,8 @@ describe("FindingDetailPage", () => {
   it("lists every CVE of a dependency with its score and fixed version", async () => {
     const v = dependencyVulnerability();
     const other = {
-      v3_1: { vector: "CVSS:3.1/AV:N", score: 5.3, estimated: false },
-      v4_0: { vector: "CVSS:4.0/AV:N", score: 6.9, estimated: false },
+      v3_1: { vector: "CVSS:3.1/AV:N", score: 5.3, estimated: false, adjusted: false },
+      v4_0: { vector: "CVSS:4.0/AV:N", score: 6.9, estimated: false, adjusted: false },
     };
     setup(project(), v, {
       advisories: [
@@ -524,6 +526,11 @@ describe("History", () => {
   it("says who or which scan did what, newest first", async () => {
     const scan = { id: SCAN_ID, number: 13 };
     const at = "2026-12-11T09:00:00Z";
+    const score = (from: number, to: number) => ({
+      cvss_version: "4.0" as const,
+      from_cvss: { vector: "CVSS:4.0/a", score: from },
+      to_cvss: { vector: "CVSS:4.0/b", score: to },
+    });
     setup(project(), vulnerability(), {
       history: [
         { kind: "comment", at, user: { ...jane, display_name: "" }, comment: "One\nTwo" },
@@ -531,6 +538,15 @@ describe("History", () => {
         { kind: "status", at, user: jane, from_status: "open", to_status: "confirmed" },
         { kind: "edited", at, user: jane, text_field: "reproduction" },
         { kind: "restored", at, user: jane, text_field: "title" },
+        { kind: "score_ended", at, scan, ...score(0, 9.3) },
+        { kind: "score_restored", at, user: jane, ...score(5, 9.3) },
+        {
+          kind: "score_adjusted",
+          at,
+          user: jane,
+          ...score(9.3, 5),
+          justification: "Not <b>public</b>",
+        },
         { kind: "found", at, scan: { id: FIRST_SCAN_ID, number: 9 } },
       ],
       history_total: 130,
@@ -542,9 +558,12 @@ describe("History", () => {
       "JDJane Doe changed status Open → Confirmed11 Dec 2026",
       "JDJane Doe edited Reproduction steps11 Dec 2026",
       "JDJane Doe restored the original Title11 Dec 2026",
+      "Wwhisker ended the adjusted CVSS 4.0 0.0 → 9.3 in scan #13, which found a new CVE or advisory11 Dec 2026",
+      "JDJane Doe restored the original CVSS 4.0 5.0 → 9.311 Dec 2026",
+      "JDJane Doe adjusted CVSS 4.0 9.3 → 5.011 Dec 2026“Not <b>public</b>”",
       "Wwhisker found in scan #911 Dec 2026",
     ]);
-    expect(region.getByText("Showing the newest 6 of 130.")).toBeTruthy();
+    expect(region.getByText("Showing the newest 9 of 130.")).toBeTruthy();
   });
 });
 

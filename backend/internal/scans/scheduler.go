@@ -526,7 +526,7 @@ func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, s
 		log.WarnContext(ctx, "scan job finished after its claim was cancelled or taken over")
 	default:
 		log.InfoContext(ctx, "scan job finished", "status", status, "reason", reason, "findings", findings,
-			"vulnerabilities", changes.Found, "reopened", changes.Reopened, "fixed", changes.Fixed, "scan_settled", settled)
+			"vulnerabilities", changes.Found, "reopened", changes.Reopened, "fixed", changes.Fixed, "scores_ended", changes.Unadjusted, "scan_settled", settled)
 	}
 }
 

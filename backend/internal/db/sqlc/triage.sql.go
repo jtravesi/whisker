@@ -39,6 +39,20 @@ func (q *Queries) CountVulnerabilityEvents(ctx context.Context, vulnerabilityID 
 	return count, err
 }
 
+const deleteVulnerabilityScore = `-- name: DeleteVulnerabilityScore :exec
+DELETE FROM vulnerability_scores WHERE vulnerability_id = $1 AND version = $2
+`
+
+type DeleteVulnerabilityScoreParams struct {
+	VulnerabilityID uuid.UUID
+	Version         string
+}
+
+func (q *Queries) DeleteVulnerabilityScore(ctx context.Context, arg DeleteVulnerabilityScoreParams) error {
+	_, err := q.db.Exec(ctx, deleteVulnerabilityScore, arg.VulnerabilityID, arg.Version)
+	return err
+}
+
 const deleteVulnerabilityText = `-- name: DeleteVulnerabilityText :exec
 DELETE FROM vulnerability_texts WHERE vulnerability_id = $1 AND field = $2
 `
@@ -84,6 +98,41 @@ func (q *Queries) GetStatusComment(ctx context.Context, vulnerabilityID uuid.UUI
 		&i.DisplayName,
 	)
 	return i, err
+}
+
+const insertScoreEvent = `-- name: InsertScoreEvent :exec
+INSERT INTO vulnerability_events (vulnerability_id, kind, user_id, cvss_version, from_vector, from_score, to_vector, to_score, justification, created_at)
+VALUES ($1, $2, $3::uuid, $4::text, $5::text, $6::numeric,
+    $7::text, $8::numeric, $9, $10::timestamptz)
+`
+
+type InsertScoreEventParams struct {
+	VulnerabilityID uuid.UUID
+	Kind            string
+	UserID          uuid.UUID
+	CvssVersion     string
+	FromVector      string
+	FromScore       float64
+	ToVector        string
+	ToScore         float64
+	Justification   *string
+	Now             time.Time
+}
+
+func (q *Queries) InsertScoreEvent(ctx context.Context, arg InsertScoreEventParams) error {
+	_, err := q.db.Exec(ctx, insertScoreEvent,
+		arg.VulnerabilityID,
+		arg.Kind,
+		arg.UserID,
+		arg.CvssVersion,
+		arg.FromVector,
+		arg.FromScore,
+		arg.ToVector,
+		arg.ToScore,
+		arg.Justification,
+		arg.Now,
+	)
+	return err
 }
 
 const insertTextEvent = `-- name: InsertTextEvent :exec
@@ -143,6 +192,7 @@ func (q *Queries) InsertUserVulnerabilityEvent(ctx context.Context, arg InsertUs
 
 const listVulnerabilityEvents = `-- name: ListVulnerabilityEvents :many
 SELECT e.id, e.kind, e.from_status, e.to_status, e.comment, e.text_field, e.created_at,
+    e.cvss_version, e.from_vector, e.from_score, e.to_vector, e.to_score, e.justification,
     e.user_id, u.username, u.display_name, e.scan_id, s.number AS scan_number
 FROM vulnerability_events e
 LEFT JOIN users u ON u.id = e.user_id
@@ -158,18 +208,24 @@ type ListVulnerabilityEventsParams struct {
 }
 
 type ListVulnerabilityEventsRow struct {
-	ID          uuid.UUID
-	Kind        string
-	FromStatus  *string
-	ToStatus    *string
-	Comment     *string
-	TextField   *string
-	CreatedAt   time.Time
-	UserID      *uuid.UUID
-	Username    *string
-	DisplayName *string
-	ScanID      *uuid.UUID
-	ScanNumber  *int32
+	ID            uuid.UUID
+	Kind          string
+	FromStatus    *string
+	ToStatus      *string
+	Comment       *string
+	TextField     *string
+	CreatedAt     time.Time
+	CvssVersion   *string
+	FromVector    *string
+	FromScore     *float64
+	ToVector      *string
+	ToScore       *float64
+	Justification *string
+	UserID        *uuid.UUID
+	Username      *string
+	DisplayName   *string
+	ScanID        *uuid.UUID
+	ScanNumber    *int32
 }
 
 // The newest entries of a vulnerability's history, without the texts that
@@ -191,11 +247,83 @@ func (q *Queries) ListVulnerabilityEvents(ctx context.Context, arg ListVulnerabi
 			&i.Comment,
 			&i.TextField,
 			&i.CreatedAt,
+			&i.CvssVersion,
+			&i.FromVector,
+			&i.FromScore,
+			&i.ToVector,
+			&i.ToScore,
+			&i.Justification,
 			&i.UserID,
 			&i.Username,
 			&i.DisplayName,
 			&i.ScanID,
 			&i.ScanNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVulnerabilityScores = `-- name: ListVulnerabilityScores :many
+
+SELECT s.vulnerability_id, s.version, s.vector, s.score, s.updated_at, u.id AS user_id, u.username, u.display_name,
+    f.cvss31_vector, f.cvss31_score, f.cvss31_estimated, f.cvss40_vector, f.cvss40_score, f.cvss40_estimated
+FROM vulnerability_scores s
+JOIN users u ON u.id = s.user_id
+JOIN vulnerabilities v ON v.id = s.vulnerability_id
+JOIN findings f ON f.id = CASE WHEN s.version = '3.1' THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
+WHERE s.vulnerability_id = ANY($1::uuid[])
+`
+
+type ListVulnerabilityScoresRow struct {
+	VulnerabilityID uuid.UUID
+	Version         string
+	Vector          string
+	Score           float64
+	UpdatedAt       time.Time
+	UserID          uuid.UUID
+	Username        string
+	DisplayName     string
+	Cvss31Vector    string
+	Cvss31Score     float64
+	Cvss31Estimated bool
+	Cvss40Vector    string
+	Cvss40Score     float64
+	Cvss40Estimated bool
+}
+
+// The adjusted CVSS vectors (F-013).
+// Each with the original scores of the finding it replaces: the one with the
+// highest score in that version.
+func (q *Queries) ListVulnerabilityScores(ctx context.Context, ids []uuid.UUID) ([]ListVulnerabilityScoresRow, error) {
+	rows, err := q.db.Query(ctx, listVulnerabilityScores, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListVulnerabilityScoresRow
+	for rows.Next() {
+		var i ListVulnerabilityScoresRow
+		if err := rows.Scan(
+			&i.VulnerabilityID,
+			&i.Version,
+			&i.Vector,
+			&i.Score,
+			&i.UpdatedAt,
+			&i.UserID,
+			&i.Username,
+			&i.DisplayName,
+			&i.Cvss31Vector,
+			&i.Cvss31Score,
+			&i.Cvss31Estimated,
+			&i.Cvss40Vector,
+			&i.Cvss40Score,
+			&i.Cvss40Estimated,
 		); err != nil {
 			return nil, err
 		}
@@ -305,6 +433,49 @@ func (q *Queries) SetVulnerabilityStatus(ctx context.Context, arg SetVulnerabili
 		arg.Now,
 		arg.ProjectID,
 		arg.ID,
+	)
+	return err
+}
+
+const touchVulnerability = `-- name: TouchVulnerability :exec
+UPDATE vulnerabilities SET updated_at = $1::timestamptz WHERE project_id = $2 AND id = $3
+`
+
+type TouchVulnerabilityParams struct {
+	Now       time.Time
+	ProjectID uuid.UUID
+	ID        uuid.UUID
+}
+
+func (q *Queries) TouchVulnerability(ctx context.Context, arg TouchVulnerabilityParams) error {
+	_, err := q.db.Exec(ctx, touchVulnerability, arg.Now, arg.ProjectID, arg.ID)
+	return err
+}
+
+const upsertVulnerabilityScore = `-- name: UpsertVulnerabilityScore :exec
+INSERT INTO vulnerability_scores (vulnerability_id, version, vector, score, user_id, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
+ON CONFLICT (vulnerability_id, version) DO UPDATE SET
+    vector = EXCLUDED.vector, score = EXCLUDED.score, user_id = EXCLUDED.user_id, updated_at = EXCLUDED.updated_at
+`
+
+type UpsertVulnerabilityScoreParams struct {
+	VulnerabilityID uuid.UUID
+	Version         string
+	Vector          string
+	Score           float64
+	UserID          uuid.UUID
+	Now             time.Time
+}
+
+func (q *Queries) UpsertVulnerabilityScore(ctx context.Context, arg UpsertVulnerabilityScoreParams) error {
+	_, err := q.db.Exec(ctx, upsertVulnerabilityScore,
+		arg.VulnerabilityID,
+		arg.Version,
+		arg.Vector,
+		arg.Score,
+		arg.UserID,
+		arg.Now,
 	)
 	return err
 }

@@ -17,6 +17,7 @@ VALUES (@vulnerability_id, @kind, sqlc.arg(user_id)::uuid, sqlc.narg(from_status
 -- were replaced.
 -- name: ListVulnerabilityEvents :many
 SELECT e.id, e.kind, e.from_status, e.to_status, e.comment, e.text_field, e.created_at,
+    e.cvss_version, e.from_vector, e.from_score, e.to_vector, e.to_score, e.justification,
     e.user_id, u.username, u.display_name, e.scan_id, s.number AS scan_number
 FROM vulnerability_events e
 LEFT JOIN users u ON u.id = e.user_id
@@ -66,3 +67,33 @@ DELETE FROM vulnerability_texts WHERE vulnerability_id = @vulnerability_id AND f
 -- name: InsertTextEvent :exec
 INSERT INTO vulnerability_events (vulnerability_id, kind, user_id, text_field, text_replaced, created_at)
 VALUES (@vulnerability_id, @kind, sqlc.arg(user_id)::uuid, sqlc.arg(text_field)::text, sqlc.arg(text_replaced)::text, sqlc.arg(now)::timestamptz);
+
+-- The adjusted CVSS vectors (F-013).
+
+-- Each with the original scores of the finding it replaces: the one with the
+-- highest score in that version.
+-- name: ListVulnerabilityScores :many
+SELECT s.vulnerability_id, s.version, s.vector, s.score, s.updated_at, u.id AS user_id, u.username, u.display_name,
+    f.cvss31_vector, f.cvss31_score, f.cvss31_estimated, f.cvss40_vector, f.cvss40_score, f.cvss40_estimated
+FROM vulnerability_scores s
+JOIN users u ON u.id = s.user_id
+JOIN vulnerabilities v ON v.id = s.vulnerability_id
+JOIN findings f ON f.id = CASE WHEN s.version = '3.1' THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
+WHERE s.vulnerability_id = ANY(@ids::uuid[]);
+
+-- name: UpsertVulnerabilityScore :exec
+INSERT INTO vulnerability_scores (vulnerability_id, version, vector, score, user_id, updated_at)
+VALUES (@vulnerability_id, @version, @vector, @score, @user_id, sqlc.arg(now)::timestamptz)
+ON CONFLICT (vulnerability_id, version) DO UPDATE SET
+    vector = EXCLUDED.vector, score = EXCLUDED.score, user_id = EXCLUDED.user_id, updated_at = EXCLUDED.updated_at;
+
+-- name: DeleteVulnerabilityScore :exec
+DELETE FROM vulnerability_scores WHERE vulnerability_id = @vulnerability_id AND version = @version;
+
+-- name: TouchVulnerability :exec
+UPDATE vulnerabilities SET updated_at = sqlc.arg(now)::timestamptz WHERE project_id = @project_id AND id = @id;
+
+-- name: InsertScoreEvent :exec
+INSERT INTO vulnerability_events (vulnerability_id, kind, user_id, cvss_version, from_vector, from_score, to_vector, to_score, justification, created_at)
+VALUES (@vulnerability_id, @kind, sqlc.arg(user_id)::uuid, sqlc.arg(cvss_version)::text, sqlc.arg(from_vector)::text, sqlc.arg(from_score)::numeric,
+    sqlc.arg(to_vector)::text, sqlc.arg(to_score)::numeric, sqlc.narg(justification), sqlc.arg(now)::timestamptz);

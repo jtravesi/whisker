@@ -179,6 +179,7 @@ var projectSamples = map[string]struct{ query, body string }{
 	"GET /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}":         {},
 	"POST /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/triage": {body: `{"seen_status":"open","status":"confirmed"}`},
 	"PATCH /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/texts": {body: `{"version":0,"texts":{"impact":null}}`},
+	"POST /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/score":  {body: `{"cvss_version":"4.0","seen_vector":"CVSS:4.0/x","vector":null}`},
 }
 
 func projectPath(key string, project uuid.UUID) (method, path string) {
