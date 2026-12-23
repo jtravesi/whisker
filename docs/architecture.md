@@ -25,7 +25,7 @@ Backend language: **Go**. Single static binary per service (`api`, `worker`), sm
 | `docker-proxy` | whisker's own Docker socket proxy (`dockerproxy`, from the backend image), the only service with the Docker socket, reachable only from the worker on the internal `docker` network. It allow-lists the Engine API calls the job runner needs and the settings a job container may ask for (see Job runner below) |
 | `trivy-db` | Downloads Trivy's vulnerability database to a volume that dependency scan jobs mount read-only. The only service that needs to reach the internet: it has its own network (`egress`), shared with no other service, and no access to code, PostgreSQL or Docker |
 | `oob` | Self-hosted interactsh server for out-of-band verification (SSRF, command injection, XXE). Reachable only from the scan network and the targets in scope |
-| `scope-gateway` | Egress proxy for all DAST traffic. Enforces the project's scope, logs every request. The only route from the scan network to targets |
+| `scope-gateway` | Egress proxy for all DAST traffic. Enforces the scope of the scan's target, records blocked requests. The only route from the scan network to targets |
 | Tool containers | Ephemeral, rootless, resource-limited, pinned by digest. SAST jobs have no network; DAST jobs only reach the scope-gateway |
 
 ## 4. Tool integrations

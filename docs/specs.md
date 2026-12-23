@@ -89,8 +89,8 @@ An open source **aggregator of security tools** for web applications. It runs SA
 **Out of scope for 0.1:** SSO/OIDC, recovery codes, breached-password list, listing or remotely revoking sessions, email.
 
 ### F-002 Projects
-- Create, edit, archive and delete projects. Each project has members with a per-project role (F-001), settings, targets (URLs), scope and code sources.
-- Scope: allowed hosts/paths for dynamic scans.
+- Create, edit, archive and delete projects. Each project has members with a per-project role (F-001), settings, targets and code sources.
+- A target is a running web application, with its own scope: the hosts and paths dynamic scans may reach.
 
 #### Acceptance criteria
 **Projects**
@@ -128,6 +128,44 @@ An open source **aggregator of security tools** for web applications. It runs SA
 - Every project-scoped endpoint and query checks the caller's role in that project server-side, deny by default (SEC-30, SEC-31). Authorisation tests cover each role, non-members, admins, archived projects and IDOR cases (SEC-32).
 
 **Out of scope for 0.1:** targets, scope and credentials (0.3, 0.4), a per-project audit view for Managers, members leaving a project on their own, ownership transfer, configurable roles.
+
+#### Acceptance criteria (0.3): targets, scope and authorisation
+**Targets**
+- A project has up to 50 targets. Managers and admins add, edit and delete them; Analysts and Viewers read them. In an archived project they are read-only.
+- Name: 1–64 characters, unique in the project, ignoring case. Start URL: `http` or `https`, without credentials or fragment, and inside the target's own scope.
+- Maximum requests per second: 1 to 100, 10 by default.
+- Accept invalid certificates: off by default. When it is off, whisker does not connect to a host whose certificate is not valid.
+- A target used by a queued or running scan cannot be deleted. Deleting one also deletes its authorisations and address approvals; its scans and findings are kept, with the target's name.
+
+**Scope**
+- **Allowed hosts**: 1 to 20, each a host name or IP address with its port. They are exact, with no wildcards: a subdomain is another host. The start URL's host and port are always one of them.
+- **Allowed paths**: up to 50, for all the hosts. With none, every path is allowed.
+- **Excluded paths**: up to 50, for all the hosts. An excluded path always wins over an allowed one.
+- A path covers itself and everything below it, in whole segments: `/admin` covers `/admin/users` but not `/administrator`. The query string is not part of it. Allowed paths distinguish upper and lower case; excluded ones do not.
+
+**Authorisation (SEC-03)**
+- Before the first scan of a target, a Manager or an admin records that testing it is authorised, by confirming the scope shown. The record keeps who, when, the scope and an optional reference of up to 200 characters. It is never changed: recording it again adds another one.
+- Widening the scope ends the authorisation until it is recorded again, even if the change is later undone. Widening is adding a host, a port or a path to those allowed, removing the last allowed path, or removing an excluded path. Any change that lets a scan reach something it could not reach before counts.
+- Narrowing the scope, or changing the name, the start URL within the scope, the speed or the certificate option, does not end it.
+- The request says which scope the person saw. If it has changed since, it is refused with 409.
+
+**Private addresses (SEC-02)**
+- A host is private when it is, or its name resolves to, an address that is not public: private and shared ranges, and IPv6 unique local addresses. If it has several addresses, all count.
+- Saving a target with a private host asks the admins to approve it. Only an admin can approve or refuse it. An approval is for one host with one address, in one target: another target, or the same name with another private address, needs its own.
+- Loopback, link-local, multicast and unspecified addresses, cloud metadata services and whisker's own networks can never be approved, however the address is written (for example, IPv4 inside IPv6). A target with one is refused.
+- A host that does not resolve can be saved, with a warning. Every host is checked again when a scan starts and on every connection (F-007).
+- A Manager sees that a host is private and whether it is approved. Only admins see the address a name resolves to, so targets cannot be used to map the internal network.
+- Admins see the pending and approved addresses of all projects on one screen. They can revoke an approval, which cancels the queued and running scans of that target. After a refusal or a revocation, a Manager can ask again.
+
+**Audit log (SEC-60, SEC-61)**
+- Audited events: target added, edited (names of the changed fields) and deleted; authorisation recorded, and ended by a wider scope; private address requested, approved, refused and revoked.
+
+**API**
+- Targets: list, get, add, edit and delete, record an authorisation, read the authorisations, and ask again for a private address. `viewer` to read, `manager` to change.
+- Private addresses: list, approve, refuse and revoke, for admins only.
+- Authorisation tests cover each role, non-members, admins, archived projects and other projects' IDs (SEC-32).
+
+**Out of scope for 0.3:** login and test users (F-008, 0.4), wildcards, address ranges, paths for a single host, importing OpenAPI files, proving ownership of a target, notifying admins outside the app.
 
 ### F-003 Code input
 - Upload source code through the web UI as an archive (zip, tar.gz). Re-scans require a new upload.
@@ -282,6 +320,81 @@ The Trivy image, sandbox and limits are those of F-005.
 ### F-007 DAST: black box
 - Crawl and scan a target URL with ZAP without credentials, inside the declared scope.
 
+#### Acceptance criteria (0.3)
+Targets, their scope and their authorisation are in F-002.
+
+**Launching**
+- A Manager or Analyst launches a black box scan on one target of an active project. It needs no upload. Its only tool in 0.3 is ZAP.
+- Whoever launches it chooses the intensity. None is chosen for them:
+  - **Passive** crawls the target and analyses its responses. It sends no attacks, and only `GET`, `HEAD` and `OPTIONS` requests.
+  - **Full** adds the active scan, which sends attacks and may change data in the target. It can also submit forms while crawling. The screen says so before launching.
+- Launching is refused, with the reason, when the target has no valid authorisation or has a private address that is not approved.
+- The scan keeps a copy of the target's name, start URL, scope, speed and certificate option, and which authorisation it used. Later changes to the target do not affect it.
+
+**Scope enforcement (SEC-01, SEC-02, SEC-11)**
+- All traffic of the scan goes through the `scope-gateway`. ZAP's container has no other route: not to the internet, the local network, nor whisker's other services. ZAP is given the same scope, but the gateway does not rely on it.
+- The gateway checks the host, port and path of every request, inside HTTPS too, and the method in a passive scan. It denies by default: with no scope, or one it cannot read, nothing gets through.
+- Paths are compared after decoding them and resolving `.` and `..`. A request that could be read in two ways is blocked.
+- The gateway resolves names itself, checks the address, and connects to that same address, so a name that changes during the scan cannot lead elsewhere. A redirect is a new request, checked like any other.
+- It enforces the target's requests per second and checks its certificates. ZAP cannot change either.
+- Only HTTP and HTTPS get through. WebSocket and other protocols are blocked.
+- A scan can only use its own scope, also when scans of several projects run at once. When it ends or is cancelled, its access ends.
+- Blocked requests are recorded with the scan, grouped by method, URL without its query string, and reason, with a count. At most 1,000 groups are kept, and the total is always exact. They do not make the scan fail.
+
+**ZAP (SEC-04, SEC-10, SEC-15, SEC-70)**
+- ZAP runs from an image pinned by digest, with the add-ons it includes. It never updates itself, downloads add-ons or sends telemetry.
+- It crawls links and forms, and uses a headless browser for pages built with JavaScript.
+- Only an allow-list of its rules runs, kept in the repository. It leaves out rules that could cause a denial of service or that need an external server.
+- Default limits, configurable through environment variables: 30 minutes of crawling, 4 hours per job, 4 GB of memory, 2 CPUs and an output cap. ZAP's output is untrusted; raw output is not stored.
+- The scan page shows the phase (crawling, passive scan, active scan) while it runs, and the URLs found, the requests sent and the requests blocked. A passive scan has no active phase.
+
+**How it ends**
+- The job fails with one of the reasons of F-004, or with one of these: the target cannot be reached, its certificate is not valid, or its address is not allowed. The last one happens when a name now resolves to an address without approval; if it can be approved, the admins are asked.
+- When it reaches the time limit, the job fails with the reason "timeout", but the findings ZAP had until then are kept and the page says they are partial. This is the exception to F-004, where a failed job keeps none.
+- Cancelling stops the traffic within 10 seconds. A cancelled job keeps no findings.
+- A job interrupted by a worker restart starts again from the beginning, if its target's address approvals are still valid.
+
+**Findings (F-013)**
+- Findings have the category `dast` and an HTTP location: method, URL, parameter if any, and the request and response that show the issue.
+- Each ZAP rule on the allow-list has a CWE, an OWASP Top 10:2025 category consistent with it through view 1450, and default CVSS 3.1 and 4.0 vectors, in a table under `taxonomy/`. `make check` fails if one is missing. A result of any other rule is dropped and logged. Rules that only inform, such as "Modern Web Application", are left out.
+- Confidence is the one ZAP gives each result: `high`, `medium` or `low`. Results it marks as false positives are dropped.
+- A result whose URL is outside the scan's scope is dropped and logged.
+- The request and the response are stored as text, up to 16 KiB each, and marked when they are cut. Binary content is not stored, only its type and size. The values of the `Cookie`, `Set-Cookie`, `Authorization` and `Proxy-Authorization` headers are masked; cookie names and attributes are kept.
+- They are always shown as plain text, never as a page or as links (SEC-16).
+
+**The same vulnerability (F-011)**
+
+| Kind of rule | Same vulnerability when these match |
+|---|---|
+| Passive | target, rule, host and port, and parameter (for example, the header or cookie name) |
+| Active | target, rule, host and port, method, path and parameter |
+
+- So a header missing on 40 pages is one vulnerability, which lists the URLs affected. At most 500 are kept per scan, with the total.
+- In the path, segments that are numbers or UUIDs count as equal: `/orders/1` and `/orders/2` are the same.
+- A vulnerability becomes `fixed` when a later scan of the same target no longer finds it, if its ZAP job finished, ran that rule, and got a response from at least one of the URLs affected. A passive scan never fixes what only the active scan can find.
+- A scan only changes vulnerabilities of its own target. Those of a deleted target keep their status until someone changes it.
+- A vulnerability is **new** when the newest finished scan of its target is the first that found it. Nothing is new in a target's first finished scan. For the SAST categories, "new" now refers to the project's newest finished SAST scan, so scans of one mode do not hide what is new in the other.
+- Known limits, documented for users: a passive issue marked as a false positive or accepted risk covers the pages found later on that host, and moving a page to another path gives a new vulnerability.
+
+**Screens**
+- New scan lets the user choose between SAST only and Black box.
+- The scan page shows the target, the intensity, the scope used and the blocked requests.
+- The findings lists show the URL as the location, and the search finds text in it. Category offers DAST and Tool offers ZAP.
+- The lists of scans show the target and gain the Mode filter, which takes one or more values.
+- Dashboard and Overview gain "Open by scan mode": SAST only and Black box, in vulnerabilities, only modes that have any. Each count links to the findings of its categories.
+
+**Audit log (SEC-60)**
+- The scan launched event also records the target, the intensity and the authorisation used.
+
+**API**
+- Launching takes the mode; for black box, the target and the intensity. `analyst` to launch and cancel, `viewer` to read. The blocked requests of a scan are a list of their own, by pages.
+- A target of another project answers 404 (SEC-31, SEC-32).
+
+**Tests (SEC-05)**
+- Integration tests scan a local vulnerable app, never the internet. They check that the gateway blocks another host, port and path, a redirect out of the scope, an encoded path, a private address without approval, and a name whose address changes.
+
+**Out of scope for 0.3:** authenticated scans (0.4), Nuclei (0.6), verification (0.6), out-of-band tests (0.7), choosing individual ZAP rules, importing OpenAPI files, WebSocket, client certificates, reaching targets through a proxy, scheduled scans.
+
 ### F-008 DAST: gray box (authenticated)
 - Scan as an authenticated user, built on ZAP's authentication support. Up to **two test users** per target (the second one enables access control verification, F-015). Supported methods:
   - **Form login**: login URL, field names, username and password.
@@ -337,7 +450,7 @@ A **finding** is what one tool reported in one scan. A **vulnerability** is the 
 - `false-positive` and `accepted-risk` stay as they are, found or not. A dependency in one of them goes back to `open` when a scan finds a CVE or advisory it did not have, so a new one is never hidden by an old decision.
 - Automatic changes are recorded in the vulnerability's history with the scan that caused them, not a user.
 - Results arrive in scan order: a project's scans take turns per tool, so a tool does not start on a scan while an older scan of the project is still waiting for it or running it. Different projects never wait for each other.
-- A vulnerability is **new** when the newest finished scan is the first that found it. Nothing is marked new in a project's first finished scan.
+- A vulnerability is **new** when the newest finished scan is the first that found it. Nothing is marked new in a project's first finished scan. From 0.3, this is per target for DAST and per project for SAST (F-007).
 
 **Where it shows**
 - The Findings tab lists the project's vulnerabilities, `open` and `confirmed` by default, most severe first, 50 per page. Choosing a scan (`?scan=<id>`) lists the vulnerabilities found in it, whatever their status. This replaces the 0.1 list of one scan's findings.

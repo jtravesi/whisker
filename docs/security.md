@@ -7,9 +7,9 @@ Baseline: **OWASP ASVS 5.0 level 2**. Requirement IDs (`SEC-xx`) are referenced 
 ## 1. Scanning safety
 | ID | Requirement |
 |---|---|
-| SEC-01 | Every DAST scan runs against an explicit scope (hosts, ports, paths). Requests outside scope are blocked by the scope-gateway and logged |
-| SEC-02 | Private ranges, loopback and cloud metadata addresses are blocked unless the project explicitly allows them |
-| SEC-03 | An authorisation acknowledgement (who, when, scope) is recorded before the first dynamic scan of a project |
+| SEC-01 | Every DAST scan runs against the explicit scope of its target (hosts, ports, paths). Requests outside scope are blocked by the scope-gateway and logged |
+| SEC-02 | Private addresses are blocked unless an admin approves each one for its target. Loopback, link-local, cloud metadata and whisker's own addresses are always blocked. Addresses are checked on every connection |
+| SEC-03 | An authorisation acknowledgement (who, when, scope) is recorded before the first dynamic scan of a target, and again after its scope is widened |
 | SEC-04 | Targeted tools run with allow-listed options only (e.g. no `--os-shell` or bulk `--dump` in sqlmap). No denial of service, no destructive payloads |
 | SEC-05 | Automated tests never target anything outside the local vulnerable apps in `tests/targets/` |
 
@@ -61,7 +61,7 @@ Baseline: **OWASP ASVS 5.0 level 2**. Requirement IDs (`SEC-xx`) are referenced 
 ## 7. Audit and logging
 | ID | Requirement |
 |---|---|
-| SEC-60 | Audit log of logins, user/role changes, scans launched (who, which target, which mode), triage changes, report exports, credential changes |
+| SEC-60 | Audit log of logins, user/role changes, scans launched (who, which target, which mode), triage changes, report exports, credential changes, targets and their scope, authorisations, private address approvals |
 | SEC-61 | Logs are structured and free of secrets and personal data beyond user IDs |
 
 ## 8. Supply chain
