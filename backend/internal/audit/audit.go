@@ -60,6 +60,8 @@ const (
 	// Triage (docs/specs.md, F-012).
 	ActionVulnerabilityStatusChanged Action = "vulnerability_status_changed"
 	ActionVulnerabilityCommented     Action = "vulnerability_commented"
+	ActionVulnerabilityTextsEdited   Action = "vulnerability_texts_edited"
+	ActionVulnerabilityTextsRestored Action = "vulnerability_texts_restored"
 )
 
 // Failure reasons for ActionLogin. Visible only to admins (F-001).

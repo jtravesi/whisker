@@ -16,6 +16,7 @@ import {
   COMMENT_MAX,
   formatWhen,
   STATUS_LABELS,
+  TEXT_LABELS,
   type HistoryEntry,
   type VulnerabilityDetail,
   type VulnerabilityStatus,
@@ -266,6 +267,10 @@ function historyText(h: HistoryEntry): string {
       return `found${scan}`;
     case "comment":
       return "added a comment";
+    case "edited":
+      return `edited ${h.text_field ? TEXT_LABELS[h.text_field] : "a text"}`;
+    case "restored":
+      return `restored the original ${h.text_field ? TEXT_LABELS[h.text_field] : "text"}`;
     case "status":
       return h.from_status && h.to_status
         ? `changed status ${STATUS_LABELS[h.from_status]} → ${STATUS_LABELS[h.to_status]}${scan}`

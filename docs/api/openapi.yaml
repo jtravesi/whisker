@@ -1197,6 +1197,39 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/texts:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/VulnerabilityId"
+    patch:
+      operationId: updateVulnerabilityTexts
+      summary: Edit or restore the texts of a vulnerability that reports show
+      description: >
+        Changes only the texts given (F-012). A text equal to the tool's restores it. The change
+        is refused with `texts_changed` when `version` is no longer the current one. Archived
+        projects are read-only.
+      security:
+        - sessionCookie: ["project:analyst"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTextsRequest"
+      responses:
+        "204":
+          description: Saved
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -2052,6 +2085,61 @@ components:
           maxLength: 2000
           description: Plain text. It cannot be edited or deleted later.
 
+    UpdateTextsRequest:
+      type: object
+      required: [version, texts]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          format: int32
+          description: The `version` of the texts being changed
+        texts:
+          type: object
+          description: >-
+            The new text of each field, or null to restore the tool's. Fields: `title` (one line,
+            1–200 characters), `description`, `impact`, `remediation` and `reproduction`.
+          minProperties: 1
+          maxProperties: 5
+          additionalProperties:
+            type: [string, "null"]
+            maxLength: 10000
+
+    ReportText:
+      type: object
+      description: A text reports show. Plain text, escaped when displayed (SEC-16).
+      required: [text, original]
+      properties:
+        text:
+          type: string
+        original:
+          type: string
+          description: The tool's, from the last scan that found it. Empty when the tool gives none.
+        edited_by:
+          $ref: "#/components/schemas/MemberUser"
+        edited_at:
+          type: string
+          format: date-time
+
+    ReportTexts:
+      type: object
+      required: [version, title, description, impact, remediation, reproduction]
+      properties:
+        version:
+          type: integer
+          format: int32
+          description: Changes with every edit
+        title:
+          $ref: "#/components/schemas/ReportText"
+        description:
+          $ref: "#/components/schemas/ReportText"
+        impact:
+          $ref: "#/components/schemas/ReportText"
+        remediation:
+          $ref: "#/components/schemas/ReportText"
+        reproduction:
+          $ref: "#/components/schemas/ReportText"
+
     StatusComment:
       type: object
       description: The latest comment written since the vulnerability has its status. Reports include it.
@@ -2071,12 +2159,13 @@ components:
       description: >-
         Something that happened to a vulnerability. `found`: `scan` found it first. `status`:
         it went from `from_status` to `to_status`, by `user` or because of `scan`, with an
-        optional `comment` by the user. `comment`: `user` wrote it.
+        optional `comment` by the user. `comment`: `user` wrote it. `edited` and `restored`:
+        `user` changed the report text `text_field`, or went back to the tool's.
       required: [kind, at]
       properties:
         kind:
           type: string
-          enum: [found, status, comment]
+          enum: [found, status, comment, edited, restored]
         at:
           type: string
           format: date-time
@@ -2091,6 +2180,9 @@ components:
         comment:
           type: string
           description: Plain text a user wrote, escaped when displayed (SEC-16)
+        text_field:
+          type: string
+          enum: [title, description, impact, remediation, reproduction]
 
     ScanRef:
       type: object
@@ -2135,6 +2227,7 @@ components:
           description: The tool's rule, or for dependencies the vulnerability ID (CVE or advisory)
         title:
           type: string
+          description: As someone edited it (F-012) or, by default, the tool's. So is `description`.
         description:
           type: string
         cwe:
@@ -2254,8 +2347,10 @@ components:
       allOf:
         - $ref: "#/components/schemas/Vulnerability"
         - type: object
-          required: [advisories, occurrences, occurrences_total, history, history_total]
+          required: [advisories, occurrences, occurrences_total, history, history_total, texts]
           properties:
+            texts:
+              $ref: "#/components/schemas/ReportTexts"
             advisories:
               type: array
               description: For dependencies, every CVE or advisory in the last scan, highest score first. Empty for the rest.

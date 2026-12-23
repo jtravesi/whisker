@@ -35,6 +35,14 @@ type fakeTriage struct {
 	err    error
 	id     uuid.UUID
 	change triage.Change
+	texts  triage.TextChange
+}
+
+func (f *fakeTriage) SaveTexts(_ context.Context, _ auth.Principal, _, id uuid.UUID, c triage.TextChange, _ auth.RequestMeta) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.id, f.texts = id, c
+	return f.err
 }
 
 func (f *fakeTriage) Save(_ context.Context, _ auth.Principal, _, id uuid.UUID, c triage.Change, _ auth.RequestMeta) error {
@@ -60,6 +68,7 @@ func cannedFinding(scanID uuid.UUID) findings.Finding {
 func cannedVulnerability(lead findings.Finding) findings.Vulnerability {
 	return findings.Vulnerability{
 		ID: uuid.New(), Status: findings.StatusOpen, New: true, Lead: lead, CWE: []int{95, 94},
+		Title: lead.Title, Description: lead.Description,
 		First: findings.ScanRef{ID: uuid.New(), Number: 3}, Last: findings.ScanRef{ID: lead.ScanID, Number: 5},
 	}
 }
@@ -92,7 +101,11 @@ func (f *fakeFindings) Get(_ context.Context, _ auth.Principal, _, _ uuid.UUID) 
 		History: []findings.HistoryEntry{
 			{Kind: "status", At: time.Now(), User: &findings.User{Username: "ana"}, From: new("open"), To: new("accepted-risk"), Comment: new("<i>why</i>")},
 			{Kind: "found", At: time.Now(), Scan: &v.First},
-		}, HistoryTotal: 102,
+		}, HistoryTotal: 102, TextsVersion: 4,
+		Texts: map[string]findings.Text{
+			"title":  {Text: "<b>Mine</b>", Original: "Theirs", By: &findings.User{Username: "ana"}, At: new(time.Now())},
+			"impact": {Text: "Bad"},
+		},
 	}, f.err
 }
 
@@ -260,6 +273,67 @@ func TestTriageVulnerability(t *testing.T) {
 		t.Errorf("without a session: %d", rec.Code)
 	}
 	if rec := serve(w.h, http.MethodPost, path, valid, withCookie("tok-analyst")); rec.Code != http.StatusForbidden {
+		t.Errorf("without a CSRF token: %d", rec.Code)
+	}
+}
+
+func TestReportTexts(t *testing.T) {
+	w := newProjectWorld(t)
+	rec := serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"/"+uuid.NewString(), "", w.as("viewer")...)
+	var v VulnerabilityDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.Texts.Version != 4 || strings.Contains(rec.Body.String(), "<b>Mine") {
+		t.Fatalf("%v %s", err, rec.Body)
+	}
+	if x := v.Texts.Title; x.Text != "<b>Mine</b>" || x.Original != "Theirs" || x.EditedBy == nil || x.EditedBy.Username != "ana" || x.EditedAt == nil {
+		t.Errorf("title: %+v", x)
+	}
+	if x := v.Texts.Impact; x.Text != "Bad" || x.EditedBy != nil || x.EditedAt != nil {
+		t.Errorf("impact: %+v", x)
+	}
+}
+
+func TestUpdateVulnerabilityTexts(t *testing.T) {
+	w := newProjectWorld(t)
+	id := uuid.New()
+	path := w.vulnerabilitiesPath() + "/" + id.String() + "/texts"
+	rec := serve(w.h, http.MethodPatch, path, `{"version":3,"texts":{"title":"Mine","impact":"","remediation":null}}`, w.as("analyst")...)
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	// Null, which restores, is not the same as empty.
+	if want := (triage.TextChange{Version: 3, Texts: map[string]*string{"title": new("Mine"), "impact": new(""), "remediation": nil}}); !reflect.DeepEqual(w.ft.texts, want) || w.ft.id != id {
+		t.Errorf("change %+v of %s", w.ft.texts, w.ft.id)
+	}
+	for _, body := range []string{
+		``, `{}`, `{"version":1}`, `{"texts":{"title":"x"}}`, `{"version":1,"texts":{}}`, `{"version":1,"texts":{"title":5}}`, `{"version":1,"texts":{"title":"x"},"user":"x"}`,
+		`{"version":1,"texts":{"impact":"` + strings.Repeat("a", 10001) + `"}}`, `{"version":1,"texts":{"a":"","b":"","c":"","d":"","e":"","f":""}}`,
+	} {
+		if rec := serve(w.h, http.MethodPatch, path, body, w.as("analyst")...); rec.Code != http.StatusBadRequest {
+			t.Errorf("%.60s: %d", body, rec.Code)
+		}
+	}
+	// The longest texts fit in a request, escaped or not.
+	long := strings.Repeat("\\ud83d\\ude00", 10000)
+	if rec := serve(w.h, http.MethodPatch, path, `{"version":1,"texts":{"description":"`+long+`","impact":"`+long+`","remediation":"`+long+`","reproduction":"`+long+`"}}`, w.as("analyst")...); rec.Code != http.StatusNoContent {
+		t.Errorf("longest: %d %s", rec.Code, rec.Body)
+	}
+	const valid = `{"version":1,"texts":{"title":"x"}}`
+	for err, want := range map[error]struct {
+		status int
+		code   string
+	}{
+		triage.ErrTextsChanged: {409, "texts_changed"}, projects.ErrArchived: {409, "archived"}, triage.ErrInvalid: {400, "invalid request"},
+		findings.ErrNotFound: {404, "not found"}, projects.ErrForbidden: {403, "forbidden"}, errors.New("db on fire"): {500, "internal error"},
+	} {
+		w.ft.err = err
+		if rec := serve(w.h, http.MethodPatch, path, valid, w.as("analyst")...); rec.Code != want.status || errorCode(t, rec) != want.code {
+			t.Errorf("%v: %d %s", err, rec.Code, rec.Body)
+		}
+	}
+	if rec := serve(w.h, http.MethodPatch, path, valid); rec.Code != http.StatusUnauthorized {
+		t.Errorf("without a session: %d", rec.Code)
+	}
+	if rec := serve(w.h, http.MethodPatch, path, valid, withCookie("tok-analyst")); rec.Code != http.StatusForbidden {
 		t.Errorf("without a CSRF token: %d", rec.Code)
 	}
 }

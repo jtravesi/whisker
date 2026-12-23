@@ -62,6 +62,16 @@ describe("audit labels", () => {
     expect(actionLabel({ action: "vulnerability_commented", details: {}, project })).toBe(
       "Finding commented in acme-webshop",
     );
+    expect(
+      actionLabel({
+        action: "vulnerability_texts_edited",
+        details: { texts: ["title", "reproduction"] },
+        project,
+      }),
+    ).toBe("Finding texts edited in acme-webshop: Title, Reproduction steps");
+    expect(
+      actionLabel({ action: "vulnerability_texts_restored", details: { texts: "x" }, project }),
+    ).toBe("Finding texts restored in acme-webshop");
   });
 
   it("labels code upload events", () => {

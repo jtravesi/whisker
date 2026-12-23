@@ -1,5 +1,5 @@
 // Package triage changes what people decide about a vulnerability (F-012):
-// its status and comments. A change, its history entry and its audit
+// its status, comments and report texts. A change, its history entry and its audit
 // entries are saved together. internal/findings reads them.
 package triage
 
@@ -23,8 +23,8 @@ import (
 )
 
 var (
-	// ErrInvalid: an unknown status, a comment that is not text or is too
-	// long, or nothing to save.
+	// ErrInvalid: an unknown status or text, a comment or text that is not
+	// text or is too long, or nothing to save.
 	ErrInvalid = errors.New("invalid triage")
 	// ErrStatusChanged: the status is not the one the user saw.
 	ErrStatusChanged = errors.New("the status has changed")

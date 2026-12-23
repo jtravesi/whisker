@@ -185,6 +185,7 @@ type Vulnerability struct {
 	Cvss40FindingID    uuid.UUID
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	TextsVersion       int32
 }
 
 type VulnerabilityDb struct {
@@ -203,4 +204,14 @@ type VulnerabilityEvent struct {
 	Kind            string
 	UserID          *uuid.UUID
 	Comment         *string
+	TextField       *string
+	TextReplaced    *string
+}
+
+type VulnerabilityText struct {
+	VulnerabilityID uuid.UUID
+	Field           string
+	Body            string
+	UserID          uuid.UUID
+	UpdatedAt       time.Time
 }

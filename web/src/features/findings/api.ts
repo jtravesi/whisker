@@ -8,7 +8,7 @@ import { api } from "../../api/client.ts";
 import type { components } from "../../api/schema.gen.ts";
 import { PROJECTS_KEY } from "../projects/api.ts";
 import type { Filters } from "./filters.ts";
-import { PAGE_SIZE, type VulnerabilityDetail } from "./format.ts";
+import { PAGE_SIZE, type TextField, type VulnerabilityDetail } from "./format.ts";
 
 export const FINDINGS_KEY = ["findings"] as const;
 
@@ -107,18 +107,24 @@ export function useVulnerability(projectId: string, vulnerabilityId: string) {
 }
 
 /**
- * Saves a triage change (F-012) and then reads again what it shows in: the
- * vulnerability, the lists and the projects' counts. That happens whatever the
- * answer, because a refusal means that the page is out of date.
- * - unknown: no answer, or a server error: it may have been saved.
- * - changed: refused, the status was no longer the one seen.
- * - stale: saved, but the vulnerability could not be read again.
+ * How saving a change ended. changed: refused, the vulnerability was no longer
+ * as the user saw it. stale: saved, but it could not be read again. unknown: no
+ * answer, or a server error: it may have been saved.
  */
-export function useTriage(projectId: string, vulnerabilityId: string) {
+export type Saved = "saved" | "stale" | "changed" | "failed" | "unknown";
+
+/**
+ * Saves a change to a vulnerability (F-012) and then reads again what it shows
+ * in: its page, the lists and the projects' counts. That happens whatever the
+ * answer, because a refusal means that the page is out of date.
+ */
+function useChange(projectId: string, vulnerabilityId: string) {
   const qc = useQueryClient();
   return async (
-    body: components["schemas"]["TriageRequest"],
-  ): Promise<"saved" | "stale" | "changed" | "failed" | "unknown"> => {
+    call: () => Promise<{ response: Response; error?: components["schemas"]["Error"] }>,
+    conflict: string,
+    changed: (now: VulnerabilityDetail) => boolean,
+  ): Promise<Saved> => {
     const refresh = () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: FINDINGS_KEY }),
@@ -127,10 +133,7 @@ export function useTriage(projectId: string, vulnerabilityId: string) {
     let status = 0;
     let code: string | undefined;
     try {
-      const { response, error } = await api.POST(
-        "/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/triage",
-        { params: { path: { projectId, vulnerabilityId } }, body },
-      );
+      const { response, error } = await call();
       status = response.status;
       code = error?.error;
     } catch {
@@ -146,11 +149,51 @@ export function useTriage(projectId: string, vulnerabilityId: string) {
       vulnerabilityKey(projectId, vulnerabilityId),
     );
     if (status < 300) return read?.status === "error" ? "stale" : "saved";
-    // Without the new status there is nothing to show: it is a failure.
-    return code === "status_changed" &&
-      read?.status === "success" &&
-      read.data?.status !== body.seen_status
+    // Without what it is now there is nothing to show: it is a failure.
+    return code === conflict && read?.status === "success" && read.data && changed(read.data)
       ? "changed"
       : "failed";
+  };
+}
+
+/** Saves a status, a comment or both. */
+export function useTriage(projectId: string, vulnerabilityId: string) {
+  const save = useChange(projectId, vulnerabilityId);
+  return (body: components["schemas"]["TriageRequest"]) =>
+    save(
+      () =>
+        api.POST("/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/triage", {
+          params: { path: { projectId, vulnerabilityId } },
+          body,
+        }),
+      "status_changed",
+      (now) => now.status !== body.seen_status,
+    );
+}
+
+/**
+ * Edits report texts, or restores the tool's with null. When someone else had
+ * changed them, version is that of the texts read afterwards.
+ */
+export function useSaveTexts(projectId: string, vulnerabilityId: string) {
+  const save = useChange(projectId, vulnerabilityId);
+  return async (
+    version: number,
+    texts: Partial<Record<TextField, string | null>>,
+  ): Promise<{ result: Saved; version: number }> => {
+    let read = version;
+    const result = await save(
+      () =>
+        api.PATCH("/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/texts", {
+          params: { path: { projectId, vulnerabilityId } },
+          body: { version, texts },
+        }),
+      "texts_changed",
+      (now) => {
+        read = now.texts.version;
+        return read !== version;
+      },
+    );
+    return { result, version: read };
   };
 }

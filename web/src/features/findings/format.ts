@@ -58,6 +58,20 @@ export const STATUS_LABELS: Record<VulnerabilityStatus, string> = {
   fixed: "Fixed",
 };
 
+/** The texts reports show, in the order of the page (F-012). */
+export type TextField = Exclude<keyof components["schemas"]["ReportTexts"], "version">;
+export const TEXT_LABELS: Record<TextField, string> = {
+  title: "Title",
+  description: "Description",
+  impact: "Impact",
+  remediation: "Remediation",
+  reproduction: "Reproduction steps",
+};
+export const TEXT_FIELDS = Object.keys(TEXT_LABELS) as TextField[];
+/** The API's limits. */
+export const TITLE_MAX = 200;
+export const TEXT_MAX = 10_000;
+
 /** The API's limit for a comment, and when its counter shows. */
 export const COMMENT_MAX = 2000;
 export const COMMENT_COUNTER_FROM = 1800;

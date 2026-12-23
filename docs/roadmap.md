@@ -31,7 +31,7 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [x] Claude Design: dashboard, triage panel, CVSS editor, scan history (iteration 1d)
 - [x] Fingerprints, grouping and deduplication across scans (F-011)
 - [x] Filters and search on findings (F-011)
-- [ ] Triage: statuses, comments, history, editable report texts (F-012)
+- [x] Triage: statuses, comments, history, editable report texts (F-012)
 - [ ] CVSS 3.1 and 4.0, per-project version, CAPEC (F-013)
 - [ ] Dashboard: global and per project, scan history (F-011)
 

@@ -62,7 +62,7 @@ func (q *Queries) FixVulnerabilities(ctx context.Context, arg FixVulnerabilities
 }
 
 const getVulnerability = `-- name: GetVulnerability :one
-SELECT v.id, v.status, v.created_at, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
+SELECT v.id, v.status, v.created_at, v.texts_version, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
     v.fingerprint, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint
 FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN $1::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
@@ -81,6 +81,7 @@ type GetVulnerabilityRow struct {
 	ID              uuid.UUID
 	Status          string
 	CreatedAt       time.Time
+	TextsVersion    int32
 	FirstScanID     uuid.UUID
 	FirstScanNumber int32
 	LastScanID      uuid.UUID
@@ -96,6 +97,7 @@ func (q *Queries) GetVulnerability(ctx context.Context, arg GetVulnerabilityPara
 		&i.ID,
 		&i.Status,
 		&i.CreatedAt,
+		&i.TextsVersion,
 		&i.FirstScanID,
 		&i.FirstScanNumber,
 		&i.LastScanID,
@@ -313,8 +315,10 @@ func (q *Queries) ListOccurrences(ctx context.Context, arg ListOccurrencesParams
 
 const listVulnerabilities = `-- name: ListVulnerabilities :many
 SELECT v.id, v.status, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
-    v.project_id, p.name AS project_name, p.cvss_version, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint
+    v.project_id, p.name AS project_name, p.cvss_version, t.body AS edited_title, d.body AS edited_description, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint
 FROM vulnerabilities v
+LEFT JOIN vulnerability_texts t ON t.vulnerability_id = v.id AND t.field = 'title'
+LEFT JOIN vulnerability_texts d ON d.vulnerability_id = v.id AND d.field = 'description'
 JOIN projects p ON p.id = v.project_id
 JOIN findings f ON f.id = CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
 JOIN scans a ON a.id = v.first_scan_id
@@ -324,16 +328,18 @@ ORDER BY array_position($1::uuid[], v.id)
 `
 
 type ListVulnerabilitiesRow struct {
-	ID              uuid.UUID
-	Status          string
-	FirstScanID     uuid.UUID
-	FirstScanNumber int32
-	LastScanID      uuid.UUID
-	LastScanNumber  int32
-	ProjectID       uuid.UUID
-	ProjectName     string
-	CvssVersion     string
-	Finding         Finding
+	ID                uuid.UUID
+	Status            string
+	FirstScanID       uuid.UUID
+	FirstScanNumber   int32
+	LastScanID        uuid.UUID
+	LastScanNumber    int32
+	ProjectID         uuid.UUID
+	ProjectName       string
+	CvssVersion       string
+	EditedTitle       *string
+	EditedDescription *string
+	Finding           Finding
 }
 
 // The vulnerabilities of a page, in the order of ids, which come from
@@ -357,6 +363,8 @@ func (q *Queries) ListVulnerabilities(ctx context.Context, ids []uuid.UUID) ([]L
 			&i.ProjectID,
 			&i.ProjectName,
 			&i.CvssVersion,
+			&i.EditedTitle,
+			&i.EditedDescription,
 			&i.Finding.ID,
 			&i.Finding.ProjectID,
 			&i.Finding.ScanID,
@@ -583,7 +591,7 @@ WITH visible AS (
           SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $4))
       AND (p.id = $5::uuid OR ($5::uuid IS NULL AND p.archived_at IS NULL))
 ), scored AS (
-    SELECT v.id, v.project_id, v.fingerprint, v.fingerprint_version, v.category, v.tool, v.file_path, v.status, v.first_scan_id, v.last_scan_id, v.cvss31_score, v.cvss31_finding_id, v.cvss40_score, v.cvss40_finding_id, v.created_at, v.updated_at, p.name AS project_name, p.cvss_version,
+    SELECT v.id, v.project_id, v.fingerprint, v.fingerprint_version, v.category, v.tool, v.file_path, v.status, v.first_scan_id, v.last_scan_id, v.cvss31_score, v.cvss31_finding_id, v.cvss40_score, v.cvss40_finding_id, v.created_at, v.updated_at, v.texts_version, p.name AS project_name, p.cvss_version,
         CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_score ELSE v.cvss40_score END AS score,
         CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END AS lead_id
     FROM visible p
@@ -608,6 +616,7 @@ WITH visible AS (
       AND ($16::text IS NULL
           OR f.title ILIKE $16::text OR f.file_path ILIKE $16::text
           OR f.package ILIKE $16::text
+          OR EXISTS (SELECT 1 FROM vulnerability_texts t WHERE t.vulnerability_id = v.id AND t.field = 'title' AND t.body ILIKE $16::text)
           OR EXISTS (
               SELECT 1 FROM findings x
               WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client.ts";
-import type { Vulnerability, VulnerabilityDetail } from "../features/findings/format.ts";
+import type { TextField, Vulnerability, VulnerabilityDetail } from "../features/findings/format.ts";
 import type { Project } from "../features/projects/format.ts";
 import { fakeApi } from "../test/fakeApi.ts";
 import {
@@ -15,7 +15,7 @@ import {
   vulnerability,
   vulnerabilityList,
 } from "../test/findings.ts";
-import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
+import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
 import { scan, SCAN_ID } from "../test/scans.ts";
 
@@ -26,12 +26,22 @@ afterEach(() => {
 
 const base = `/api/v1/projects/${PROJECT_ID}`;
 
+interface TextsBody {
+  version: number;
+  texts: Partial<Record<TextField, string | null>>;
+}
+
+stubDialogs();
+
 function setup(
   p: Project,
   v: Vulnerability | null,
   overrides: Partial<VulnerabilityDetail> = {},
   path = `/projects/${p.name}/findings/${FINDING_ID}`,
   triage: (f: VulnerabilityDetail) => { status: number; body?: unknown } = () => ({ status: 204 }),
+  texts: (f: VulnerabilityDetail, body: TextsBody) => { status: number; body?: unknown } = () => ({
+    status: 204,
+  }),
 ) {
   const f = v && detail({ ...v, id: FINDING_ID }, overrides);
   const api = fakeApi({
@@ -44,6 +54,8 @@ function setup(
       f ? { status: 200, body: f } : { status: 404, body: { error: "not found" } },
     [`POST ${base}/vulnerabilities/${FINDING_ID}/triage`]: () =>
       f ? triage(f) : { status: 404, body: { error: "not found" } },
+    [`PATCH ${base}/vulnerabilities/${FINDING_ID}/texts`]: (_, body) =>
+      f ? texts(f, body as TextsBody) : { status: 404, body: { error: "not found" } },
     [`GET ${base}/scans/${SCAN_ID}`]: () => ({ status: 200, body: scan() }),
     [`GET ${base}/scans`]: () => ({ status: 200, body: { scans: [scan()], total: 1 } }),
     [`GET ${base}/vulnerabilities`]: () => ({
@@ -99,11 +111,16 @@ describe("FindingDetailPage", () => {
     expect(card("OWASP Top 10:2025").getByText("A05")).toBeTruthy();
     expect(card("OWASP Top 10:2025").getByText("Injection")).toBeTruthy();
 
-    const description = within(screen.getByRole("region", { name: "Description" }));
-    expect(description.getByText(/concatenated into an ORDER BY clause/).textContent).toBe(
+    const texts = within(screen.getByRole("region", { name: "Report texts" }));
+    expect(texts.getByText("Report language: English")).toBeTruthy();
+    expect(texts.getAllByRole("heading").map((h) => h.textContent)).toEqual([
+      ...["Report texts", "Title", "Description", "Impact", "Remediation", "Reproduction steps"],
+    ]);
+    expect(texts.getByText(/concatenated into an ORDER BY clause/).textContent).toBe(
       "The sort query parameter is concatenated into an ORDER BY clause.\nAn attacker can inject SQL.",
     );
-    expect(description.getByText("Text from the tool, shown as plain text.")).toBeTruthy();
+    expect(texts.getAllByText("Not written yet.")).toHaveLength(3);
+    expect(texts.queryByText(/^Edited by/)).toBeNull();
   });
 
   it("shows the project's version first and the rating of its score", async () => {
@@ -477,6 +494,8 @@ describe("History", () => {
         { kind: "comment", at, user: { ...jane, display_name: "" }, comment: "One\nTwo" },
         { kind: "status", at, scan, from_status: "confirmed", to_status: "fixed" },
         { kind: "status", at, user: jane, from_status: "open", to_status: "confirmed" },
+        { kind: "edited", at, user: jane, text_field: "reproduction" },
+        { kind: "restored", at, user: jane, text_field: "title" },
         { kind: "found", at, scan: { id: FIRST_SCAN_ID, number: 9 } },
       ],
       history_total: 130,
@@ -486,8 +505,265 @@ describe("History", () => {
       "JDjdoe added a comment11 Dec 2026“One\nTwo”",
       "Wwhisker changed status Confirmed → Fixed in scan #1311 Dec 2026",
       "JDJane Doe changed status Open → Confirmed11 Dec 2026",
+      "JDJane Doe edited Reproduction steps11 Dec 2026",
+      "JDJane Doe restored the original Title11 Dec 2026",
       "Wwhisker found in scan #911 Dec 2026",
     ]);
-    expect(region.getByText("Showing the newest 4 of 130.")).toBeTruthy();
+    expect(region.getByText("Showing the newest 6 of 130.")).toBeTruthy();
+  });
+});
+
+describe("Report texts", () => {
+  /** What the API does with a change that it accepts. */
+  const apply = (f: VulnerabilityDetail, { texts }: TextsBody, by = jane) => {
+    for (const [key, text] of Object.entries(texts)) {
+      const field = key as TextField;
+      const { original } = f.texts[field];
+      f.texts[field] =
+        text === null
+          ? { text: original, original }
+          : { text, original, edited_by: by, edited_at: new Date().toISOString() };
+    }
+    f.texts.version += 1;
+    f.title = f.texts.title.text;
+    return { status: 204 };
+  };
+  const section = () => within(screen.getByRole("region", { name: "Report texts" }));
+  const box = (name: string) =>
+    section().getByRole<HTMLTextAreaElement | HTMLInputElement>("textbox", { name });
+  // The Triage panel has a Save button too.
+  const button = (name: string) => section().getByRole("button", { name });
+  const saved = (api: ReturnType<typeof setup>["api"]) =>
+    api.calls.filter((c) => c.method === "PATCH").map((c) => c.body);
+  const open = async (
+    texts: Parameters<typeof setup>[5] = apply,
+    p = project({ my_role: "analyst" }),
+  ) => {
+    const app = setup(p, vulnerability(), {}, undefined, undefined, texts);
+    await app.user.click(await screen.findByRole("button", { name: "Edit texts" }));
+    return app;
+  };
+  const replace = async (user: ReturnType<typeof setup>["user"], name: string, text: string) => {
+    await user.clear(box(name));
+    await user.type(box(name), text);
+  };
+
+  it("saves only what changed and shows who edited it", async () => {
+    const { api, user } = await open();
+    expect(box("Title").value).toBe("SQL injection in product sort parameter");
+    await replace(user, "Title", "Orders can be read");
+    await user.type(box("Impact"), "All <b>orders</b>");
+    // Changed and written back: not a change.
+    await user.type(box("Description"), "x{Backspace}");
+    await user.click(button("Save"));
+    expect(await screen.findByRole("heading", { name: "Orders can be read" })).toBeTruthy();
+    expect(saved(api)).toEqual([
+      { version: 0, texts: { title: "Orders can be read", impact: "All <b>orders</b>" } },
+    ]);
+    expect(screen.getByText("All <b>orders</b>")).toBeTruthy();
+    expect(screen.getAllByText(/^Edited by Jane Doe/)).toHaveLength(2);
+    expect(
+      within(screen.getByRole("region", { name: "Report texts" })).queryByRole("textbox"),
+    ).toBeNull();
+  });
+
+  it("leaves edit mode without saving", async () => {
+    const { api, user } = await open();
+    await user.type(box("Impact"), "Nope");
+    await user.click(button("Cancel"));
+    await user.click(button("Edit texts"));
+    expect(box("Impact").value).toBe("");
+    await user.click(button("Save"));
+    expect(button("Edit texts")).toBeTruthy();
+    expect(saved(api)).toEqual([]);
+  });
+
+  it("needs a title and counts long texts", async () => {
+    const { api, user } = await open();
+    await user.clear(box("Title"));
+    await user.click(button("Save"));
+    expect(screen.getByRole("alert").textContent).toBe("Write a title, or restore the original.");
+    expect(saved(api)).toEqual([]);
+    await user.type(box("Title"), "a".repeat(180));
+    expect(screen.getByText("180 / 200")).toBeTruthy();
+    await user.click(box("Impact"));
+    await user.paste("a".repeat(10_100));
+    expect(screen.getByText("10,000 / 10,000")).toBeTruthy();
+  });
+
+  it("keeps what was written after a conflict and shows the current text", async () => {
+    const sam = { ...jane, display_name: "Sam Rivera" };
+    let first = true;
+    const { api, user } = await open((f, body) => {
+      if (!first) return apply(f, body);
+      first = false;
+      apply(f, { version: 0, texts: { impact: "Theirs", remediation: "Also theirs" } }, sam);
+      return { status: 409, body: { error: "texts_changed" } };
+    });
+    await user.type(box("Impact"), "Mine");
+    await user.click(button("Save"));
+    expect(await screen.findByText(/^Someone else changed the texts/)).toBeTruthy();
+    expect(box("Impact").value).toBe("Mine");
+    expect(screen.getByText("Current impact, which yours replaces")).toBeTruthy();
+    expect(screen.getByText("Theirs")).toBeTruthy();
+    // What was not being changed shows the new text.
+    expect(box("Remediation").value).toBe("Also theirs");
+    await user.click(button("Save"));
+    expect(await screen.findByText("Mine")).toBeTruthy();
+    expect(saved(api)).toEqual([
+      { version: 0, texts: { impact: "Mine" } },
+      { version: 1, texts: { impact: "Mine" } },
+    ]);
+  });
+
+  it("lets a text be emptied after a conflict", async () => {
+    let first = true;
+    const { api, user } = await open((f, body) => {
+      if (!first) return apply(f, body);
+      first = false;
+      apply(f, { version: 0, texts: { impact: "Theirs" } });
+      return { status: 409, body: { error: "texts_changed" } };
+    });
+    await user.type(box("Impact"), "Mine");
+    await user.click(button("Save"));
+    await screen.findByText(/^Someone else changed the texts/);
+    await user.clear(box("Impact"));
+    expect(box("Impact").value).toBe("");
+    await user.click(button("Save"));
+    await waitFor(() => expect(saved(api)).toHaveLength(2));
+    expect(saved(api)[1]).toEqual({ version: 1, texts: { impact: "" } });
+  });
+
+  it("refuses each new change by someone else, also after a refetch", async () => {
+    let now: VulnerabilityDetail | undefined;
+    const { api, user } = await open((f, body) => {
+      now = f;
+      if (f.texts.version === 0) apply(f, { version: 0, texts: { impact: "Sam's" } });
+      return body.version === f.texts.version
+        ? apply(f, body)
+        : { status: 409, body: { error: "texts_changed" } };
+    });
+    await user.type(box("Impact"), "Mine");
+    await user.click(button("Save"));
+    await screen.findByText("Sam's");
+    if (now) apply(now, { version: 1, texts: { impact: "Lee's" } });
+    // Coming back to the window reads the finding again.
+    const reads = () => api.calls.filter((c) => c.path.endsWith(FINDING_ID)).length;
+    const before = reads();
+    window.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await screen.findByText("Lee's");
+    await user.click(button("Save"));
+    await waitFor(() => expect(saved(api)).toHaveLength(2));
+    await waitFor(() => expect(button("Save")).toHaveProperty("disabled", false));
+    await user.click(button("Save"));
+    await screen.findByRole("button", { name: "Edit texts" });
+    expect(saved(api).map((b) => (b as TextsBody).version)).toEqual([0, 1, 2]);
+  });
+
+  it("makes one line of a pasted title", async () => {
+    const { api, user } = await open();
+    await user.clear(box("Title"));
+    await user.click(box("Title"));
+    await user.paste("SQLi\torders");
+    await user.click(button("Save"));
+    await screen.findByRole("button", { name: "Edit texts" });
+    expect(saved(api)).toEqual([{ version: 0, texts: { title: "SQLi orders" } }]);
+  });
+
+  it("does not save twice when only the answer was lost", async () => {
+    const { api, user } = await open((f, body) => {
+      apply(f, body);
+      return { status: 502 };
+    });
+    await user.type(box("Impact"), "Mine");
+    await user.click(button("Save"));
+    expect(await screen.findByText(/^whisker did not confirm the change/)).toBeTruthy();
+    expect(box("Impact").value).toBe("Mine");
+    await screen.findByText(/^Edited by Jane Doe/);
+    await user.click(button("Save"));
+    expect(screen.queryByRole("textbox", { name: "Impact" })).toBeNull();
+    expect(saved(api)).toHaveLength(1);
+  });
+
+  it("restores a text after confirming, and keeps the others being written", async () => {
+    const { api, user } = await open();
+    await user.type(box("Impact"), "First");
+    await replace(user, "Title", "Mine");
+    await user.click(button("Save"));
+    await user.click(await screen.findByRole("button", { name: "Edit texts" }));
+    await user.type(box("Remediation"), "Later");
+    await user.click(button("Restore original: Impact"));
+    let dialog = within(screen.getByRole("dialog", { name: "Restore the original impact?" }));
+    expect(dialog.getByText(/Jane Doe's edit/).textContent).toBe(
+      "Jane Doe's edit is removed: Opengrep gives no text here. The edit stays in the history.",
+    );
+    await user.click(dialog.getByRole("button", { name: "Restore original" }));
+    await waitFor(() => expect(box("Impact").value).toBe(""));
+    expect(box("Remediation").value).toBe("Later");
+    await user.click(button("Save"));
+    await screen.findByRole("button", { name: "Edit texts" });
+    await user.click(button("Restore original: Title"));
+    dialog = within(screen.getByRole("dialog", { name: "Restore the original title?" }));
+    expect(dialog.getByText(/Jane Doe's edit/).textContent).toBe(
+      "Jane Doe's edit is replaced by the text from Opengrep. The edit stays in the history.",
+    );
+    await user.click(dialog.getByRole("button", { name: "Restore original" }));
+    expect(
+      await screen.findByRole("heading", { name: "SQL injection in product sort parameter" }),
+    ).toBeTruthy();
+    expect(saved(api).slice(1)).toEqual([
+      { version: 1, texts: { impact: null } },
+      { version: 2, texts: { remediation: "Later" } },
+      { version: 3, texts: { title: null } },
+    ]);
+  });
+
+  it("does not restore over someone else's change", async () => {
+    const sam = { ...jane, display_name: "Sam Rivera" };
+    const { api, user } = await open((f, body) => {
+      if (body.version !== f.texts.version || f.texts.version === 1) {
+        if (f.texts.version === 1) apply(f, { version: 1, texts: { impact: "Theirs" } }, sam);
+        return { status: 409, body: { error: "texts_changed" } };
+      }
+      return apply(f, body);
+    });
+    await user.type(box("Impact"), "Mine");
+    await user.click(button("Save"));
+    await user.click(await screen.findByRole("button", { name: "Restore original: Impact" }));
+    await user.click(button("Restore original"));
+    expect(await screen.findByText(/^Someone else has changed the texts/)).toBeTruthy();
+    // Theirs is not what the dialog asked about.
+    expect(button("Restore original")).toHaveProperty("disabled", true);
+    await user.click(button("Cancel"));
+    expect(screen.getByText("Theirs")).toBeTruthy();
+    expect(saved(api)).toHaveLength(2);
+  });
+
+  it("keeps what was written when the project is archived meanwhile", async () => {
+    const p = project({ my_role: "analyst" });
+    const { user } = await open(() => {
+      p.archived_at = "2026-12-20T10:00:00Z";
+      return { status: 409, body: { error: "archived" } };
+    }, p);
+    await user.type(box("Impact"), "A long text");
+    await user.click(button("Save"));
+    expect(await screen.findByText(/^You can no longer edit these texts/)).toBeTruthy();
+    expect(box("Impact").value).toBe("A long text");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    await user.click(button("Close"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it.each([
+    ["a Viewer", { my_role: "viewer" as const }],
+    ["an archived project", { archived_at: "2026-12-20T10:00:00Z" }],
+  ])("is read-only for %s", async (_, p) => {
+    const text = { text: "Mine", original: "", edited_by: jane, edited_at: "2026-12-11T09:00:00Z" };
+    const f = detail(vulnerability());
+    setup(project(p), vulnerability(), { texts: { ...f.texts, version: 1, impact: text } });
+    expect((await screen.findByText(/^Edited by/)).textContent).toBe("Edited by Jane Doe");
+    expect(screen.queryByRole("button", { name: "Edit texts" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Restore original/ })).toBeNull();
   });
 });

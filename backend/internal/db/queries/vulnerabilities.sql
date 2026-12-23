@@ -147,6 +147,7 @@ WITH visible AS (
       AND (sqlc.narg(pattern)::text IS NULL
           OR f.title ILIKE sqlc.narg(pattern)::text OR f.file_path ILIKE sqlc.narg(pattern)::text
           OR f.package ILIKE sqlc.narg(pattern)::text
+          OR EXISTS (SELECT 1 FROM vulnerability_texts t WHERE t.vulnerability_id = v.id AND t.field = 'title' AND t.body ILIKE sqlc.narg(pattern)::text)
           OR EXISTS (
               SELECT 1 FROM findings x
               WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id
@@ -175,8 +176,10 @@ FROM matched;
 -- SearchVulnerabilities: it checks what the caller may see.
 -- name: ListVulnerabilities :many
 SELECT v.id, v.status, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
-    v.project_id, p.name AS project_name, p.cvss_version, sqlc.embed(f)
+    v.project_id, p.name AS project_name, p.cvss_version, t.body AS edited_title, d.body AS edited_description, sqlc.embed(f)
 FROM vulnerabilities v
+LEFT JOIN vulnerability_texts t ON t.vulnerability_id = v.id AND t.field = 'title'
+LEFT JOIN vulnerability_texts d ON d.vulnerability_id = v.id AND d.field = 'description'
 JOIN projects p ON p.id = v.project_id
 JOIN findings f ON f.id = CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
 JOIN scans a ON a.id = v.first_scan_id
@@ -198,7 +201,7 @@ WHERE (sqlc.arg(is_admin)::bool OR EXISTS (
 ORDER BY cwe;
 
 -- name: GetVulnerability :one
-SELECT v.id, v.status, v.created_at, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
+SELECT v.id, v.status, v.created_at, v.texts_version, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
     v.fingerprint, sqlc.embed(f)
 FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END

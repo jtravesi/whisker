@@ -218,11 +218,18 @@ Implementation notes for the 0.2 triage screens, first part: statuses (F-012). T
 - The audit log says "Finding status changed in acme-webshop: Open → Confirmed" and "Finding commented in acme-webshop" (not drawn).
 
 Implementation notes for the 0.2 triage screens, second part: the finding's page (F-012):
-- The Triage and History panels are as designed, in two columns with Occurrences and Description; under 900 px they stack. The Score and Verification panels arrive with their features (F-013 and 0.6). Report texts is still the read-only Description.
+- The Triage and History panels are as designed, in two columns with Occurrences and Description; under 900 px they stack. The Score and Verification panels arrive with their features (F-013 and 0.6).
 - The comment box starts empty: each comment is a new one, and the earlier ones are in History. Its counter shows from 1,800 characters (not drawn).
 - States that are not drawn: saving without a change says "Choose another status or write a comment."; when the status changes while the page is open, a warning names the new one, the form selects it and the written comment stays; an error keeps everything as it was; without an answer from the server, it asks to check the history before saving again; someone who can no longer triage sees the read-only panel with the comment they were writing.
 - History names the scan that changed a status: "whisker changed status Open → Fixed in scan #21". Times are "Today, 09:40", "Yesterday, 18:02" or the date. Over 100 entries it shows the newest 100 and says so.
 - The read-only panel leaves out the comment when the current status has none.
+
+Implementation notes for the 0.2 triage screens, third part: report texts (F-012):
+- Report texts replaces Description, with the designed Edit texts, Save, Cancel, "Edited by Jane Doe · Restore original" and restore dialog.
+- **Approved difference from the design**: Title is the first text, since it can be edited too.
+- States that are not drawn: a text nobody has written says "Not written yet."; the counters show from 180 characters in the title and 9,000 in the others; restoring a text the tool does not give says "Jane Doe's edit is removed: Opengrep gives no text here."
+- When someone else has changed the texts, a warning says so, what was written stays, and each text that changed shows the current one under it. Saving again replaces it. Someone who can no longer edit keeps what they wrote, read-only.
+- History says "Jane Doe edited Remediation" and "Jane Doe restored the original Remediation"; the audit log, "Finding texts edited in acme-webshop: Title, Impact" (not drawn).
 
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.

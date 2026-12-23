@@ -693,6 +693,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                vulnerabilityId: components["parameters"]["VulnerabilityId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Edit or restore the texts of a vulnerability that reports show
+         * @description Changes only the texts given (F-012). A text equal to the tool's restores it. The change is refused with `texts_changed` when `version` is no longer the current one. Archived projects are read-only.
+         */
+        patch: operations["updateVulnerabilityTexts"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1191,6 +1214,38 @@ export interface components {
             /** @description Plain text. It cannot be edited or deleted later. */
             comment?: string;
         };
+        UpdateTextsRequest: {
+            /**
+             * Format: int32
+             * @description The `version` of the texts being changed
+             */
+            version: number;
+            /** @description The new text of each field, or null to restore the tool's. Fields: `title` (one line, 1–200 characters), `description`, `impact`, `remediation` and `reproduction`. */
+            texts: {
+                [key: string]: string | null;
+            };
+        };
+        /** @description A text reports show. Plain text, escaped when displayed (SEC-16). */
+        ReportText: {
+            text: string;
+            /** @description The tool's, from the last scan that found it. Empty when the tool gives none. */
+            original: string;
+            edited_by?: components["schemas"]["MemberUser"];
+            /** Format: date-time */
+            edited_at?: string;
+        };
+        ReportTexts: {
+            /**
+             * Format: int32
+             * @description Changes with every edit
+             */
+            version: number;
+            title: components["schemas"]["ReportText"];
+            description: components["schemas"]["ReportText"];
+            impact: components["schemas"]["ReportText"];
+            remediation: components["schemas"]["ReportText"];
+            reproduction: components["schemas"]["ReportText"];
+        };
         /** @description The latest comment written since the vulnerability has its status. Reports include it. */
         StatusComment: {
             /** @description Plain text a user wrote, escaped when displayed (SEC-16) */
@@ -1199,10 +1254,10 @@ export interface components {
             /** Format: date-time */
             at: string;
         };
-        /** @description Something that happened to a vulnerability. `found`: `scan` found it first. `status`: it went from `from_status` to `to_status`, by `user` or because of `scan`, with an optional `comment` by the user. `comment`: `user` wrote it. */
+        /** @description Something that happened to a vulnerability. `found`: `scan` found it first. `status`: it went from `from_status` to `to_status`, by `user` or because of `scan`, with an optional `comment` by the user. `comment`: `user` wrote it. `edited` and `restored`: `user` changed the report text `text_field`, or went back to the tool's. */
         HistoryEntry: {
             /** @enum {string} */
-            kind: "found" | "status" | "comment";
+            kind: "found" | "status" | "comment" | "edited" | "restored";
             /** Format: date-time */
             at: string;
             user?: components["schemas"]["MemberUser"];
@@ -1211,6 +1266,8 @@ export interface components {
             to_status?: components["schemas"]["VulnerabilityStatus"];
             /** @description Plain text a user wrote, escaped when displayed (SEC-16) */
             comment?: string;
+            /** @enum {string} */
+            text_field?: "title" | "description" | "impact" | "remediation" | "reproduction";
         };
         ScanRef: {
             /** Format: uuid */
@@ -1232,6 +1289,7 @@ export interface components {
             tool_version: string;
             /** @description The tool's rule, or for dependencies the vulnerability ID (CVE or advisory) */
             rule_id: string;
+            /** @description As someone edited it (F-012) or, by default, the tool's. So is `description`. */
             title: string;
             description: string;
             /** @description CWE IDs of all its findings, e.g. 89 for CWE-89; those of the highest score first */
@@ -1297,6 +1355,7 @@ export interface components {
             location: components["schemas"]["FindingLocation"];
         };
         VulnerabilityDetail: components["schemas"]["Vulnerability"] & {
+            texts: components["schemas"]["ReportTexts"];
             /** @description For dependencies, every CVE or advisory in the last scan, highest score first. Empty for the rest. */
             advisories: components["schemas"]["Advisory"][];
             /** @description The scans that found it, newest first, at most 100 */
@@ -2571,6 +2630,36 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TriageRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateVulnerabilityTexts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                vulnerabilityId: components["parameters"]["VulnerabilityId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTextsRequest"];
             };
         };
         responses: {

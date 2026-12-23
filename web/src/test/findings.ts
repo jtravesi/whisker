@@ -140,6 +140,14 @@ export function detail(
       occurrences_total: 2,
       history: [{ kind: "found", at: "2026-12-10T09:00:00Z", scan: v.first_scan }],
       history_total: 1,
+      texts: {
+        version: 0,
+        title: { text: v.title, original: v.title },
+        description: { text: v.description, original: v.description },
+        impact: { text: "", original: "" },
+        remediation: { text: "", original: "" },
+        reproduction: { text: "", original: "" },
+      },
     },
     overrides,
   );

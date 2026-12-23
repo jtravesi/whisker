@@ -710,3 +710,71 @@ table.tableAll td {
   font-size: 12.5px;
   color: var(--color-muted);
 }
+
+/* Report texts */
+.textsHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.textsActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.textsEdit {
+  height: 36px;
+}
+.texts {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.textHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+}
+.textLabel {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.textField {
+  font-weight: 600;
+}
+.textArea {
+  min-height: 70px;
+}
+.textEmpty {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+.restore {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-link);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.textNow {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

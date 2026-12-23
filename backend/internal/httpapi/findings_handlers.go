@@ -25,6 +25,7 @@ type FindingService interface {
 // the caller's access again.
 type TriageService interface {
 	Save(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, c triage.Change, meta auth.RequestMeta) error
+	SaveTexts(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, c triage.TextChange, meta auth.RequestMeta) error
 }
 
 // findingErrorResponse maps domain errors of the vulnerability operations.
@@ -37,6 +38,9 @@ func (e findingErrorResponse) VisitListAllVulnerabilitiesResponse(w http.Respons
 	return e.visit(w)
 }
 func (e findingErrorResponse) VisitTriageVulnerabilityResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e findingErrorResponse) VisitUpdateVulnerabilityTextsResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
 func (e findingErrorResponse) VisitGetVulnerabilityResponse(w http.ResponseWriter) error {
@@ -56,6 +60,7 @@ func findingError(err error) (findingErrorResponse, bool) {
 		{findings.ErrScanNeedsProject, http.StatusBadRequest, "invalid request"},
 		{triage.ErrInvalid, http.StatusBadRequest, "invalid request"},
 		{triage.ErrStatusChanged, http.StatusConflict, "status_changed"},
+		{triage.ErrTextsChanged, http.StatusConflict, "texts_changed"},
 		{projects.ErrArchived, http.StatusConflict, "archived"},
 		{projects.ErrForbidden, http.StatusForbidden, "forbidden"},
 	}
@@ -72,7 +77,7 @@ func toVulnerability(v findings.Vulnerability) Vulnerability {
 	out := Vulnerability{
 		Id: v.ID, Status: VulnerabilityStatus(v.Status), New: v.New, FirstScan: toScanRef(v.First), LastScan: toScanRef(v.Last),
 		Category: FindingCategory(f.Category), Tool: ScanTool(f.Tool), ToolVersion: f.ToolVersion, RuleId: f.RuleID,
-		Title: f.Title, Description: f.Description, Cwe: make([]int64, 0, len(v.CWE)), Cvss: toScores(f.CVSS31, f.CVSS40),
+		Title: v.Title, Description: v.Description, Cwe: make([]int64, 0, len(v.CWE)), Cvss: toScores(f.CVSS31, f.CVSS40),
 		Severity: Severity(f.Severity), Confidence: Confidence(f.Confidence), Location: toLocation(f),
 	}
 	for _, c := range v.CWE {
@@ -109,6 +114,11 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 		Advisories: make([]Advisory, 0, len(d.Advisories)), Occurrences: make([]Occurrence, 0, len(d.Occurrences)),
 		OccurrencesTotal: d.OccurrencesTotal,
 		History:          make([]HistoryEntry, 0, len(d.History)), HistoryTotal: d.HistoryTotal,
+		Texts: ReportTexts{
+			Version: d.TextsVersion, Title: toReportText(d.Texts[findings.TextTitle]), Description: toReportText(d.Texts[findings.TextDescription]),
+			Impact: toReportText(d.Texts[findings.TextImpact]), Remediation: toReportText(d.Texts[findings.TextRemediation]),
+			Reproduction: toReportText(d.Texts[findings.TextReproduction]),
+		},
 	}
 	if c := d.StatusComment; c != nil {
 		out.StatusComment = &StatusComment{Text: c.Text, User: toHistoryUser(c.User), At: c.At}
@@ -117,6 +127,7 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 		e := HistoryEntry{
 			Kind: HistoryEntryKind(h.Kind), At: h.At, Comment: h.Comment,
 			FromStatus: (*VulnerabilityStatus)(h.From), ToStatus: (*VulnerabilityStatus)(h.To),
+			TextField: (*HistoryEntryTextField)(h.Text),
 		}
 		if h.User != nil {
 			e.User = new(toHistoryUser(*h.User))
@@ -135,6 +146,14 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 		out.Occurrences = append(out.Occurrences, Occurrence{
 			Scan: toScanRef(o.Scan), Tool: ScanTool(o.Finding.Tool), New: o.New, Location: toLocation(o.Finding),
 		})
+	}
+	return out
+}
+
+func toReportText(t findings.Text) ReportText {
+	out := ReportText{Text: t.Text, Original: t.Original, EditedAt: t.At}
+	if t.By != nil {
+		out.EditedBy = new(toHistoryUser(*t.By))
 	}
 	return out
 }
@@ -319,4 +338,22 @@ func (s *Server) TriageVulnerability(ctx context.Context, req TriageVulnerabilit
 		return nil, err
 	}
 	return TriageVulnerability204Response{}, nil
+}
+
+// UpdateVulnerabilityTexts edits or restores the texts reports show. Like
+// TriageVulnerability, it returns nothing.
+func (s *Server) UpdateVulnerabilityTexts(ctx context.Context, req UpdateVulnerabilityTextsRequestObject) (UpdateVulnerabilityTextsResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := triage.TextChange{Version: req.Body.Version, Texts: req.Body.Texts}
+	err = s.triage.SaveTexts(ctx, p, req.ProjectId, req.VulnerabilityId, c, requestMeta(ctx))
+	if r, ok := findingError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return UpdateVulnerabilityTexts204Response{}, nil
 }

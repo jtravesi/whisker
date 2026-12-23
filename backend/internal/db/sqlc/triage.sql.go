@@ -12,6 +12,22 @@ import (
 	"github.com/google/uuid"
 )
 
+const bumpTextsVersion = `-- name: BumpTextsVersion :exec
+UPDATE vulnerabilities SET texts_version = texts_version + 1, updated_at = $1::timestamptz
+WHERE project_id = $2 AND id = $3
+`
+
+type BumpTextsVersionParams struct {
+	Now       time.Time
+	ProjectID uuid.UUID
+	ID        uuid.UUID
+}
+
+func (q *Queries) BumpTextsVersion(ctx context.Context, arg BumpTextsVersionParams) error {
+	_, err := q.db.Exec(ctx, bumpTextsVersion, arg.Now, arg.ProjectID, arg.ID)
+	return err
+}
+
 const countVulnerabilityEvents = `-- name: CountVulnerabilityEvents :one
 SELECT count(*) FROM vulnerability_events WHERE vulnerability_id = $1
 `
@@ -21,6 +37,20 @@ func (q *Queries) CountVulnerabilityEvents(ctx context.Context, vulnerabilityID 
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deleteVulnerabilityText = `-- name: DeleteVulnerabilityText :exec
+DELETE FROM vulnerability_texts WHERE vulnerability_id = $1 AND field = $2
+`
+
+type DeleteVulnerabilityTextParams struct {
+	VulnerabilityID uuid.UUID
+	Field           string
+}
+
+func (q *Queries) DeleteVulnerabilityText(ctx context.Context, arg DeleteVulnerabilityTextParams) error {
+	_, err := q.db.Exec(ctx, deleteVulnerabilityText, arg.VulnerabilityID, arg.Field)
+	return err
 }
 
 const getStatusComment = `-- name: GetStatusComment :one
@@ -56,6 +86,32 @@ func (q *Queries) GetStatusComment(ctx context.Context, vulnerabilityID uuid.UUI
 	return i, err
 }
 
+const insertTextEvent = `-- name: InsertTextEvent :exec
+INSERT INTO vulnerability_events (vulnerability_id, kind, user_id, text_field, text_replaced, created_at)
+VALUES ($1, $2, $3::uuid, $4::text, $5::text, $6::timestamptz)
+`
+
+type InsertTextEventParams struct {
+	VulnerabilityID uuid.UUID
+	Kind            string
+	UserID          uuid.UUID
+	TextField       string
+	TextReplaced    string
+	Now             time.Time
+}
+
+func (q *Queries) InsertTextEvent(ctx context.Context, arg InsertTextEventParams) error {
+	_, err := q.db.Exec(ctx, insertTextEvent,
+		arg.VulnerabilityID,
+		arg.Kind,
+		arg.UserID,
+		arg.TextField,
+		arg.TextReplaced,
+		arg.Now,
+	)
+	return err
+}
+
 const insertUserVulnerabilityEvent = `-- name: InsertUserVulnerabilityEvent :exec
 INSERT INTO vulnerability_events (vulnerability_id, kind, user_id, from_status, to_status, comment, created_at)
 VALUES ($1, $2, $3::uuid, $4, $5, $6, $7::timestamptz)
@@ -86,7 +142,7 @@ func (q *Queries) InsertUserVulnerabilityEvent(ctx context.Context, arg InsertUs
 }
 
 const listVulnerabilityEvents = `-- name: ListVulnerabilityEvents :many
-SELECT e.id, e.kind, e.from_status, e.to_status, e.comment, e.created_at,
+SELECT e.id, e.kind, e.from_status, e.to_status, e.comment, e.text_field, e.created_at,
     e.user_id, u.username, u.display_name, e.scan_id, s.number AS scan_number
 FROM vulnerability_events e
 LEFT JOIN users u ON u.id = e.user_id
@@ -107,6 +163,7 @@ type ListVulnerabilityEventsRow struct {
 	FromStatus  *string
 	ToStatus    *string
 	Comment     *string
+	TextField   *string
 	CreatedAt   time.Time
 	UserID      *uuid.UUID
 	Username    *string
@@ -115,7 +172,8 @@ type ListVulnerabilityEventsRow struct {
 	ScanNumber  *int32
 }
 
-// The newest entries of a vulnerability's history.
+// The newest entries of a vulnerability's history, without the texts that
+// were replaced.
 func (q *Queries) ListVulnerabilityEvents(ctx context.Context, arg ListVulnerabilityEventsParams) ([]ListVulnerabilityEventsRow, error) {
 	rows, err := q.db.Query(ctx, listVulnerabilityEvents, arg.VulnerabilityID, arg.Lim)
 	if err != nil {
@@ -131,12 +189,56 @@ func (q *Queries) ListVulnerabilityEvents(ctx context.Context, arg ListVulnerabi
 			&i.FromStatus,
 			&i.ToStatus,
 			&i.Comment,
+			&i.TextField,
 			&i.CreatedAt,
 			&i.UserID,
 			&i.Username,
 			&i.DisplayName,
 			&i.ScanID,
 			&i.ScanNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVulnerabilityTexts = `-- name: ListVulnerabilityTexts :many
+SELECT t.field, t.body, t.updated_at, u.id AS user_id, u.username, u.display_name
+FROM vulnerability_texts t
+JOIN users u ON u.id = t.user_id
+WHERE t.vulnerability_id = $1
+`
+
+type ListVulnerabilityTextsRow struct {
+	Field       string
+	Body        string
+	UpdatedAt   time.Time
+	UserID      uuid.UUID
+	Username    string
+	DisplayName string
+}
+
+func (q *Queries) ListVulnerabilityTexts(ctx context.Context, vulnerabilityID uuid.UUID) ([]ListVulnerabilityTextsRow, error) {
+	rows, err := q.db.Query(ctx, listVulnerabilityTexts, vulnerabilityID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListVulnerabilityTextsRow
+	for rows.Next() {
+		var i ListVulnerabilityTextsRow
+		if err := rows.Scan(
+			&i.Field,
+			&i.Body,
+			&i.UpdatedAt,
+			&i.UserID,
+			&i.Username,
+			&i.DisplayName,
 		); err != nil {
 			return nil, err
 		}
@@ -167,6 +269,24 @@ func (q *Queries) LockVulnerabilityStatus(ctx context.Context, arg LockVulnerabi
 	return status, err
 }
 
+const lockVulnerabilityTexts = `-- name: LockVulnerabilityTexts :one
+
+SELECT texts_version FROM vulnerabilities WHERE project_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockVulnerabilityTextsParams struct {
+	ProjectID uuid.UUID
+	ID        uuid.UUID
+}
+
+// The texts for the reports.
+func (q *Queries) LockVulnerabilityTexts(ctx context.Context, arg LockVulnerabilityTextsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, lockVulnerabilityTexts, arg.ProjectID, arg.ID)
+	var texts_version int32
+	err := row.Scan(&texts_version)
+	return texts_version, err
+}
+
 const setVulnerabilityStatus = `-- name: SetVulnerabilityStatus :exec
 UPDATE vulnerabilities SET status = $1, updated_at = $2::timestamptz
 WHERE project_id = $3 AND id = $4
@@ -185,6 +305,32 @@ func (q *Queries) SetVulnerabilityStatus(ctx context.Context, arg SetVulnerabili
 		arg.Now,
 		arg.ProjectID,
 		arg.ID,
+	)
+	return err
+}
+
+const upsertVulnerabilityText = `-- name: UpsertVulnerabilityText :exec
+INSERT INTO vulnerability_texts (vulnerability_id, field, body, user_id, updated_at)
+VALUES ($1, $2, $3, $4, $5::timestamptz)
+ON CONFLICT (vulnerability_id, field) DO UPDATE SET
+    body = EXCLUDED.body, user_id = EXCLUDED.user_id, updated_at = EXCLUDED.updated_at
+`
+
+type UpsertVulnerabilityTextParams struct {
+	VulnerabilityID uuid.UUID
+	Field           string
+	Body            string
+	UserID          uuid.UUID
+	Now             time.Time
+}
+
+func (q *Queries) UpsertVulnerabilityText(ctx context.Context, arg UpsertVulnerabilityTextParams) error {
+	_, err := q.db.Exec(ctx, upsertVulnerabilityText,
+		arg.VulnerabilityID,
+		arg.Field,
+		arg.Body,
+		arg.UserID,
+		arg.Now,
 	)
 	return err
 }
