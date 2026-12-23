@@ -20,6 +20,9 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 - The API lists `/projects/{id}/vulnerabilities`, which replace the findings of a scan (`/scans/{id}/findings`) and `/findings/{id}`. `open_findings` no longer has a scan.
 - Scans of the same project take turns: a tool starts on a scan once it has finished the project's older ones. Scans of different projects still run at the same time.
 
+### Fixed
+- Changing your password from Account now says it worked. Password managers can also tell which account the new password belongs to.
+
 ## [0.1.0] - 2026-12-22
 
 First release. whisker scans the source code of a web application and shows every finding in one place. Scans of running applications (DAST) are not included yet: they start in 0.3 of the [roadmap](docs/roadmap.md).
