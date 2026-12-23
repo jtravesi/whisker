@@ -8,8 +8,7 @@ import {
   CVSS_LABELS,
   OWASP_NAMES,
   SEVERITY_LABELS,
-  STATUS_LABELS,
-  type VulnerabilityStatus,
+  STATUS_FILTER_LABELS,
 } from "./format.ts";
 
 type Schemas = components["schemas"];
@@ -20,8 +19,8 @@ export interface Filters {
   project: string | null;
   q: string;
   severity: Schemas["Severity"] | null;
-  /** Null: the default, open ones, or every status with a scan. */
-  status: VulnerabilityStatus | "all" | null;
+  /** Null: the default, active ones, or every status with a scan. */
+  status: Schemas["VulnerabilityStatusFilter"] | null;
   category: Schemas["FindingCategory"] | null;
   tool: Schemas["ScanTool"] | null;
   cwe: number | null;
@@ -81,7 +80,7 @@ export function parseFilters(params: URLSearchParams, all = false): Filters {
     project,
     q: cleanQuery(params.get("q") ?? ""),
     severity: oneOf(params.get("severity"), SEVERITY_LABELS),
-    status: oneOf(params.get("status"), { ...STATUS_LABELS, all: "" }),
+    status: oneOf(params.get("status"), STATUS_FILTER_LABELS),
     category: oneOf(params.get("category"), CATEGORY_LABELS),
     tool: oneOf(params.get("tool"), TOOLS),
     cwe: positive(params.get("cwe"), MAX_CWE),
@@ -117,8 +116,8 @@ export function filterParams(f: Filters): Record<string, string> {
 }
 
 /** The status shown when none is chosen. */
-export function shownStatus(f: Filters): VulnerabilityStatus | "all" {
-  return f.status ?? (f.scan === null ? "open" : "all");
+export function shownStatus(f: Filters): Schemas["VulnerabilityStatusFilter"] {
+  return f.status ?? (f.scan === null ? "active" : "all");
 }
 
 /** Whether anything but the scan narrows the list. */

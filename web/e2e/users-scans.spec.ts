@@ -168,7 +168,7 @@ test("the project opens on the findings of the scan", async () => {
   await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings$/);
   await expect(sara.getByRole("combobox", { name: "Scan" })).toHaveValue("");
   await expect(
-    sara.getByText("Showing 1–4 of 4 vulnerabilities · Open · most severe first"),
+    sara.getByText("Showing 1–4 of 4 vulnerabilities · Open + Confirmed · most severe first"),
   ).toBeVisible();
   const table = sara.getByRole("table");
   await expect(table.getByText("New", { exact: true })).toHaveCount(0);
@@ -288,7 +288,7 @@ test("a second scan marks what is new and what was fixed", async () => {
 
   await sara.getByRole("navigation", { name: "Breadcrumb" }).getByText("scan-demo").click();
   await expect(
-    sara.getByText("Showing 1–4 of 4 vulnerabilities · Open · most severe first"),
+    sara.getByText("Showing 1–4 of 4 vulnerabilities · Open + Confirmed · most severe first"),
   ).toBeVisible();
   const row = (text: string) => sara.getByRole("row").filter({ hasText: text });
   await expect(row("src/report.js:2").getByText("New", { exact: true })).toBeVisible();
@@ -334,12 +334,16 @@ test("findings are searched and filtered, and the URL keeps it", async () => {
 
   // A CVE that is not the one the row shows.
   await sara.getByRole("searchbox").fill("cve-2020-28500");
-  await expect(sara.getByText(/^Showing 1–1 of 1 vulnerabilities · Open · /)).toBeVisible();
+  await expect(
+    sara.getByText(/^Showing 1–1 of 1 vulnerabilities · Open \+ Confirmed · /),
+  ).toBeVisible();
   await expect(link("Prototype pollution in lodash")).toBeVisible();
   await expect(sara).toHaveURL(/\/findings\?q=cve-2020-28500$/);
   await sara.reload();
   await expect(sara.getByRole("searchbox")).toHaveValue("cve-2020-28500");
-  await expect(sara.getByText(/^Showing 1–1 of 1 vulnerabilities · Open · /)).toBeVisible();
+  await expect(
+    sara.getByText(/^Showing 1–1 of 1 vulnerabilities · Open \+ Confirmed · /),
+  ).toBeVisible();
 
   await sara.getByRole("combobox", { name: "Severity" }).selectOption("Critical");
   await expect(sara.getByText("No vulnerabilities match these filters")).toBeVisible();
@@ -347,7 +351,9 @@ test("findings are searched and filtered, and the URL keeps it", async () => {
   await expect(summary).toHaveText("Critical0High1Medium0Low0None0");
   await shot(sara, "findings-no-match");
   await sara.getByRole("button", { name: "Clear filters" }).click();
-  await expect(sara.getByText(/^Showing 1–4 of 4 vulnerabilities · Open · /)).toBeVisible();
+  await expect(
+    sara.getByText(/^Showing 1–4 of 4 vulnerabilities · Open \+ Confirmed · /),
+  ).toBeVisible();
 
   await sara.getByRole("combobox", { name: "Status" }).selectOption("All");
   await sara.getByRole("combobox", { name: "CWE" }).selectOption("CWE-95");
@@ -388,7 +394,9 @@ test("the Findings page lists the vulnerabilities of every project of the user",
   await sara.getByRole("navigation", { name: "Main" }).getByText("Findings").click();
   await expect(sara).toHaveURL(/\/findings$/);
   await expect(
-    sara.getByText("Showing 1–8 of 8 vulnerabilities in 2 projects · Open · most severe first"),
+    sara.getByText(
+      "Showing 1–8 of 8 vulnerabilities in 2 projects · Open + Confirmed · most severe first",
+    ),
   ).toBeVisible();
   // The projects show different CVSS versions.
   await expect(sara.getByText("CVSS 3.1")).toHaveCount(4);

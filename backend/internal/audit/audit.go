@@ -56,6 +56,10 @@ const (
 	// Scans (docs/specs.md, F-004).
 	ActionScanLaunched  Action = "scan_launched"
 	ActionScanCancelled Action = "scan_cancelled"
+
+	// Triage (docs/specs.md, F-012).
+	ActionVulnerabilityStatusChanged Action = "vulnerability_status_changed"
+	ActionVulnerabilityCommented     Action = "vulnerability_commented"
 )
 
 // Failure reasons for ActionLogin. Visible only to admins (F-001).

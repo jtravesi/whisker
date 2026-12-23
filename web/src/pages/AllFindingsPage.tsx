@@ -155,7 +155,7 @@ function LoadError() {
   );
 }
 
-/** Nothing found yet, or everything is fixed (not drawn). */
+/** Nothing found yet, or nothing left to solve (not drawn). */
 function NothingOpen() {
   return (
     <div className={p.empty}>

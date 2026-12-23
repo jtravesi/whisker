@@ -9,9 +9,10 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 - **Findings page** in the sidebar, with the vulnerabilities of all your projects, the same search and filters, and a filter by project. Archived projects show only when you choose them.
 - **Vulnerabilities**: findings of the same issue are grouped across scans. The Findings tab lists what is open in the project, marks what the newest scan found for the first time as new, and still shows the results of any single scan. All the CVEs of a package are one entry, each with its score and fixed version.
 - An issue that a later scan no longer finds becomes fixed on its own, and open again if it comes back. Its page shows the scans that found it.
+- **Triage** in the API: Managers, Analysts and admins can mark a vulnerability as open, confirmed, false positive, accepted risk or fixed, and comment on it. Later scans keep the decision, and each vulnerability has its history. The lists show open and confirmed ones by default.
 
 ### Changed
-- A project's open findings count its open vulnerabilities, not everything its newest scan reported.
+- A project's open findings count its open and confirmed vulnerabilities, not everything its newest scan reported.
 - Existing findings are grouped when you upgrade. Links to the page of a single finding stop working.
 - The API lists `/projects/{id}/vulnerabilities`, which replace the findings of a scan (`/scans/{id}/findings`) and `/findings/{id}`. `open_findings` no longer has a scan.
 - Scans of the same project take turns: a tool starts on a scan once it has finished the project's older ones. Scans of different projects still run at the same time.

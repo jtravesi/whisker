@@ -12,16 +12,41 @@ SELECT EXISTS (
       AND n.number > (SELECT s.number FROM scans s WHERE s.id = @scan_id)
 )::bool;
 
--- Fixed vulnerabilities the job found again are open again.
+-- Holds the tool's vulnerabilities until the end of the transaction, so that
+-- triage (F-012) waits and the next statements see what it saved.
+-- name: LockToolVulnerabilities :exec
+SELECT id FROM vulnerabilities WHERE project_id = @project_id AND tool = @tool ORDER BY id FOR UPDATE;
+
+-- Vulnerabilities the job found that a scan changes back:
+-- - fixed ones get the status they had before a scan fixed them, or open if a
+--   person did;
+-- - dependencies marked as false positive or accepted risk are open again
+--   when they have a CVE or advisory that no other scan found.
+-- Runs before UpsertVulnerabilities.
 -- name: ReopenVulnerabilities :execrows
-WITH reopened AS (
-    UPDATE vulnerabilities v SET status = 'open', updated_at = sqlc.arg(now)::timestamptz
-    WHERE v.project_id = @project_id AND v.status = 'fixed'
+WITH found AS (
+    SELECT v.id, v.status, CASE WHEN v.status = 'fixed' THEN COALESCE((
+            SELECT CASE WHEN e.scan_id IS NULL THEN 'open' ELSE e.from_status END
+            FROM vulnerability_events e
+            WHERE e.vulnerability_id = v.id AND e.kind = 'status'
+            ORDER BY e.seq DESC LIMIT 1), 'open') ELSE 'open' END AS next
+    FROM vulnerabilities v
+    WHERE v.project_id = @project_id
       AND v.fingerprint IN (SELECT f.fingerprint FROM findings f WHERE f.scan_job_id = @scan_job_id)
-    RETURNING v.id
+      AND (v.status = 'fixed'
+           OR (v.status IN ('false-positive', 'accepted-risk') AND v.category = 'sca' AND EXISTS (
+               SELECT 1 FROM findings f
+               WHERE f.scan_job_id = @scan_job_id AND f.fingerprint = v.fingerprint
+                 AND NOT EXISTS (SELECT 1 FROM findings x
+                                 WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint
+                                   AND x.scan_id <> sqlc.arg(scan_id)::uuid AND x.rule_id = f.rule_id))))
+), reopened AS (
+    UPDATE vulnerabilities v SET status = found.next, updated_at = sqlc.arg(now)::timestamptz
+    FROM found WHERE v.id = found.id
+    RETURNING v.id, found.status AS from_status, found.next
 )
-INSERT INTO vulnerability_events (vulnerability_id, scan_id, from_status, to_status, created_at)
-SELECT id, @scan_id, 'fixed', 'open', sqlc.arg(now)::timestamptz FROM reopened;
+INSERT INTO vulnerability_events (vulnerability_id, kind, scan_id, from_status, to_status, created_at)
+SELECT id, 'status', sqlc.arg(scan_id)::uuid, from_status, next, sqlc.arg(now)::timestamptz FROM reopened;
 
 -- Creates the vulnerabilities the job found first, and moves the others to
 -- its scan if it is the newest. root_dir is the archive's top-level folder,
@@ -48,20 +73,23 @@ ON CONFLICT (project_id, fingerprint) DO UPDATE SET
     updated_at = EXCLUDED.updated_at
 WHERE sqlc.arg(newest)::bool;
 
--- Open vulnerabilities of the tool that the scan did not find. Runs after
--- UpsertVulnerabilities.
+-- Open and confirmed vulnerabilities of the tool that the scan did not find.
+-- Runs after UpsertVulnerabilities.
 -- name: ListMissingVulnerabilities :many
 SELECT id, file_path FROM vulnerabilities
-WHERE project_id = @project_id AND tool = @tool AND status = 'open' AND last_scan_id <> @scan_id;
+WHERE project_id = @project_id AND tool = @tool AND status IN ('open', 'confirmed') AND last_scan_id <> @scan_id;
 
 -- name: FixVulnerabilities :execrows
-WITH fixed AS (
+WITH missing AS (
+    SELECT v.id, v.status FROM vulnerabilities v
+    WHERE v.project_id = @project_id AND v.status IN ('open', 'confirmed') AND v.id = ANY(@ids::uuid[])
+), fixed AS (
     UPDATE vulnerabilities v SET status = 'fixed', updated_at = sqlc.arg(now)::timestamptz
-    WHERE v.project_id = @project_id AND v.status = 'open' AND v.id = ANY(@ids::uuid[])
-    RETURNING v.id
+    FROM missing WHERE v.id = missing.id
+    RETURNING v.id, missing.status AS from_status
 )
-INSERT INTO vulnerability_events (vulnerability_id, scan_id, from_status, to_status, created_at)
-SELECT id, @scan_id, 'open', 'fixed', sqlc.arg(now)::timestamptz FROM fixed;
+INSERT INTO vulnerability_events (vulnerability_id, kind, scan_id, from_status, to_status, created_at)
+SELECT id, 'status', sqlc.arg(scan_id)::uuid, from_status, 'fixed', sqlc.arg(now)::timestamptz FROM fixed;
 
 -- Reads for the API (F-011). Each vulnerability comes with its lead: the
 -- finding of its last scan with the highest score in the displayed CVSS
@@ -104,7 +132,7 @@ WITH visible AS (
         f.file_path, f.start_line, f.start_col, f.package, f.rule_id
     FROM scored v
     JOIN findings f ON f.id = v.lead_id
-    WHERE (sqlc.narg(status)::text IS NULL OR v.status = sqlc.narg(status)::text)
+    WHERE (sqlc.narg(statuses)::text[] IS NULL OR v.status = ANY(sqlc.narg(statuses)::text[]))
       AND (sqlc.narg(scan_id)::uuid IS NULL OR v.fingerprint IN (
           SELECT x.fingerprint FROM findings x WHERE x.project_id = sqlc.narg(project_id)::uuid AND x.scan_id = sqlc.narg(scan_id)::uuid))
       AND (NOT sqlc.arg(only_new)::bool OR v.first_scan_id = ANY(sqlc.arg(newest_scan_ids)::uuid[]))
@@ -170,7 +198,7 @@ WHERE (sqlc.arg(is_admin)::bool OR EXISTS (
 ORDER BY cwe;
 
 -- name: GetVulnerability :one
-SELECT v.id, v.status, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
+SELECT v.id, v.status, v.created_at, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
     v.fingerprint, sqlc.embed(f)
 FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END

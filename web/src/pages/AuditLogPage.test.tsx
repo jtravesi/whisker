@@ -53,6 +53,17 @@ describe("audit labels", () => {
     expect(actionLabel({ action: "project_deleted", details: {} })).toBe("Project deleted");
   });
 
+  it("labels triage events", () => {
+    const project = { id: "7a1c2b1e-0000-4000-8000-0000000000a1", name: "acme-webshop" };
+    const details = { from: "open", to: "accepted-risk", vulnerability_id: "x" };
+    expect(actionLabel({ action: "vulnerability_status_changed", details, project })).toBe(
+      "Finding status changed in acme-webshop: Open → Accepted risk",
+    );
+    expect(actionLabel({ action: "vulnerability_commented", details: {}, project })).toBe(
+      "Finding commented in acme-webshop",
+    );
+  });
+
   it("labels code upload events", () => {
     const project = { id: "7a1c2b1e-0000-4000-8000-0000000000a1", name: "acme-webshop" };
     expect(

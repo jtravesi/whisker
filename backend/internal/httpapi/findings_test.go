@@ -17,6 +17,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/findings"
 	"github.com/jtravesi/whisker/backend/internal/projects"
+	"github.com/jtravesi/whisker/backend/internal/triage"
 )
 
 // fakeFindings implements FindingService for HTTP tests and records the
@@ -26,6 +27,21 @@ type fakeFindings struct {
 	err     error
 	filter  findings.Filter
 	project *uuid.UUID // of ListAll
+}
+
+// fakeTriage records the last change.
+type fakeTriage struct {
+	mu     sync.Mutex
+	err    error
+	id     uuid.UUID
+	change triage.Change
+}
+
+func (f *fakeTriage) Save(_ context.Context, _ auth.Principal, _, id uuid.UUID, c triage.Change, _ auth.RequestMeta) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.id, f.change = id, c
+	return f.err
 }
 
 func cannedFinding(scanID uuid.UUID) findings.Finding {
@@ -72,6 +88,11 @@ func (f *fakeFindings) Get(_ context.Context, _ auth.Principal, _, _ uuid.UUID) 
 	v := cannedVulnerability(cannedFinding(uuid.New()))
 	return findings.Detail{
 		Vulnerability: v, Occurrences: []findings.Occurrence{{Scan: v.Last, Finding: v.Lead}}, OccurrencesTotal: 120,
+		StatusComment: &findings.Comment{Text: "<i>why</i>", User: findings.User{ID: uuid.New(), Username: "ana", DisplayName: "Ana"}, At: time.Now()},
+		History: []findings.HistoryEntry{
+			{Kind: "status", At: time.Now(), User: &findings.User{Username: "ana"}, From: new("open"), To: new("accepted-risk"), Comment: new("<i>why</i>")},
+			{Kind: "found", At: time.Now(), Scan: &v.First},
+		}, HistoryTotal: 102,
 	}, f.err
 }
 
@@ -123,7 +144,7 @@ func TestListVulnerabilities(t *testing.T) {
 		t.Errorf("filters: %d, %+v", rec.Code, w.ff.filter)
 	}
 	for _, query := range []string{
-		"?limit=101", "?limit=0", "?offset=-1", "?scan_id=1", "?q=" + strings.Repeat("a", 201), "?severity=info", "?cvss=0-10", "?status=confirmed",
+		"?limit=101", "?limit=0", "?offset=-1", "?scan_id=1", "?q=" + strings.Repeat("a", 201), "?severity=info", "?cvss=0-10", "?status=wontfix",
 		"?category=dast", "?tool=zap", "?cwe=0", "?cwe=x", "?cwe=2147483648", "?owasp=A11", "?new=maybe",
 	} {
 		if rec := serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
@@ -184,6 +205,62 @@ func TestGetVulnerability(t *testing.T) {
 		v.Advisories == nil || len(v.Advisories) != 0 || v.OccurrencesTotal != 120 || len(v.Occurrences) != 1 ||
 		v.Occurrences[0].Scan.Number != 5 || v.Occurrences[0].Tool != Opengrep || v.Occurrences[0].Location.File != "app/views.py" {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestVulnerabilityHistory(t *testing.T) {
+	w := newProjectWorld(t)
+	rec := serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"/"+uuid.NewString(), "", w.as("viewer")...)
+	var v VulnerabilityDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.HistoryTotal != 102 || len(v.History) != 2 || v.StatusComment == nil ||
+		v.StatusComment.Text != "<i>why</i>" || v.StatusComment.User.DisplayName != "Ana" || strings.Contains(rec.Body.String(), "<i>") {
+		t.Fatalf("%v %s", err, rec.Body)
+	}
+	if h := v.History[0]; h.Kind != "status" || h.User == nil || h.User.Username != "ana" || h.Scan != nil || *h.FromStatus != "open" || *h.ToStatus != "accepted-risk" || *h.Comment != "<i>why</i>" {
+		t.Errorf("status: %+v", h)
+	}
+	if h := v.History[1]; h.Kind != "found" || h.User != nil || h.Scan == nil || h.Scan.Number != 3 || h.FromStatus != nil || h.Comment != nil {
+		t.Errorf("found: %+v", h)
+	}
+}
+
+func TestTriageVulnerability(t *testing.T) {
+	w := newProjectWorld(t)
+	id := uuid.New()
+	path := w.vulnerabilitiesPath() + "/" + id.String() + "/triage"
+	rec := serve(w.h, http.MethodPost, path, `{"seen_status":"open","status":"false-positive","comment":"Test code"}`, w.as("analyst")...)
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if want := (triage.Change{Seen: "open", Status: "false-positive", Comment: "Test code"}); w.ft.change != want || w.ft.id != id {
+		t.Errorf("change %+v of %s", w.ft.change, w.ft.id)
+	}
+	for _, body := range []string{
+		``, `{}`, `{"status":"fixed"}`, `{"seen_status":"open"}`, `{"seen_status":"open","status":"active"}`, `{"seen_status":"open","status":"fixed","user":"x"}`,
+		`{"seen_status":"open","status":"fixed","comment":"` + strings.Repeat("a", 2001) + `"}`,
+	} {
+		if rec := serve(w.h, http.MethodPost, path, body, w.as("analyst")...); rec.Code != http.StatusBadRequest {
+			t.Errorf("%.60s: %d", body, rec.Code)
+		}
+	}
+	const valid = `{"seen_status":"open","status":"fixed"}`
+	for err, want := range map[error]struct {
+		status int
+		code   string
+	}{
+		triage.ErrStatusChanged: {409, "status_changed"}, projects.ErrArchived: {409, "archived"}, triage.ErrInvalid: {400, "invalid request"},
+		findings.ErrNotFound: {404, "not found"}, projects.ErrForbidden: {403, "forbidden"}, errors.New("db on fire"): {500, "internal error"},
+	} {
+		w.ft.err = err
+		if rec := serve(w.h, http.MethodPost, path, valid, w.as("analyst")...); rec.Code != want.status || errorCode(t, rec) != want.code {
+			t.Errorf("%v: %d %s", err, rec.Code, rec.Body)
+		}
+	}
+	if rec := serve(w.h, http.MethodPost, path, valid); rec.Code != http.StatusUnauthorized {
+		t.Errorf("without a session: %d", rec.Code)
+	}
+	if rec := serve(w.h, http.MethodPost, path, valid, withCookie("tok-analyst")); rec.Code != http.StatusForbidden {
+		t.Errorf("without a CSRF token: %d", rec.Code)
 	}
 }
 

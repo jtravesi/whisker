@@ -208,7 +208,7 @@ function NoScans({ canLaunch, base }: { canLaunch: boolean; base: string }) {
   );
 }
 
-/** Everything found so far is fixed (not drawn). */
+/** Nothing found so far is still to be solved (not drawn). */
 function NothingOpen() {
   return (
     <div className={p.empty}>
@@ -216,7 +216,7 @@ function NothingOpen() {
         <Icon name="check" size={20} />
       </span>
       <span className={p.emptyTitle}>No open findings</span>
-      <span className={p.emptyText}>Everything found in this project is fixed.</span>
+      <span className={p.emptyText}>Everything found in this project is fixed or dismissed.</span>
     </div>
   );
 }

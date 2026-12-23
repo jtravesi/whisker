@@ -619,7 +619,7 @@ export interface paths {
         };
         /**
          * List a project's vulnerabilities, most severe first
-         * @description The open ones or, with `scan_id`, every one that scan found, whatever its status, unless `status` says otherwise (F-011). A vulnerability must match every filter given. They compare what the vulnerability shows, with severity and score in the CVSS version the project displays. Ordered by the CVSS score in the version the project displays (F-002 setting), then by location. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
+         * @description The open and confirmed ones or, with `scan_id`, every one that scan found, whatever its status, unless `status` says otherwise (F-011). A vulnerability must match every filter given. They compare what the vulnerability shows, with severity and score in the CVSS version the project displays. Ordered by the CVSS score in the version the project displays (F-002 setting), then by location. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
          */
         get: operations["listVulnerabilities"];
         put?: never;
@@ -660,10 +660,33 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Get one vulnerability with its occurrences */
+        /** Get one vulnerability with its occurrences and history */
         get: operations["getVulnerability"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                vulnerabilityId: components["parameters"]["VulnerabilityId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the status of a vulnerability, comment on it, or both
+         * @description Any status can follow any other (F-012). With the status it already has, it only adds the comment, which is then required. The change is refused with `status_changed` when the status is no longer `seen_status`. Archived projects are read-only.
+         */
+        post: operations["triageVulnerability"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1158,10 +1181,37 @@ export interface components {
          */
         FindingCategory: "sast" | "sca" | "secrets";
         /**
-         * @description `fixed` is set when a newer scan no longer finds it. The statuses users set arrive with triage (F-012).
+         * @description Set by users (F-012). A newer scan that no longer finds an `open` or `confirmed` one sets `fixed`, and undoes it if it comes back (F-011).
          * @enum {string}
          */
-        VulnerabilityStatus: "open" | "fixed";
+        VulnerabilityStatus: "open" | "confirmed" | "false-positive" | "accepted-risk" | "fixed";
+        TriageRequest: {
+            seen_status: components["schemas"]["VulnerabilityStatus"];
+            status: components["schemas"]["VulnerabilityStatus"];
+            /** @description Plain text. It cannot be edited or deleted later. */
+            comment?: string;
+        };
+        /** @description The latest comment written since the vulnerability has its status. Reports include it. */
+        StatusComment: {
+            /** @description Plain text a user wrote, escaped when displayed (SEC-16) */
+            text: string;
+            user: components["schemas"]["MemberUser"];
+            /** Format: date-time */
+            at: string;
+        };
+        /** @description Something that happened to a vulnerability. `found`: `scan` found it first. `status`: it went from `from_status` to `to_status`, by `user` or because of `scan`, with an optional `comment` by the user. `comment`: `user` wrote it. */
+        HistoryEntry: {
+            /** @enum {string} */
+            kind: "found" | "status" | "comment";
+            /** Format: date-time */
+            at: string;
+            user?: components["schemas"]["MemberUser"];
+            scan?: components["schemas"]["ScanRef"];
+            from_status?: components["schemas"]["VulnerabilityStatus"];
+            to_status?: components["schemas"]["VulnerabilityStatus"];
+            /** @description Plain text a user wrote, escaped when displayed (SEC-16) */
+            comment?: string;
+        };
         ScanRef: {
             /** Format: uuid */
             id: string;
@@ -1253,6 +1303,11 @@ export interface components {
             occurrences: components["schemas"]["Occurrence"][];
             /** Format: int64 */
             occurrences_total: number;
+            status_comment?: components["schemas"]["StatusComment"];
+            /** @description What happened to it, newest first, at most 100 */
+            history: components["schemas"]["HistoryEntry"][];
+            /** Format: int64 */
+            history_total: number;
         };
         VulnerabilityList: {
             vulnerabilities: components["schemas"]["Vulnerability"][];
@@ -1310,8 +1365,11 @@ export interface components {
          * @enum {string}
          */
         CVSSRange: "9.0-10" | "7.0-8.9" | "4.0-6.9" | "0.1-3.9";
-        /** @enum {string} */
-        VulnerabilityStatusFilter: "open" | "fixed" | "all";
+        /**
+         * @description One status, `active` (open and confirmed) or `all`
+         * @enum {string}
+         */
+        VulnerabilityStatusFilter: "active" | "open" | "confirmed" | "false-positive" | "accepted-risk" | "fixed" | "all";
         /**
          * @description A category of the OWASP Top 10:2025
          * @enum {string}
@@ -1364,7 +1422,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `scan_finished`. */
+        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `scan_finished`, `status_changed`. */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -1433,7 +1491,7 @@ export interface components {
         VulnerabilityQuery: string;
         VulnerabilitySeverity: components["schemas"]["Severity"];
         VulnerabilityCVSS: components["schemas"]["CVSSRange"];
-        /** @description Without it, `open`, or `all` when `scan_id` is given */
+        /** @description Without it, `active`, or `all` when `scan_id` is given */
         VulnerabilityStatusFilter: components["schemas"]["VulnerabilityStatusFilter"];
         VulnerabilityCategory: components["schemas"]["FindingCategory"];
         VulnerabilityTool: components["schemas"]["ScanTool"];
@@ -2395,7 +2453,7 @@ export interface operations {
                 q?: components["parameters"]["VulnerabilityQuery"];
                 severity?: components["parameters"]["VulnerabilitySeverity"];
                 cvss?: components["parameters"]["VulnerabilityCVSS"];
-                /** @description Without it, `open`, or `all` when `scan_id` is given */
+                /** @description Without it, `active`, or `all` when `scan_id` is given */
                 status?: components["parameters"]["VulnerabilityStatusFilter"];
                 category?: components["parameters"]["VulnerabilityCategory"];
                 tool?: components["parameters"]["VulnerabilityTool"];
@@ -2441,7 +2499,7 @@ export interface operations {
                 q?: components["parameters"]["VulnerabilityQuery"];
                 severity?: components["parameters"]["VulnerabilitySeverity"];
                 cvss?: components["parameters"]["VulnerabilityCVSS"];
-                /** @description Without it, `open`, or `all` when `scan_id` is given */
+                /** @description Without it, `active`, or `all` when `scan_id` is given */
                 status?: components["parameters"]["VulnerabilityStatusFilter"];
                 category?: components["parameters"]["VulnerabilityCategory"];
                 tool?: components["parameters"]["VulnerabilityTool"];
@@ -2498,6 +2556,36 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    triageVulnerability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                vulnerabilityId: components["parameters"]["VulnerabilityId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TriageRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
 }

@@ -46,6 +46,9 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 		}
 		return c, nil
 	}
+	if err := q.LockToolVulnerabilities(ctx, sqlc.LockToolVulnerabilitiesParams{ProjectID: job.ProjectID, Tool: job.Tool}); err != nil {
+		return Changes{}, fmt.Errorf("lock vulnerabilities: %w", err)
+	}
 	c.Reopened, err = q.ReopenVulnerabilities(ctx, sqlc.ReopenVulnerabilitiesParams{
 		ProjectID: job.ProjectID, ScanID: job.ScanID, ScanJobID: job.ID, Now: now,
 	})
