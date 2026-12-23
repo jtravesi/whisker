@@ -1,16 +1,12 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router";
 
 import { Icon } from "../components/icons.tsx";
-import { Button, Chip, Notice, SrOnly } from "../components/ui.tsx";
+import { Button, Notice, SrOnly } from "../components/ui.tsx";
 import { useProjects, type Status } from "../features/projects/api.ts";
-import f from "../features/findings/findings.module.css";
-import { SeverityCounts } from "../features/findings/parts.tsx";
-import { formatDate, isArchived, type Project } from "../features/projects/format.ts";
 import { NewProjectForm } from "../features/projects/NewProjectForm.tsx";
-import { RoleChip, Select } from "../features/projects/parts.tsx";
+import { Select } from "../features/projects/parts.tsx";
+import { ProjectTable } from "../features/projects/ProjectTable.tsx";
 import p from "../features/projects/projects.module.css";
-import { MODE_LABELS } from "../features/scans/format.ts";
 import a from "../features/users/admin.module.css";
 import type { CurrentUser } from "../session/session.ts";
 
@@ -104,41 +100,7 @@ export function ProjectsPage({ me }: { me: CurrentUser }) {
       )}
       {!none && (
         <>
-          <div className={a.tableWrap}>
-            <table className={a.table} style={{ minWidth: 900 }}>
-              <thead>
-                <tr>
-                  <th scope="col" style={{ width: "32%" }}>
-                    Project
-                  </th>
-                  <th scope="col" style={{ width: "17%" }}>
-                    Last scan
-                  </th>
-                  <th scope="col" style={{ width: "25%" }}>
-                    Open findings
-                  </th>
-                  <th scope="col" style={{ width: "10%" }}>
-                    Members
-                  </th>
-                  <th scope="col" style={{ width: "16%" }}>
-                    Your role
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((pr) => (
-                  <ProjectRow key={pr.id} project={pr} />
-                ))}
-                {loaded && count === 0 && (
-                  <tr>
-                    <td colSpan={5} className={a.empty}>
-                      No projects match this search.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+          <ProjectTable projects={visible} noMatch={loaded && count === 0} />
           {loaded && (
             <p className={a.footer}>
               {count} {STATUS_WORD[status]}
@@ -149,46 +111,5 @@ export function ProjectsPage({ me }: { me: CurrentUser }) {
       )}
       {creating && <NewProjectForm me={me} onCancel={() => setCreating(false)} />}
     </>
-  );
-}
-
-function ProjectRow({ project: pr }: { project: Project }) {
-  return (
-    <tr>
-      <th scope="row" className={p.rowHead}>
-        <span className={p.projectCell}>
-          <span className={p.projectTitle}>
-            <Link to={`/projects/${pr.name}`} className={p.projectLink}>
-              {pr.name}
-            </Link>
-            {isArchived(pr) && <Chip tone="neutral">Archived</Chip>}
-          </span>
-          {pr.description && <span className={p.sub}>{pr.description}</span>}
-        </span>
-      </th>
-      <td>
-        {pr.last_scan ? (
-          <span className={f.lastScan}>
-            <span>{formatDate(pr.last_scan.created_at)}</span>
-            <span className={p.sub}>{MODE_LABELS[pr.last_scan.mode]}</span>
-          </span>
-        ) : (
-          <span className={p.muted}>No scans yet</span>
-        )}
-      </td>
-      <td>
-        {/* The newest finished scan's findings (F-002). */}
-        {pr.open_findings ? (
-          <SeverityCounts counts={pr.open_findings} />
-        ) : (
-          <span className={p.muted}>No findings</span>
-        )}
-      </td>
-      <td>{pr.member_count}</td>
-      <td>
-        <RoleChip role={pr.my_role} />
-        {pr.my_role === "admin" && <span className={p.notMember}>Not a member</span>}
-      </td>
-    </tr>
   );
 }

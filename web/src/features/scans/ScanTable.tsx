@@ -32,17 +32,20 @@ export interface ListedScan {
 export function ScanTable({
   rows,
   showProject = false,
+  inPanel = false,
   onCancel,
 }: {
   rows: ListedScan[];
   /** Adds the Project column. */
   showProject?: boolean;
+  /** Inside a panel, which leaves it less room (design: Dashboard). */
+  inPanel?: boolean;
   /** Adds an Actions column with Cancel scan. */
   onCancel?: ((scan: Scan) => void) | undefined;
 }) {
   return (
     <div className={a.tableWrap}>
-      <table className={cx(a.table, showProject && s.withProject)}>
+      <table className={cx(a.table, showProject && s.withProject, inPanel && s.inPanel)}>
         <thead>
           <tr>
             <th scope="col">Scan</th>

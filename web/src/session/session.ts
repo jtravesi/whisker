@@ -81,8 +81,7 @@ export function homeFor(user: CurrentUser | null | undefined): string {
   if (!user) return sessionExpired ? "/login?expired=1" : "/login";
   if (user.restrictions.includes("password_change")) return "/setup/password";
   if (user.restrictions.includes("mfa_enrollment")) return "/setup/mfa";
-  // The projects list is the home page until the Dashboard exists.
-  return "/projects";
+  return "/dashboard";
 }
 
 // The sign-in page keeps the username after a session expires (design:

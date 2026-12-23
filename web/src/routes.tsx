@@ -7,9 +7,11 @@ import { AccountPage } from "./pages/AccountPage.tsx";
 import { AllFindingsPage } from "./pages/AllFindingsPage.tsx";
 import { AllScansPage } from "./pages/AllScansPage.tsx";
 import { AuditLogPage } from "./pages/AuditLogPage.tsx";
+import { DashboardPage } from "./pages/DashboardPage.tsx";
 import { FindingDetailPage } from "./pages/FindingDetailPage.tsx";
 import { FindingsPage } from "./pages/FindingsPage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
+import { OverviewPage } from "./pages/OverviewPage.tsx";
 import { ProjectMembersPage } from "./pages/ProjectMembersPage.tsx";
 import { ProjectSettingsPage } from "./pages/ProjectSettingsPage.tsx";
 import { ProjectsPage } from "./pages/ProjectsPage.tsx";
@@ -62,6 +64,7 @@ export const routes: RouteObject[] = [
   {
     element: <Guard access="full" render={(u) => <AppShell user={u} />} />,
     children: [
+      { path: "/dashboard", element: <Guard access="full" render={() => <DashboardPage />} /> },
       {
         path: "/projects",
         element: <Guard access="full" render={(u) => <ProjectsPage me={u} />} />,
@@ -73,6 +76,7 @@ export const routes: RouteObject[] = [
         element: <Guard access="full" render={(u) => <ProjectLayout me={u} />} />,
         children: [
           { index: true, element: <Navigate to="findings" replace /> },
+          { path: "overview", element: <OverviewPage /> },
           // ?scan=<id> picks the scan; the newest finished one by default.
           { path: "findings", element: <FindingsPage /> },
           { path: "findings/:findingId", element: <FindingDetailPage /> },

@@ -77,7 +77,7 @@ describe("ProjectMembersPage", () => {
       within(tabs)
         .getAllByRole("link")
         .map((l) => l.textContent),
-    ).toEqual(["Findings", "Scans", "Members", "Settings"]);
+    ).toEqual(["Overview", "Findings", "Scans", "Members", "Settings"]);
     const c = await rowOf("Chris Park");
     expect(c.getByText("Disabled")).toBeTruthy();
     expect(c.getByText("cpark")).toBeTruthy();

@@ -12,9 +12,18 @@ export type Status = "active" | "archived" | "all";
 /** Prefix of every project query: invalidating it refreshes them all. */
 export const PROJECTS_KEY = ["projects"] as const;
 
-export function useProjects(status: Status) {
+/** The scans a screen lists next to figures that depend on them. */
+export interface Watch {
+  /** Changes when they do: read again. */
+  progress: string;
+  /** How often to read again meanwhile, while one is queued or running. */
+  poll: number | false;
+}
+
+/** With watch, it keeps up with the scans. */
+export function useProjects(status: Status, watch?: Watch) {
   return useQuery({
-    queryKey: [...PROJECTS_KEY, "list", status],
+    queryKey: [...PROJECTS_KEY, "list", status, ...(watch ? [watch.progress] : [])],
     queryFn: async (): Promise<Project[]> => {
       const { data, response } = await api.GET("/api/v1/projects", {
         params: { query: { status } },
@@ -23,6 +32,7 @@ export function useProjects(status: Status) {
       return data.projects;
     },
     placeholderData: keepPreviousData,
+    refetchInterval: watch?.poll ?? false,
   });
 }
 

@@ -113,6 +113,7 @@
   }
 }
 .summaryCard {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -146,6 +147,15 @@
   margin: 0;
   font-size: 24px;
   font-weight: 700;
+}
+.summaryLink {
+  color: inherit;
+}
+/* The whole card is the link. */
+.summaryLink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 .filters {
   display: flex;

@@ -94,8 +94,8 @@ Tokens: no new colour roles.
 - Severity counts in the projects table show a letter and the count (C 3, H 11…) with an accessible label, so severity is not conveyed by colour alone. This replaces the colour-only boxes of iteration 1.
 
 Implementation notes for iteration 1c:
-- The project page shows only the tabs whose features exist. Since 0.1's findings screens these are **Findings** (the landing tab), **Scans**, **Members** and **Settings**; Generate report arrives with its feature.
-- The projects list is the home page after sign-in, for every role, until the Dashboard exists. Its footer reads "N active projects" (or archived, or all), without "Click a project name to open its Findings."
+- The project page shows only the tabs whose features exist. Since 0.2 these are **Overview**, **Findings** (the landing tab), **Scans**, **Members** and **Settings**; Generate report arrives with its feature.
+- The Dashboard is the home page after sign-in, for every role (since 0.2; before it, the projects list). The projects list's footer reads "N active projects" (or archived, or all), without "Click a project name to open its Findings."
 - An archived project's Settings tab shows the read-only values to Managers and admins too, above the danger zone (Restore, Delete): the API refuses edits to archived projects.
 - "Created … by" shows the creator's username: the API returns a user reference without the display name.
 - The Audit log has no project column, so project events name the project in the Action column, following the "Role changed: User → Admin" pattern: "Project created: acme-webshop", "Member added to acme-webshop as Viewer", "Member role changed in acme-webshop: Analyst → Manager". A deleted project keeps the name it had when the event happened.
@@ -256,6 +256,15 @@ Implementation notes for the 0.2 scans screens: the global Scans page and the fi
 - "Launched by" lists usernames, like the column, without the display names drawn.
 - As in Findings, the Project filter lists archived projects last, as "a-old (archived)", and their scans show only when chosen. Changing the project clears "Launched by".
 - States that are not drawn: with no scans in any project it says "Scans are launched from a project. Those of all your projects appear here."; a project in the URL that does not exist, or is not visible, says so; someone from a link who launched none of the scans is "Unknown user".
+
+Implementation notes for the 0.2 Dashboard and Overview (F-011):
+- **Approved difference from the design**: every count is a link to the list of what it counts, which is not drawn. They look as designed, underlined on hover and with the usual focus ring; a whole severity card or bar can be clicked.
+- "Open by scan mode", tagged 0.3, waits for that version: its place is empty. So is Generate report (0.8).
+- "Open by tool" has a bar for each part of Trivy, dependencies and secrets, because each opens its own list; the design has one. Its column of names is 150px wide to fit them.
+- Bars are scaled to the highest count of their chart. Statuses use the text colour of their chip, the others the accent.
+- Recent scans has less room than the Scans page, so its cells have less padding in windows up to 1400px. Under 1100px the charts are in one column.
+- "Nothing to show yet" has no charts nor projects; Recent scans is under it if one is queued or running.
+- States that are not drawn: a chart without bars says "Nothing open", or "None of the open ones has a category" when vulnerabilities are open but none has an OWASP category; what cannot be loaded says so in its place.
 
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.

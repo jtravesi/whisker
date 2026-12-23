@@ -32,7 +32,7 @@ export function useProjectContext(): ProjectContext {
 }
 
 type Page =
-  | { kind: "tab"; tab: "Findings" | "Scans" | "Members" | "Settings" }
+  | { kind: "tab"; tab: "Overview" | "Findings" | "Scans" | "Members" | "Settings" }
   | { kind: "newScan" }
   | { kind: "scan"; scanId: string }
   | { kind: "finding"; findingId: string };
@@ -41,6 +41,7 @@ type Page =
 function usePage(): Page {
   const finding = useMatch("/projects/:name/findings/:findingId");
   const scan = useMatch("/projects/:name/scans/:scanId");
+  const overview = useMatch("/projects/:name/overview");
   const scans = useMatch("/projects/:name/scans");
   const members = useMatch("/projects/:name/members");
   const settings = useMatch("/projects/:name/settings");
@@ -49,6 +50,7 @@ function usePage(): Page {
   if (findingId) return { kind: "finding", findingId };
   if (scanId === "new") return { kind: "newScan" };
   if (scanId) return { kind: "scan", scanId };
+  if (overview) return { kind: "tab", tab: "Overview" };
   if (scans) return { kind: "tab", tab: "Scans" };
   if (members) return { kind: "tab", tab: "Members" };
   if (settings) return { kind: "tab", tab: "Settings" };
@@ -56,7 +58,7 @@ function usePage(): Page {
 }
 
 /**
- * Project page (designs: ProjectPage, Findings, FindingDetail, Scans,
+ * Project page (designs: ProjectPage, Dashboard, Findings, FindingDetail, Scans,
  * ScanNew, ScanDetail): breadcrumb, header with the caller's role and New
  * scan, the section tabs, and the archived notice on every page. New scan,
  * a scan's detail and a finding's detail have no tabs. Findings is the
@@ -115,6 +117,9 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
       </div>
       {page.kind === "tab" && (
         <nav className={a.tabs} aria-label="Project sections">
+          <NavLink to={`${base}/overview`} className={tabClass}>
+            Overview
+          </NavLink>
           <NavLink to={`${base}/findings`} end className={tabClass}>
             Findings
           </NavLink>

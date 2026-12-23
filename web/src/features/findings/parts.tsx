@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 
 import { Icon } from "../../components/icons.tsx";
 import { cx, Notice, SrOnly } from "../../components/ui.tsx";
@@ -108,14 +109,35 @@ const CARD_CLASS: Record<Severity, string | undefined> = {
   none: s.cardNone,
 };
 
-/** How many vulnerabilities each severity has (design: Findings, severity summary). */
-export function SeveritySummary({ counts }: { counts: Counts }) {
+/** How many vulnerabilities each severity has (designs: Findings, Dashboard). */
+export function SeveritySummary({
+  counts,
+  label = "Vulnerabilities by severity",
+  to,
+}: {
+  counts: Counts;
+  label?: string;
+  /** Makes each card a link to the list of what it counts. */
+  to?: (severity: Severity) => string;
+}) {
   return (
-    <dl className={s.summary} aria-label="Vulnerabilities by severity">
+    <dl className={s.summary} aria-label={label}>
       {(Object.keys(SEVERITY_LABELS) as Severity[]).map((key) => (
         <div key={key} className={cx(s.summaryCard, CARD_CLASS[key])}>
           <dt className={s.summaryLabel}>{SEVERITY_LABELS[key]}</dt>
-          <dd className={s.summaryCount}>{formatCount(counts[key])}</dd>
+          <dd className={s.summaryCount}>
+            {to ? (
+              <Link
+                to={to(key)}
+                className={s.summaryLink}
+                aria-label={`${SEVERITY_LABELS[key]}: ${formatCount(counts[key])}`}
+              >
+                {formatCount(counts[key])}
+              </Link>
+            ) : (
+              formatCount(counts[key])
+            )}
+          </dd>
         </div>
       ))}
     </dl>
