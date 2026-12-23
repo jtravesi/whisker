@@ -1,6 +1,6 @@
 # Specifications
 
-Status: Draft for review. Features are referenced by ID (`F-xxx`) from `roadmap.md`, issues and PRs.
+Features are referenced by ID (`F-xxx`) from `roadmap.md`, issues and PRs.
 
 ## 1. Purpose
 An open source **aggregator of security tools** for web applications. It runs SAST (code, dependencies, secrets) and DAST (black, gray and white box), unifies all findings in one web dashboard, and supports triage and reporting. Findings are mapped to CWE and OWASP Top 10:2025 and scored with CVSS.
@@ -566,6 +566,11 @@ An adjustment belongs to a vulnerability (F-011), like its status and its report
 
 ### F-016 Web UI
 - Designed with Claude Design, implemented from the handoff in `docs/ui/`.
+
+#### Acceptance criteria (0.2): version
+- The sidebar shows the version of whisker next to its name, in small, muted text: "v0.2.0". It is part of every page of the app for a signed-in user. The sign-in and account setup pages do not show it.
+- It is the version that was built: it is set in one place in the repo and needs no configuration when deploying.
+- A build of `main` between releases shows the next version with `-dev`, such as "v0.3.0-dev", so that it is not taken for a release.
 
 ## 5. Non-functional requirements
 - No external integrations or notifications in 1.0 (no webhooks, email, Jira). Scan status is visible only in the web UI.

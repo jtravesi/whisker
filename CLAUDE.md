@@ -9,10 +9,10 @@ Guidance for Claude Code in this repository. Read it at the start of every sessi
 | File | Contents |
 |---|---|
 | `docs/specs.md` | What the tool does: features with IDs (`F-xxx`), requirements, acceptance criteria |
-| `docs/architecture.md` | How it is built: components, data model, Docker deployment (diagram in `docs/architecture.svg`) |
+| `docs/architecture.md` | How it is built: components, data model, Docker deployment, decisions (diagram in `docs/architecture.svg`) |
 | `docs/api/openapi.yaml` | API contract (spec-first). Change it first, then regenerate code with oapi-codegen |
 | `docs/security.md` | Security requirements for the tool itself and for its scanning behaviour |
-| `docs/roadmap.md` | Versions from 0.1 to 1.0, what goes in each, open questions |
+| `docs/roadmap.md` | Versions from 0.1 to 1.0, what goes in each |
 | `docs/ui/` | Design handoff from Claude Design. Each version adds its screens here before they are implemented |
 | `docs/brand/` | Logo, wordmark, app icon and favicon (SVG). Use as-is |
 

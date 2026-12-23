@@ -1,6 +1,6 @@
 # rules
 
-Opengrep rule packs maintained by the project (MIT): `generic/` for rules that apply across stacks, then one folder per stack. Third-party rule sets are not vendored (roadmap decision A-04). The rules are baked into the Opengrep image, so the rules version follows the whisker version.
+Opengrep rule packs maintained by the project (MIT): `generic/` for rules that apply across stacks, then one folder per stack. Third-party rule sets are not vendored (decision A-04 in `docs/architecture.md`). The rules are baked into the Opengrep image, so the rules version follows the whisker version.
 
 ## A rule
 
