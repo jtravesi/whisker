@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { vulnerability } from "../../test/findings.ts";
 import {
   formatScore,
+  formatWhen,
   linesText,
   locationText,
   owaspShort,
@@ -28,6 +29,16 @@ describe("finding formatting", () => {
     ]);
     expect(formatScore(9)).toBe("9.0");
     expect(formatScore(9.3)).toBe("9.3");
+  });
+
+  it("says when with the time only for today and yesterday", () => {
+    const now = new Date(2027, 2, 1, 0, 30);
+    const when = (...at: [number, number, number, number, number]) =>
+      formatWhen(new Date(...at).toISOString(), now);
+    expect(when(2027, 2, 1, 0, 5)).toBe("Today, 00:05");
+    expect(when(2027, 1, 28, 23, 59)).toBe("Yesterday, 23:59");
+    expect(when(2027, 1, 27, 23, 59)).toBe("27 Feb 2027");
+    expect(when(2026, 2, 1, 0, 5)).toBe("01 Mar 2026");
   });
 
   it("picks the project's CVSS version and keeps the other", () => {

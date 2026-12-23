@@ -27,18 +27,20 @@ import {
   SeverityChip,
   StatusChip,
 } from "../features/findings/parts.tsx";
-import type { Project } from "../features/projects/format.ts";
+import { History, TriagePanel } from "../features/findings/triage.tsx";
+import { canAnalyse, isArchived, type Project } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import { formatCount, TOOLS } from "../features/scans/format.ts";
 import a from "../features/users/admin.module.css";
 
 /**
  * Finding detail (design: FindingDetail): one vulnerability with its header,
- * CVSS, CWE and OWASP, location, occurrences and description, read-only. Everything shown comes
- * from the tool or the scanned code and is rendered as text (SEC-16).
+ * CVSS, CWE and OWASP, location, occurrences, description, triage and
+ * history. What comes from the tool, the scanned code or people's comments is
+ * rendered as text (SEC-16).
  */
 export function FindingDetailPage() {
-  const { project } = useProjectContext();
+  const { project, me } = useProjectContext();
   const { findingId = "" } = useParams();
   const finding = useVulnerability(project.id, findingId);
   const from = useLocation().state as Partial<FromList> | null;
@@ -110,14 +112,26 @@ export function FindingDetailPage() {
         </section>
       </div>
       <LocationSection vulnerability={f} project={project} />
-      <Occurrences vulnerability={f} base={base} />
-      <section className={s.section} aria-labelledby="finding-description">
-        <h3 id="finding-description" className={s.sectionTitle}>
-          Description
-        </h3>
-        <p className={s.description}>{f.description}</p>
-        <span className={s.descriptionNote}>Text from the tool, shown as plain text.</span>
-      </section>
+      <div className={s.columns}>
+        <div className={s.column}>
+          <Occurrences vulnerability={f} base={base} />
+          <section className={s.section} aria-labelledby="finding-description">
+            <h3 id="finding-description" className={s.sectionTitle}>
+              Description
+            </h3>
+            <p className={s.description}>{f.description}</p>
+            <span className={s.descriptionNote}>Text from the tool, shown as plain text.</span>
+          </section>
+          <History vulnerability={f} />
+        </div>
+        <div className={s.column}>
+          <TriagePanel
+            projectId={project.id}
+            vulnerability={f}
+            canTriage={canAnalyse(project, me) && !isArchived(project)}
+          />
+        </div>
+      </div>
     </>
   );
 }

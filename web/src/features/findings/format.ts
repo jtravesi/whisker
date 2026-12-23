@@ -5,10 +5,12 @@
 
 import type { components } from "../../api/schema.gen.ts";
 import type { CvssVersion, Project } from "../projects/format.ts";
+import { formatDate } from "../projects/format.ts";
 import { TOOLS } from "../scans/format.ts";
 
 export type Vulnerability = components["schemas"]["Vulnerability"];
 export type VulnerabilityDetail = components["schemas"]["VulnerabilityDetail"];
+export type HistoryEntry = components["schemas"]["HistoryEntry"];
 export type VulnerabilityStatus = components["schemas"]["VulnerabilityStatus"];
 export type Advisory = components["schemas"]["Advisory"];
 export type SeverityCounts = components["schemas"]["SeverityCounts"];
@@ -55,6 +57,20 @@ export const STATUS_LABELS: Record<VulnerabilityStatus, string> = {
   "accepted-risk": "Accepted risk",
   fixed: "Fixed",
 };
+
+/** The API's limit for a comment, and when its counter shows. */
+export const COMMENT_MAX = 2000;
+export const COMMENT_COUNTER_FROM = 1800;
+
+/** "Today, 09:40", "Yesterday, 18:02" or "18 Mar 2027", local time (design: FindingDetail). */
+export function formatWhen(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const time = [d.getHours(), d.getMinutes()].map((x) => String(x).padStart(2, "0")).join(":");
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return `Today, ${time}`;
+  if (d.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`;
+  return formatDate(iso);
+}
 
 /** The Status filter; active is what is still to be solved. */
 export const STATUS_FILTER_LABELS: Record<

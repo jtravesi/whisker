@@ -13,6 +13,7 @@ test.describe.configure({ mode: "serial", timeout: 300_000 });
 watchCsp();
 
 let sara: Page;
+let vera: Page;
 
 /**
  * A minimal ustar archive, gzipped: regular files only. Built here so no
@@ -85,6 +86,8 @@ test.beforeAll(async ({ browser }) => {
   await expect(adminPage).toHaveURL(/\/projects$/);
   sara = await newPage(browser);
   await firstSignIn(sara, "sara", await createUser(adminPage, "sara", "Sara Molina"));
+  vera = await newPage(browser);
+  await firstSignIn(vera, "vera", await createUser(adminPage, "vera", "Vera Soto"));
   await adminPage.context().close();
 });
 
@@ -272,6 +275,54 @@ test("dependency and secret findings show their own location", async () => {
   await expect(sara.getByRole("table")).toBeVisible();
 });
 
+test("a Manager triages a finding, and a Viewer only reads it", async () => {
+  await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
+  const form = sara.getByRole("form", { name: "Triage" });
+  const history = sara.getByRole("region", { name: "History" }).getByRole("listitem");
+  await expect(form.getByRole("radio", { name: "Open" })).toBeChecked();
+  await expect(history).toHaveText([/whisker found in scan #1/]);
+  await form.getByRole("radio", { name: "Accepted risk" }).check();
+  await form.getByRole("textbox").fill("Only <b>admins</b> reach it.");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(history).toHaveText([
+    /Sara Molina changed status Open → Accepted risk.*“Only <b>admins<\/b> reach it\.”/,
+    /whisker found in scan #1/,
+  ]);
+  await expect(form.getByRole("textbox")).toHaveValue("");
+
+  // It is no longer among what is to be solved, until it is confirmed.
+  await sara.getByRole("link", { name: "← Back to findings" }).click();
+  await expect(
+    sara.getByText(/^Showing 1–3 of 3 vulnerabilities · Open \+ Confirmed/),
+  ).toBeVisible();
+  await sara.getByRole("combobox", { name: "Status" }).selectOption("Accepted risk");
+  await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
+  await form.getByRole("radio", { name: "Confirmed" }).check();
+  await form.getByRole("textbox").fill("Reproduced. Fix planned for release 2.3.");
+  await shot(sara, "finding-triage-light");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(history).toHaveCount(3);
+  await shot(sara, "finding-triaged-light");
+  const url = sara.url();
+
+  await sara.goto("/projects/scan-demo/members");
+  await sara.getByRole("combobox", { name: "User" }).fill("vera");
+  await sara.getByRole("listbox").getByText("Vera Soto").click();
+  await sara.getByLabel("Role", { exact: true }).selectOption("viewer");
+  await sara.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(sara.getByRole("row").filter({ hasText: "Vera Soto" })).toContainText("Viewer");
+
+  await vera.goto(url);
+  const panel = vera.getByRole("region", { name: "Triage" });
+  await expect(panel.getByText("Confirmed")).toBeVisible();
+  await expect(panel.getByText("“Reproduced. Fix planned for release 2.3.”")).toBeVisible();
+  await expect(panel.getByText(/^Sara Molina · Today, /)).toBeVisible();
+  await expect(vera.getByRole("radio")).toHaveCount(0);
+  await expect(vera.getByRole("button", { name: "Save" })).toHaveCount(0);
+  await shot(vera, "finding-triage-viewer");
+  await sara.goto("/projects/scan-demo/findings");
+});
+
 test("a second scan marks what is new and what was fixed", async () => {
   await sara.getByRole("button", { name: "New scan" }).click();
   await sara.getByLabel("Source archive").setInputFiles({
@@ -299,6 +350,8 @@ test("a second scan marks what is new and what was fixed", async () => {
   // The command moved within its file: it is still the same one.
   await row("src/files.js:5").getByRole("link").click();
   await expect(sara.getByText("First seen in scan #1 · last seen in scan #2")).toBeVisible();
+  // What was decided stays.
+  await expect(sara.getByRole("radio", { name: "Confirmed" })).toBeChecked();
   const cells = sara.getByRole("region", { name: "Occurrences · 2" }).getByRole("cell");
   await expect(cells).toHaveText([
     ...["Opengrep", "#2", "shop-1.1/src/files.js:5", ""],
@@ -320,7 +373,10 @@ test("a second scan marks what is new and what was fixed", async () => {
   await row("src/calc.js:2").getByRole("link").click();
   // The list's Status filter says "Fixed" too: wait for the finding's page.
   await expect(sara.getByRole("region", { name: "Occurrences · 1" })).toBeVisible();
-  await expect(sara.getByText("Fixed", { exact: true })).toBeVisible();
+  await expect(sara.getByRole("radio", { name: "Fixed" })).toBeChecked();
+  await expect(
+    sara.getByText("whisker changed status Open → Fixed in scan #2", { exact: true }),
+  ).toBeVisible();
   await shot(sara, "finding-fixed");
   await sara.getByRole("link", { name: "← Back to findings" }).click();
   await expect(sara).toHaveURL(/\/findings\?scan=[0-9a-f-]{36}$/);

@@ -217,6 +217,13 @@ Implementation notes for the 0.2 triage screens, first part: statuses (F-012). T
 - With nothing open or confirmed, the project's empty state says "No open findings. Everything found in this project is fixed or dismissed." (not drawn).
 - The audit log says "Finding status changed in acme-webshop: Open → Confirmed" and "Finding commented in acme-webshop" (not drawn).
 
+Implementation notes for the 0.2 triage screens, second part: the finding's page (F-012):
+- The Triage and History panels are as designed, in two columns with Occurrences and Description; under 900 px they stack. The Score and Verification panels arrive with their features (F-013 and 0.6). Report texts is still the read-only Description.
+- The comment box starts empty: each comment is a new one, and the earlier ones are in History. Its counter shows from 1,800 characters (not drawn).
+- States that are not drawn: saving without a change says "Choose another status or write a comment."; when the status changes while the page is open, a warning names the new one, the form selects it and the written comment stays; an error keeps everything as it was; without an answer from the server, it asks to check the history before saving again; someone who can no longer triage sees the read-only panel with the comment they were writing.
+- History names the scan that changed a status: "whisker changed status Open → Fixed in scan #21". Times are "Today, 09:40", "Yesterday, 18:02" or the date. Over 100 entries it shows the newest 100 and says so.
+- The read-only panel leaves out the comment when the current status has none.
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.

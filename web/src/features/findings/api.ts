@@ -2,10 +2,11 @@
 // a tool of a scan finishes, so these queries do not poll: a project's list
 // is keyed by the progress of its scans. The API is the authority on access (SEC-30/31).
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client.ts";
 import type { components } from "../../api/schema.gen.ts";
+import { PROJECTS_KEY } from "../projects/api.ts";
 import type { Filters } from "./filters.ts";
 import { PAGE_SIZE, type VulnerabilityDetail } from "./format.ts";
 
@@ -85,10 +86,13 @@ export function useAllVulnerabilities(
   });
 }
 
+const vulnerabilityKey = (projectId: string, id: string) =>
+  [...FINDINGS_KEY, projectId, "vulnerability", id] as const;
+
 /** A vulnerability of the project, or null when it does not exist (or is not visible). */
 export function useVulnerability(projectId: string, vulnerabilityId: string) {
   return useQuery({
-    queryKey: [...FINDINGS_KEY, projectId, "vulnerability", vulnerabilityId],
+    queryKey: vulnerabilityKey(projectId, vulnerabilityId),
     queryFn: async (): Promise<VulnerabilityDetail | null> => {
       const { data, response } = await api.GET(
         "/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}",
@@ -100,4 +104,53 @@ export function useVulnerability(projectId: string, vulnerabilityId: string) {
       return data;
     },
   });
+}
+
+/**
+ * Saves a triage change (F-012) and then reads again what it shows in: the
+ * vulnerability, the lists and the projects' counts. That happens whatever the
+ * answer, because a refusal means that the page is out of date.
+ * - unknown: no answer, or a server error: it may have been saved.
+ * - changed: refused, the status was no longer the one seen.
+ * - stale: saved, but the vulnerability could not be read again.
+ */
+export function useTriage(projectId: string, vulnerabilityId: string) {
+  const qc = useQueryClient();
+  return async (
+    body: components["schemas"]["TriageRequest"],
+  ): Promise<"saved" | "stale" | "changed" | "failed" | "unknown"> => {
+    const refresh = () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: FINDINGS_KEY }),
+        qc.invalidateQueries({ queryKey: PROJECTS_KEY }),
+      ]);
+    let status = 0;
+    let code: string | undefined;
+    try {
+      const { response, error } = await api.POST(
+        "/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/triage",
+        { params: { path: { projectId, vulnerabilityId } }, body },
+      );
+      status = response.status;
+      code = error?.error;
+    } catch {
+      // No answer: handled below.
+    }
+    if (status === 0 || status >= 500) {
+      // Not awaited: without a connection it would not end.
+      void refresh();
+      return "unknown";
+    }
+    await refresh();
+    const read = qc.getQueryState<VulnerabilityDetail | null>(
+      vulnerabilityKey(projectId, vulnerabilityId),
+    );
+    if (status < 300) return read?.status === "error" ? "stale" : "saved";
+    // Without the new status there is nothing to show: it is a failure.
+    return code === "status_changed" &&
+      read?.status === "success" &&
+      read.data?.status !== body.seen_status
+      ? "changed"
+      : "failed";
+  };
 }
