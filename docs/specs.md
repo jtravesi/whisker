@@ -397,6 +397,51 @@ They work on vulnerabilities, in a project's Findings tab and on a new **Finding
 
 **Out of scope for this item:** several projects, scans or CVSS ranges at once, excluding a value, saved filters, sorting by other columns, export (reports, 0.8), filters by verification (0.6), and the dashboard and global Scans page (last 0.2 item).
 
+#### Acceptance criteria (0.2): dashboard and scan history
+Three screens: the **Dashboard** in the sidebar, for every project the caller can see; the **Overview** tab of a project, first in the tabs, with the same figures for that project; and the **Scans** page in the sidebar, with the scans of all those projects.
+
+**What they cover**
+- The Dashboard and the Scans page cover the projects the caller is a member of, or every project for an admin. Archived projects are left out. The Scans page shows one when its Project filter names it, and an archived project keeps its Overview.
+- The Dashboard is the home page after sign-in, for every role. A project still opens on its Findings tab.
+
+**Figures**
+- They count vulnerabilities, not findings, as they are now. **Open** here means `open` and `confirmed`, as in the projects list.
+
+| Block | Counts |
+|---|---|
+| Open vulnerabilities by severity | open ones of each severity, None included |
+| Open vulnerabilities by OWASP Top 10:2025 | open ones of each category, highest count first, only categories that have any |
+| Open by tool | open ones each tool found, highest count first, only tools that have any |
+| By triage status | all vulnerabilities in each status, the five statuses always shown |
+
+- Each vulnerability is rated in its own project's CVSS version, with its adjusted score if it has one (F-013).
+- A vulnerability without an OWASP category counts in the other blocks but not in the OWASP one.
+- Every count is a link to the Findings page, or to the project's Findings tab from Overview, with the filter that lists exactly those vulnerabilities. The list always has as many as the count said, unless the data changed in between.
+- Bars are never the only way to read a figure: each has its name and its number as text.
+
+**Recent scans and projects**
+- Recent scans lists the 5 newest scans, whatever their status, with the columns of the Scans page. Overview leaves out the Project column. "All scans" opens the Scans page, or the project's Scans tab.
+- The Dashboard also lists the 5 projects with the newest scans, with the columns of the projects list: last scan, open findings, members and the caller's role. Projects without scans come last, by name. "All projects" opens the projects list.
+
+**Scans page and filters**
+- The Scans page lists scans newest first, 50 per page, with the project of each one. Scans are launched from a project, so it has no New scan button.
+- Filters: Status and Launched by, on the Scans page and in a project's Scans tab, and Project on the Scans page. Status takes one or more values, the others take one. A scan must match every filter.
+- Launched by offers only people who launched a scan the caller can see there.
+- As in the findings lists, the URL keeps the filters and the page, a value that is not valid is ignored, changing a filter goes back to the first page, and a list with no match offers to clear the filters.
+
+**States**
+- While no scan of the projects covered has finished, the Dashboard and Overview show "Nothing to show yet" instead of the blocks. If a scan is queued or running, Recent scans is still shown.
+- A project with finished scans and no vulnerabilities shows its counts at zero.
+- While a scan listed is queued or running, the screens refresh on their own, like a project's Scans tab.
+
+**API**
+- Get the figures of all visible projects or of one project, and list the scans of all visible projects. The list of a project's scans takes the new filters. All are for `viewer` and above.
+- Access is applied in the query itself: figures, totals and the people offered in Launched by never include a project the caller cannot see (SEC-30, SEC-31). A project the caller cannot see answers 404, the same as one that does not exist. Invalid filters are refused with 400.
+- Authorisation tests cover each role, non-members, admins and other projects' IDs (SEC-32).
+- The figures of 20,000 vulnerabilities are returned in under a second.
+
+**Out of scope for this item:** figures and filters by scan mode (0.3, when there is more than one mode), trends over time, choosing dates, comparing scans, customising the dashboard, exporting it (reports, 0.8).
+
 ### F-012 Triage
 - Statuses: `open`, `confirmed`, `false-positive`, `accepted-risk`, `fixed`.
 - Users with triage permission change the status and add comments; CVSS can be adjusted with a mandatory justification.
