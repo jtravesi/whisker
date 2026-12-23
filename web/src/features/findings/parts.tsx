@@ -75,6 +75,16 @@ export function EstimatedTag({ score }: { score: ShownScore }) {
   );
 }
 
+/** "adj." next to a score someone changed (design: Findings, CVSS column). */
+export function AdjustedTag({ score }: { score: ShownScore }) {
+  if (!score.adjusted) return null;
+  return (
+    <span className={s.adjusted} title="Adjusted by an analyst, original kept">
+      adj.
+    </span>
+  );
+}
+
 /** C/H/M/L counts of the projects list; zeros are shown (design: ProjectsStates). */
 export function SeverityCounts({ counts }: { counts: OpenFindings }) {
   return (

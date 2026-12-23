@@ -123,7 +123,7 @@ function useChange(projectId: string, vulnerabilityId: string) {
   const qc = useQueryClient();
   return async (
     call: () => Promise<{ response: Response; error?: components["schemas"]["Error"] }>,
-    conflict: string,
+    conflicts: string[],
     changed: (now: VulnerabilityDetail) => boolean,
   ): Promise<Saved> => {
     const refresh = () =>
@@ -151,7 +151,11 @@ function useChange(projectId: string, vulnerabilityId: string) {
     );
     if (status < 300) return read?.status === "error" ? "stale" : "saved";
     // Without what it is now there is nothing to show: it is a failure.
-    return code === conflict && read?.status === "success" && read.data && changed(read.data)
+    return code &&
+      conflicts.includes(code) &&
+      read?.status === "success" &&
+      read.data &&
+      changed(read.data)
       ? "changed"
       : "failed";
   };
@@ -167,7 +171,7 @@ export function useTriage(projectId: string, vulnerabilityId: string) {
           params: { path: { projectId, vulnerabilityId } },
           body,
         }),
-      "status_changed",
+      ["status_changed"],
       (now) => now.status !== body.seen_status,
     );
 }
@@ -189,7 +193,7 @@ export function useSaveTexts(projectId: string, vulnerabilityId: string) {
           params: { path: { projectId, vulnerabilityId } },
           body: { version, texts },
         }),
-      "texts_changed",
+      ["texts_changed"],
       (now) => {
         read = now.texts.version;
         return read !== version;
@@ -197,4 +201,35 @@ export function useSaveTexts(projectId: string, vulnerabilityId: string) {
     );
     return { result, version: read };
   };
+}
+
+/** Adjusts the vector of one CVSS version, or restores the original with null (F-013). */
+export function useAdjustScore(projectId: string, vulnerabilityId: string) {
+  const save = useChange(projectId, vulnerabilityId);
+  return (body: components["schemas"]["AdjustScoreRequest"]) =>
+    save(
+      () =>
+        api.POST("/api/v1/projects/{projectId}/vulnerabilities/{vulnerabilityId}/score", {
+          params: { path: { projectId, vulnerabilityId } },
+          body,
+        }),
+      ["vector_changed", "cvss_version_changed"],
+      () => true,
+    );
+}
+
+/** The score of a vector, or of none. Each vector has its own answer, so a late one never shows for another. */
+export function useVectorScore(vector: string | null) {
+  return useQuery({
+    queryKey: ["cvss", vector],
+    queryFn: async () => {
+      const { data, response } = await api.GET("/api/v1/cvss", {
+        params: { query: { vector: vector ?? "" } },
+      });
+      if (!data) throw new Error(`GET cvss failed: ${response.status}`);
+      return data;
+    },
+    enabled: vector !== null,
+    staleTime: Infinity,
+  });
 }

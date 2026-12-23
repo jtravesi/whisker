@@ -161,6 +161,7 @@ export interface ShownScore {
   vector: string;
   score: number;
   estimated: boolean;
+  adjusted: boolean;
   /** What an estimated score derives from. */
   basis: CvssVersion | "severity";
 }

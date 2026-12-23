@@ -407,6 +407,78 @@ test("a Manager edits the report texts, and restores one", async () => {
   await sara.goto("/projects/scan-demo/findings");
 });
 
+test("a Manager adjusts a CVSS vector, and the lists use it", async () => {
+  const theme = async (name: string) => {
+    await sara.getByRole("button", { name: /Sara Molina/ }).click();
+    await sara.getByRole("button", { name }).click();
+    await sara.keyboard.press("Escape");
+  };
+  await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
+  await sara.getByRole("button", { name: "Adjust vector…" }).click();
+  const dialog = sara.getByRole("dialog", { name: "Adjust CVSS 4.0 vector" });
+  const choose = (metric: string, value: string) =>
+    dialog.getByRole("group", { name: metric }).getByRole("radio", { name: value }).check();
+  await expect(dialog.getByText("9.3", { exact: true })).toBeVisible();
+  for (const metric of ["Confidentiality", "Integrity", "Availability"]) {
+    await choose(`${metric} (vulnerable system)`, "Low");
+  }
+  await choose("Privileges required", "High");
+  await expect(
+    dialog.getByText("CVSS:4.0/AV:N/AC:L/AT:N/PR:H/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N"),
+  ).toBeVisible();
+  await expect(dialog.getByText("5.1", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Save adjustment" }).click();
+  await expect(dialog.getByText("Add a justification to save the adjustment.")).toBeVisible();
+  await shot(sara, "finding-cvss-missing-light");
+  await dialog.getByRole("textbox").fill("Only <b>admins</b> reach it.");
+  await shot(sara, "finding-cvss-editor-light");
+  // In a narrow window nothing runs out of the dialog.
+  const size = sara.viewportSize();
+  for (const width of [700, 500, 380]) {
+    await sara.setViewportSize({ width, height: 800 });
+    expect(await dialog.evaluate((x) => x.scrollWidth - x.clientWidth), `at ${width}`).toBe(0);
+  }
+  await shot(sara, "finding-cvss-editor-narrow");
+  if (size) await sara.setViewportSize(size);
+  await dialog.getByRole("button", { name: "Save adjustment" }).click();
+  await expect(dialog).toHaveCount(0);
+  const cvss = sara.getByRole("region", { name: "CVSS" });
+  await expect(cvss.getByText("Adjusted · original 9.3")).toBeVisible();
+  await expect(cvss.getByText(/^Adjusted by Sara Molina · Today, /)).toBeVisible();
+  await expect(sara.getByRole("region", { name: "History" })).toContainText(
+    "Sara Molina adjusted CVSS 4.0 9.3 → 5.1",
+  );
+  await shot(sara, "finding-adjusted-light");
+  await theme("Dark");
+  await shot(sara, "finding-adjusted");
+  await sara.getByRole("button", { name: "Adjust vector…" }).click();
+  await expect(dialog.getByText("5.1", { exact: true })).toBeVisible();
+  await shot(sara, "finding-cvss-editor");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  // It is the last of the list now, and one critical less.
+  await sara.goto("/projects/scan-demo/findings");
+  const last = sara.getByRole("row").last();
+  await expect(last).toContainText("OS command run through a shell with a variable");
+  await expect(last.getByText("Medium")).toBeVisible();
+  await expect(last.getByText("5.1")).toBeVisible();
+  await expect(last.getByText("adj.")).toBeVisible();
+  await expect(sara.getByRole("table").getByText("adj.")).toHaveCount(1);
+  await shot(sara, "findings-adjusted");
+  await theme("Light");
+  await sara.goto("/projects");
+  const project = sara.getByRole("row").filter({ hasText: "scan-demo" });
+  await expect(project.getByTitle("Critical")).toHaveText("CCritical2");
+  await expect(project.getByTitle("Medium")).toHaveText("MMedium1");
+
+  await sara.goto("/projects/scan-demo/findings");
+  await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
+  await vera.goto(sara.url());
+  await expect(vera.getByText("Adjusted · original 9.3")).toBeVisible();
+  await expect(vera.getByRole("button", { name: /Adjust vector|Restore original/ })).toHaveCount(0);
+  await sara.goto("/projects/scan-demo/findings");
+});
+
 test("a second scan marks what is new and what was fixed", async () => {
   await sara.getByRole("button", { name: "New scan" }).click();
   await sara.getByLabel("Source archive").setInputFiles({
@@ -437,6 +509,16 @@ test("a second scan marks what is new and what was fixed", async () => {
   // What was decided stays.
   await expect(sara.getByRole("radio", { name: "Confirmed" })).toBeChecked();
   await expect(sara.getByText("Full <b>control</b>.\n\nOf the server.")).toBeVisible();
+  await expect(sara.getByText("Adjusted · original 9.3")).toBeVisible();
+  await sara.getByRole("button", { name: "Restore original score" }).click();
+  const restore = sara.getByRole("dialog", { name: "Restore the original score?" });
+  await expect(restore.getByText(/the original score, 9\.3 Critical/)).toBeVisible();
+  await shot(sara, "finding-cvss-restore-light");
+  await restore.getByRole("button", { name: "Restore original" }).click();
+  await expect(sara.getByText("Adjusted · original 9.3")).toHaveCount(0);
+  await expect(
+    sara.getByText("Sara Molina restored the original CVSS 4.0 5.1 → 9.3"),
+  ).toBeVisible();
   const cells = sara.getByRole("region", { name: "Occurrences · 2" }).getByRole("cell");
   await expect(cells).toHaveText([
     ...["Opengrep", "#2", "shop-1.1/src/files.js:5", ""],

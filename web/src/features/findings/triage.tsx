@@ -246,6 +246,11 @@ export function History({ vulnerability: f }: { vulnerability: VulnerabilityDeta
               <span className={s.historyWhen}>
                 <When at={h.at} />
               </span>
+              {h.from_cvss && h.to_cvss && (
+                <span className={cx(s.vector, s.vectorOther)}>
+                  {h.from_cvss.vector} → {h.to_cvss.vector}
+                </span>
+              )}
               {(h.comment ?? h.justification) && (
                 <p className={s.historyComment}>“{h.comment ?? h.justification}”</p>
               )}

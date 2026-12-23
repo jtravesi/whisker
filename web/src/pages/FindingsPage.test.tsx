@@ -178,6 +178,16 @@ describe("FindingsPage", () => {
     expect(table.queryByText("est.")).toBeNull();
   });
 
+  it("marks an adjusted score only in the version that is", async () => {
+    const f = vulnerability();
+    f.cvss.v4_0 = { ...f.cvss.v4_0, score: 5.1, adjusted: true };
+    f.severity = "medium";
+    setup(project(), [scan()], { [SCAN_ID]: [f, vulnerability()] });
+    const table = within(await screen.findByRole("table"));
+    expect(table.getByText("5.1").parentElement?.textContent).toBe("5.1adj.");
+    expect(table.getAllByText("adj.")).toHaveLength(1);
+  });
+
   it("shows scores in the project's CVSS version", async () => {
     setup(project({ cvss_version: "3.1" }), [scan()], { [SCAN_ID]: [vulnerability()] });
     const table = within(await screen.findByRole("table"));
