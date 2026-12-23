@@ -1,8 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client.ts";
+import type { components } from "../api/schema.gen.ts";
 import type { TextField, Vulnerability, VulnerabilityDetail } from "../features/findings/format.ts";
 import type { Project } from "../features/projects/format.ts";
 import { fakeApi } from "../test/fakeApi.ts";
@@ -31,6 +32,8 @@ interface TextsBody {
   texts: Partial<Record<TextField, string | null>>;
 }
 
+type ScoreBody = components["schemas"]["AdjustScoreRequest"];
+
 stubDialogs();
 
 function setup(
@@ -41,6 +44,13 @@ function setup(
   triage: (f: VulnerabilityDetail) => { status: number; body?: unknown } = () => ({ status: 204 }),
   texts: (f: VulnerabilityDetail, body: TextsBody) => { status: number; body?: unknown } = () => ({
     status: 204,
+  }),
+  score: (f: VulnerabilityDetail, body: ScoreBody) => { status: number; body?: unknown } = () => ({
+    status: 204,
+  }),
+  calculate: (vector: string) => { status: number; body?: unknown } = (vector) => ({
+    status: 200,
+    body: { version: "4.0", vector, score: 8.7, severity: "high" },
   }),
 ) {
   const f = v && detail({ ...v, id: FINDING_ID }, overrides);
@@ -56,6 +66,9 @@ function setup(
       f ? triage(f) : { status: 404, body: { error: "not found" } },
     [`PATCH ${base}/vulnerabilities/${FINDING_ID}/texts`]: (_, body) =>
       f ? texts(f, body as TextsBody) : { status: 404, body: { error: "not found" } },
+    [`POST ${base}/vulnerabilities/${FINDING_ID}/score`]: (_, body) =>
+      f ? score(f, body as ScoreBody) : { status: 404, body: { error: "not found" } },
+    "GET /api/v1/cvss": (req) => calculate(new URL(req.url).searchParams.get("vector") ?? ""),
     [`GET ${base}/scans/${SCAN_ID}`]: () => ({ status: 200, body: scan() }),
     [`GET ${base}/scans`]: () => ({ status: 200, body: { scans: [scan()], total: 1 } }),
     [`GET ${base}/vulnerabilities`]: () => ({
@@ -558,9 +571,9 @@ describe("History", () => {
       "JDJane Doe changed status Open → Confirmed11 Dec 2026",
       "JDJane Doe edited Reproduction steps11 Dec 2026",
       "JDJane Doe restored the original Title11 Dec 2026",
-      "Wwhisker ended the adjusted CVSS 4.0 0.0 → 9.3 in scan #13, which found a new CVE or advisory11 Dec 2026",
-      "JDJane Doe restored the original CVSS 4.0 5.0 → 9.311 Dec 2026",
-      "JDJane Doe adjusted CVSS 4.0 9.3 → 5.011 Dec 2026“Not <b>public</b>”",
+      "Wwhisker ended the adjusted CVSS 4.0 0.0 → 9.3 in scan #13, which found a new CVE or advisory11 Dec 2026CVSS:4.0/a → CVSS:4.0/b",
+      "JDJane Doe restored the original CVSS 4.0 5.0 → 9.311 Dec 2026CVSS:4.0/a → CVSS:4.0/b",
+      "JDJane Doe adjusted CVSS 4.0 9.3 → 5.011 Dec 2026CVSS:4.0/a → CVSS:4.0/b“Not <b>public</b>”",
       "Wwhisker found in scan #911 Dec 2026",
     ]);
     expect(region.getByText("Showing the newest 9 of 130.")).toBeTruthy();
@@ -819,5 +832,367 @@ describe("Report texts", () => {
     expect((await screen.findByText(/^Edited by/)).textContent).toBe("Edited by Jane Doe");
     expect(screen.queryByRole("button", { name: "Edit texts" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Restore original/ })).toBeNull();
+  });
+});
+
+describe("Score", () => {
+  const V40 = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N";
+  const V31 = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H";
+  const LOW = V40.replace("PR:N", "PR:L");
+  const at = "2026-12-11T09:00:00Z";
+  /** What the API does with a change that it accepts. */
+  const apply = (f: VulnerabilityDetail, body: ScoreBody, score = 8.7, by = jane) => {
+    const key = body.cvss_version === "4.0" ? "v4_0" : "v3_1";
+    const original = f.adjustments[key]?.original ?? f.cvss[key];
+    if (body.vector === null) {
+      f.cvss[key] = original;
+      f.adjustments = {};
+    } else {
+      f.cvss[key] = { vector: body.vector, score, estimated: false, adjusted: true };
+      f.adjustments = { ...f.adjustments, [key]: { original, user: by, at } };
+    }
+    return { status: 204 };
+  };
+  const start = (
+    score: Parameters<typeof setup>[6] = apply,
+    calculate?: Parameters<typeof setup>[7],
+    p = project({ my_role: "analyst" }),
+    overrides: Partial<VulnerabilityDetail> = {},
+  ) => setup(p, vulnerability(), overrides, undefined, undefined, undefined, score, calculate);
+  const open = async (...args: Parameters<typeof start>) => {
+    const app = start(...args);
+    await app.user.click(await screen.findByRole("button", { name: "Adjust vector…" }));
+    return app;
+  };
+  const dialog = (version = "4.0") =>
+    within(screen.getByRole("dialog", { name: `Adjust CVSS ${version} vector` }));
+  const choose = (user: ReturnType<typeof setup>["user"], metric: RegExp, value: string) =>
+    user.click(
+      within(dialog().getByRole("group", { name: metric })).getByRole("radio", { name: value }),
+    );
+  const why = () => dialog().getByRole<HTMLTextAreaElement>("textbox");
+  const saveButton = () => dialog().getByRole("button", { name: "Save adjustment" });
+  const saved = (api: ReturnType<typeof setup>["api"]) =>
+    api.calls.filter((c) => c.path.endsWith("/score")).map((c) => c.body);
+  const body = (vector: string, justification: string, seen = V40) => ({
+    cvss_version: "4.0",
+    seen_vector: seen,
+    vector,
+    justification,
+  });
+
+  it("adjusts the vector and shows the original, who and when", async () => {
+    const { api, user } = await open();
+    expect(screen.getByRole("region", { name: "Score" }).textContent).toContain(
+      "The project shows CVSS 4.0. Change it in Settings.",
+    );
+    expect(dialog().getAllByRole("group")).toHaveLength(11);
+    expect(dialog().getAllByRole("radio", { checked: true })).toHaveLength(11);
+    await choose(user, /^Privileges required/, "Low");
+    expect(dialog().getByText(LOW)).toBeTruthy();
+    expect(await dialog().findByText("8.7")).toBeTruthy();
+    expect(dialog().getByText("High", { selector: "span" })).toBeTruthy();
+    expect(dialog().getByText(/^Original:/).textContent).toBe(
+      "Original: 9.3 Critical · CVSS:4.0/…/PR:N/… The original stays in the history.",
+    );
+    await user.type(why(), " Needs <b>a session</b> ");
+    await user.click(saveButton());
+    expect(await screen.findByText("Adjusted · original 9.3")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(saved(api)).toEqual([body(LOW, "Needs <b>a session</b>")]);
+    expect(card("CVSS").getByText(/^Adjusted by/).textContent).toBe(
+      "Adjusted by Jane Doe · 11 Dec 2026 · Restore original",
+    );
+    // The projects' counts are read again.
+    expect(api.calls.filter((c) => c.path === "/api/v1/projects").length).toBeGreaterThan(1);
+  });
+
+  it("uses the eight metrics of CVSS 3.1 when the project shows it", async () => {
+    const { api, user } = await open(
+      apply,
+      undefined,
+      project({ my_role: "analyst", cvss_version: "3.1" }),
+    );
+    const box = dialog("3.1");
+    expect(box.getAllByRole("group")).toHaveLength(8);
+    await user.click(
+      within(box.getByRole("group", { name: /^Scope/ })).getByRole("radio", { name: "Changed" }),
+    );
+    await user.type(box.getByRole("textbox"), "x");
+    await user.click(box.getByRole("button", { name: "Save adjustment" }));
+    await screen.findByText("Adjusted · original 9.8");
+    expect(saved(api)).toEqual([
+      {
+        cvss_version: "3.1",
+        seen_vector: V31,
+        vector: V31.replace("S:U", "S:C"),
+        justification: "x",
+      },
+    ]);
+  });
+
+  it("needs a change and a justification", async () => {
+    const { api, user } = await open();
+    await user.click(saveButton());
+    const alerts = () =>
+      dialog()
+        .getAllByRole("alert")
+        .map((x) => x.textContent);
+    expect(alerts()).toEqual([
+      "Add a justification to save the adjustment.",
+      "This is the vector it already has. Change a metric to save an adjustment.",
+    ]);
+    await choose(user, /^Privileges required/, "Low");
+    await user.click(saveButton());
+    expect(alerts()).toEqual(["Add a justification to save the adjustment."]);
+    await user.type(why(), "x");
+    expect(dialog().queryByRole("alert")).toBeNull();
+    await user.clear(why());
+    await user.click(why());
+    await user.paste("a".repeat(2100));
+    expect(dialog().getByText("2,000 / 2,000")).toBeTruthy();
+    expect(saved(api)).toEqual([]);
+  });
+
+  it("sends back to Restore original for the original vector", async () => {
+    const { api, user } = await open(apply, undefined, undefined, {
+      cvss: {
+        v3_1: { vector: V31, score: 9.8, estimated: false, adjusted: false },
+        v4_0: { vector: LOW, score: 8.7, estimated: false, adjusted: true },
+      },
+      adjustments: {
+        v4_0: {
+          original: { vector: V40, score: 9.3, estimated: false, adjusted: false },
+          user: jane,
+          at,
+        },
+      },
+    });
+    await choose(user, /^Privileges required/, "None");
+    await user.type(why(), "x");
+    await user.click(saveButton());
+    expect(dialog().getByRole("alert").textContent).toMatch(/^This is the original vector/);
+    expect(saved(api)).toEqual([]);
+  });
+
+  it("never shows the score of another vector, and can save without one", async () => {
+    let answers = 0;
+    const { user } = await open(apply, (vector) => {
+      answers += 1;
+      return vector === V40
+        ? { status: 200, body: { version: "4.0", vector, score: 9.3, severity: "critical" } }
+        : { status: 500, body: { error: "internal error" } };
+    });
+    expect(await dialog().findByText("9.3")).toBeTruthy();
+    await choose(user, /^Privileges required/, "Low");
+    expect(dialog().queryByText("9.3")).toBeNull();
+    expect(await dialog().findByText(/^The score could not be calculated/)).toBeTruthy();
+    expect(answers).toBe(2);
+    await user.type(why(), "x");
+    await user.click(saveButton());
+    expect(await screen.findByText("Adjusted · original 9.3")).toBeTruthy();
+  });
+
+  it("keeps what was chosen and written after a conflict", async () => {
+    const theirs = V40.replace("AC:L", "AC:H");
+    let first = true;
+    const { api, user } = await open((f, b) => {
+      if (!first) return apply(f, b);
+      first = false;
+      apply(f, { ...b, vector: theirs }, 9.2);
+      return { status: 409, body: { error: "vector_changed" } };
+    });
+    await choose(user, /^Privileges required/, "Low");
+    await user.type(why(), "Mine");
+    await user.click(saveButton());
+    expect((await dialog().findByText(/^The score changed to 9.2 Critical/)).textContent).toContain(
+      theirs,
+    );
+    expect(why().value).toBe("Mine");
+    expect(dialog().getByText(LOW)).toBeTruthy();
+    await user.click(saveButton());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(saved(api)).toEqual([body(LOW, "Mine"), body(LOW, "Mine", theirs)]);
+  });
+
+  it("cannot save once the project shows another version, but keeps the text", async () => {
+    const p = project({ my_role: "analyst" });
+    const { user } = await open(
+      () => {
+        p.cvss_version = "3.1";
+        return { status: 409, body: { error: "cvss_version_changed" } };
+      },
+      undefined,
+      p,
+    );
+    await choose(user, /^Privileges required/, "Low");
+    await user.type(why(), "Mine");
+    await user.click(saveButton());
+    expect(await dialog().findByText(/^The project now shows CVSS 3.1/)).toBeTruthy();
+    expect(why().value).toBe("Mine");
+    expect(why().readOnly).toBe(true);
+    expect(dialog().queryByRole("button", { name: "Save adjustment" })).toBeNull();
+  });
+
+  it("keeps the text when the project is archived meanwhile", async () => {
+    const p = project({ my_role: "analyst" });
+    const { user } = await open(
+      () => {
+        p.archived_at = "2026-12-20T10:00:00Z";
+        return { status: 409, body: { error: "archived" } };
+      },
+      undefined,
+      p,
+    );
+    await choose(user, /^Privileges required/, "Low");
+    await user.type(why(), "Mine");
+    await user.click(saveButton());
+    expect(await dialog().findByText(/^You can no longer adjust this score/)).toBeTruthy();
+    expect(why().value).toBe("Mine");
+  });
+
+  it("does not save twice when only the answer was lost", async () => {
+    const { api, user } = await open((f, b) => {
+      apply(f, b);
+      return { status: 502 };
+    });
+    await choose(user, /^Privileges required/, "Low");
+    await user.type(why(), "Mine");
+    await user.click(saveButton());
+    expect(await dialog().findByText(/^whisker did not confirm the change/)).toBeTruthy();
+    await screen.findByText("Adjusted · original 9.3");
+    expect(dialog().queryByText(/^The score changed/)).toBeNull();
+    await user.click(saveButton());
+    expect(dialog().getByText(/^This is the vector it already has/)).toBeTruthy();
+    expect(saved(api)).toHaveLength(1);
+  });
+
+  const adjusted = (): Partial<VulnerabilityDetail> => ({
+    cvss: {
+      v3_1: { vector: V31, score: 9.8, estimated: false, adjusted: false },
+      v4_0: { vector: LOW, score: 8.7, estimated: false, adjusted: true },
+    },
+    adjustments: {
+      v4_0: {
+        original: { vector: V40, score: 9.3, estimated: false, adjusted: false },
+        user: jane,
+        at,
+      },
+    },
+  });
+  const restore = { name: "Restore original score" };
+
+  it("tells the user's own change from another one when an answer is lost", async () => {
+    const theirs = V40.replace("AC:L", "AC:H");
+    let first = true;
+    const { api, user } = await open((f, b) => {
+      if (!first) return apply(f, b);
+      first = false;
+      apply(f, { ...b, vector: theirs }, 9.2);
+      return { status: 502 };
+    });
+    await choose(user, /^Privileges required/, "Low");
+    await user.type(why(), "Mine");
+    await user.click(saveButton());
+    expect(await dialog().findByText(/^whisker did not confirm the change/)).toBeTruthy();
+    expect(await dialog().findByText(/^The score changed to 9.2 Critical/)).toBeTruthy();
+    await user.type(why(), "!");
+    expect(dialog().queryByText(/^whisker did not confirm/)).toBeNull();
+    expect(dialog().getByText(/^The score changed to 9.2 Critical/)).toBeTruthy();
+    expect(saved(api)).toHaveLength(1);
+  });
+
+  it("does not take the user's own change for another one after an edit", async () => {
+    const { user } = await open((f, b) => {
+      apply(f, b);
+      return { status: 502 };
+    });
+    await choose(user, /^Privileges required/, "Low");
+    await user.type(why(), "Mine");
+    await user.click(saveButton());
+    await dialog().findByText(/^whisker did not confirm the change/);
+    await user.type(why(), "!");
+    await screen.findByText("Adjusted · original 9.3");
+    expect(dialog().queryByText(/^The score changed/)).toBeNull();
+  });
+
+  it("says that a change was refused when what is read explains nothing", async () => {
+    const { user } = await open(() => ({ status: 409, body: { error: "vector_changed" } }));
+    await choose(user, /^Privileges required/, "Low");
+    await user.type(why(), "Mine");
+    await user.click(saveButton());
+    expect(await dialog().findByText(/^Someone else changed the score/)).toBeTruthy();
+  });
+
+  it("stays open while it saves", async () => {
+    const { user } = await open();
+    await choose(user, /^Privileges required/, "Low");
+    await user.type(why(), "Mine");
+    let answer: (r: Response) => void = () => undefined;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) =>
+      (args[0] as Request).method === "POST"
+        ? new Promise<Response>((resolve) => (answer = resolve))
+        : real(...args),
+    );
+    await user.click(saveButton());
+    expect(dialog().getByRole("button", { name: "Cancel" })).toHaveProperty("disabled", true);
+    const cancel = new Event("cancel", { cancelable: true });
+    fireEvent(screen.getByRole("dialog"), cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(why().value).toBe("Mine");
+    answer(new Response(null, { status: 204 }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("restores the original after confirming", async () => {
+    const { api, user } = start(apply, undefined, undefined, adjusted());
+    await user.click(await screen.findByRole("button", restore));
+    const box = within(screen.getByRole("dialog", { name: "Restore the original score?" }));
+    expect(
+      box.getByText(
+        "Jane Doe's adjustment is replaced by the original score, 9.3 Critical. The adjustment stays in the history.",
+      ),
+    ).toBeTruthy();
+    await user.click(box.getByRole("button", { name: "Restore original" }));
+    await waitFor(() => expect(screen.queryByText(/^Adjusted · original/)).toBeNull());
+    expect(saved(api)).toEqual([{ cvss_version: "4.0", seen_vector: LOW, vector: null }]);
+  });
+
+  it("does not restore over someone else's change", async () => {
+    const { user } = start(
+      (f, b) => {
+        apply(f, { ...b, vector: V40.replace("AC:L", "AC:H") }, 9.2);
+        return { status: 409, body: { error: "vector_changed" } };
+      },
+      undefined,
+      undefined,
+      adjusted(),
+    );
+    await user.click(await screen.findByRole("button", restore));
+    const box = within(screen.getByRole("dialog"));
+    await user.click(box.getByRole("button", { name: "Restore original" }));
+    expect(await box.findByText(/^The score has changed meanwhile/)).toBeTruthy();
+    expect(box.getByRole("button", { name: "Restore original" })).toHaveProperty("disabled", true);
+  });
+
+  it("marks the version that is not shown", async () => {
+    start(apply, undefined, project({ cvss_version: "3.1" }), adjusted());
+    await screen.findByRole("region", { name: "CVSS" });
+    expect(card("CVSS").getByText("8.7").parentElement?.textContent).toBe("CVSS 4.0 8.7 adj.");
+    expect(screen.queryByText(/^Adjusted · original/)).toBeNull();
+  });
+
+  it.each([
+    ["a Viewer", { my_role: "viewer" as const }],
+    ["an archived project", { archived_at: "2026-12-20T10:00:00Z" }],
+  ])("is read-only for %s", async (_, p) => {
+    start(apply, undefined, project(p), adjusted());
+    const panel = within(await screen.findByRole("region", { name: "Score" }));
+    expect(panel.getByText("8.7")).toBeTruthy();
+    expect(panel.queryByRole("button")).toBeNull();
+    expect(card("CVSS").getByText(/^Adjusted by/).textContent).toBe(
+      "Adjusted by Jane Doe · 11 Dec 2026",
+    );
   });
 });

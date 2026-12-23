@@ -10,12 +10,15 @@ export function Dialog({
   open,
   title,
   width = 380,
+  busy = false,
   onClose,
   children,
 }: {
   open: boolean;
   title: string;
   width?: number;
+  /** While something is being saved, Esc does not close it. */
+  busy?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -34,8 +37,9 @@ export function Dialog({
       ref={ref}
       className={s.dialog}
       aria-labelledby={titleId}
-      onClose={onClose}
-      onCancel={onClose}
+      // A browser may close it on a second Esc without asking first.
+      onClose={() => (busy ? ref.current?.showModal() : onClose())}
+      onCancel={(e) => (busy ? e.preventDefault() : onClose())}
       // Width is the only per-dialog layout value in the designs.
       style={{ width }}
     >

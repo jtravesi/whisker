@@ -33,7 +33,7 @@ Status: Draft. Work is organised by versions, from 0.1 to the 1.0 release. Each 
 - [x] Filters and search on findings (F-011)
 - [x] Triage: statuses, comments, history, editable report texts (F-012)
 - [x] Several values in one filter on findings (F-011)
-- [ ] CVSS 3.1 and 4.0, per-project version, CAPEC (F-013)
+- [x] CVSS 3.1 and 4.0, per-project version, CAPEC (F-013)
 - [ ] Dashboard: global and per project, scan history (F-011)
 
 ### 0.3 · DAST black box

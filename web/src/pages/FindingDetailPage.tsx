@@ -7,12 +7,9 @@ import s from "../features/findings/findings.module.css";
 import {
   CONFIDENCE_LABELS,
   cweLabel,
-  formatScore,
   linesText,
   locationText,
   owaspCode,
-  rating,
-  scores,
   secretPlace,
   toolLine,
   type FromList,
@@ -23,11 +20,11 @@ import {
   CodePanel,
   CopyPathButton,
   DependencyPanel,
-  EstimatedTag,
   SecretPanel,
   SeverityChip,
   StatusChip,
 } from "../features/findings/parts.tsx";
+import { CvssCard, ScorePanel } from "../features/findings/score.tsx";
 import { ReportTexts } from "../features/findings/texts.tsx";
 import { History, TriagePanel } from "../features/findings/triage.tsx";
 import { canAnalyse, isArchived, type Project } from "../features/projects/format.ts";
@@ -59,6 +56,7 @@ export function FindingDetailPage() {
     );
   }
   const base = `/projects/${project.name}`;
+  const canTriage = canAnalyse(project, me) && !isArchived(project);
   return (
     <>
       <div className={s.detailHead}>
@@ -90,7 +88,7 @@ export function FindingDetailPage() {
         </span>
       </div>
       <div className={s.cards}>
-        <CvssCard vulnerability={f} project={project} />
+        <CvssCard key={`cvss-${f.id}`} vulnerability={f} project={project} canAdjust={canTriage} />
         <section className={s.card} aria-label="CWE">
           <span className={s.cardLabel}>CWE</span>
           <ul className={s.cardList}>
@@ -113,26 +111,18 @@ export function FindingDetailPage() {
             <span className={s.notMapped}>Not mapped</span>
           )}
         </section>
-        <CapecCard key={f.id} patterns={f.attack_patterns} />
+        <CapecCard key={`capec-${f.id}`} patterns={f.attack_patterns} />
       </div>
       <LocationSection vulnerability={f} project={project} />
       <div className={s.columns}>
         <div className={s.column}>
           <Occurrences vulnerability={f} base={base} />
-          <ReportTexts
-            key={f.id}
-            project={project}
-            vulnerability={f}
-            canEdit={canAnalyse(project, me) && !isArchived(project)}
-          />
+          <ReportTexts key={f.id} project={project} vulnerability={f} canEdit={canTriage} />
           <History vulnerability={f} />
         </div>
         <div className={s.column}>
-          <TriagePanel
-            projectId={project.id}
-            vulnerability={f}
-            canTriage={canAnalyse(project, me) && !isArchived(project)}
-          />
+          <TriagePanel projectId={project.id} vulnerability={f} canTriage={canTriage} />
+          <ScorePanel key={f.id} project={project} vulnerability={f} canAdjust={canTriage} />
         </div>
       </div>
     </>
@@ -272,37 +262,6 @@ function CapecCard({ patterns }: { patterns: VulnerabilityDetail["attack_pattern
           {all ? "Show fewer" : `Show all ${patterns.length}`}
         </button>
       )}
-    </section>
-  );
-}
-
-/** Both CVSS versions; the project's version is shown first (design: FindingDetail). */
-function CvssCard({ vulnerability, project }: { vulnerability: Vulnerability; project: Project }) {
-  const { shown, other } = scores(vulnerability, project.cvss_version);
-  return (
-    <section className={s.card} aria-label="CVSS">
-      <span className={s.cardLabel}>CVSS · shown version {shown.version}</span>
-      <div className={s.cardBody}>
-        <div className={s.scoreRow}>
-          <span className={s.bigScore}>{formatScore(shown.score)}</span>
-          <div className={s.scoreVersion}>
-            <span className={s.versionLabel}>CVSS {shown.version}</span>
-            <SeverityChip severity={rating(shown.score)} />
-          </div>
-          {shown.estimated && (
-            <span className={s.estimatedFrom}>
-              {shown.version} estimated from {shown.basis}
-            </span>
-          )}
-        </div>
-        <span className={s.vector}>{shown.vector}</span>
-        <span className={s.otherScore}>
-          CVSS {other.version} <strong>{formatScore(other.score)}</strong>
-          {other.estimated && " "}
-          <EstimatedTag score={other} />
-        </span>
-        <span className={`${s.vector} ${s.vectorOther}`}>{other.vector}</span>
-      </div>
     </section>
   );
 }

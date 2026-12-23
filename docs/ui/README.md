@@ -242,6 +242,14 @@ Implementation notes for the 0.2 scoring screens, first part: CWE names and CAPE
 - The four taxonomy cards are laid out as designed; under 1200 px they are in two columns, and under 900 px in one. The CWE card uses MITRE's official names.
 - **Approved difference from the design**, which draws one attack pattern: the CAPEC card shows up to three and "Show all 6" for the rest. Its label says "CAPEC · related attacks", because they come from the CWE and prove nothing here; without any it says "MITRE lists none for this weakness" (neither drawn).
 
+Implementation notes for the 0.2 scoring screens, second part: adjusting the CVSS vector (F-013):
+- The Score panel, the editor, the "adj." mark and the adjusted CVSS card are as designed. Settings in the panel is a link.
+- The editor is drawn for CVSS 4.0. For 3.1 it is the same dialog with its eight metrics. In narrow windows each metric's name goes over its values.
+- The line of the original shows only the metrics that change ("CVSS:4.0/…/PR:N/…"), as drawn, or the whole vector when none does.
+- **Approved difference from the design**: the CVSS card says who adjusted the score and when, with "Restore original" and a dialog like that of the report texts. The version that is not shown has the "adj." mark too.
+- History has both vectors under "Jane Doe adjusted CVSS 4.0 9.3 → 8.7", and the justification (not drawn). The audit log says "Finding score adjusted in acme-webshop: CVSS 4.0 9.3 → 8.7".
+- States that are not drawn: "Calculating the score…"; when the score cannot be calculated, a warning says that it can still be saved; saving the vector it already has, or the original, says so. When someone else has changed the score, a warning shows the current one, and what was chosen and written stays. If the project shows another version or the user can no longer adjust, the editor stays read-only so that the justification can be copied.
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.
