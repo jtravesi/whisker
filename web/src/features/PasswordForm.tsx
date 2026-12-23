@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 
 import { api } from "../api/client.ts";
 import { Icon } from "../components/icons.tsx";
-import { Button, cx, Field, SrOnly } from "../components/ui.tsx";
+import { Button, cx, Field, Notice, SrOnly, ui } from "../components/ui.tsx";
 import { checkPassword } from "./passwordRules.ts";
 import s from "./PasswordForm.module.css";
 
@@ -143,6 +143,21 @@ export function PasswordForm({
     />
   );
 
+  // Not for people: it tells password managers which saved entry the new
+  // password belongs to. Visually hidden, as some skip display: none.
+  const usernameField = (
+    <input
+      className={ui.srOnly}
+      type="text"
+      name="username"
+      autoComplete="username"
+      value={username}
+      readOnly
+      tabIndex={-1}
+      aria-hidden="true"
+    />
+  );
+
   const ruleList = (
     <ul className={s.rules} aria-label="Password rules">
       <Rule met={rules.length}>12 to 128 characters</Rule>
@@ -154,6 +169,7 @@ export function PasswordForm({
   if (variant === "forced") {
     return (
       <form className={s.form} onSubmit={submit} noValidate>
+        {usernameField}
         {currentField}
         {nextField}
         {confirmField}
@@ -166,6 +182,12 @@ export function PasswordForm({
   }
   return (
     <form className={s.form} onSubmit={submit} noValidate>
+      {usernameField}
+      {done && (
+        <Notice tone="success" icon="check">
+          Password changed.
+        </Notice>
+      )}
       <div className={s.grid}>
         {currentField}
         {nextField}
@@ -178,9 +200,6 @@ export function PasswordForm({
         </Button>
         <span className={s.note}>Other sessions are signed out after a change.</span>
       </div>
-      <SrOnly>
-        <span role="status">{done ? "Password changed." : ""}</span>
-      </SrOnly>
     </form>
   );
 }

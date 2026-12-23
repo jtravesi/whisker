@@ -87,7 +87,9 @@ test("the password can be changed from Account", async ({ page }) => {
 
   await page.getByLabel("Current password").fill(admin.password);
   await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByRole("status")).toHaveText("Password changed.");
   await expect(page.getByLabel("Current password")).toHaveValue("");
+  await shot(page, "account-password-changed");
   admin.password = next;
 
   // The new password works.
