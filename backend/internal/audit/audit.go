@@ -48,6 +48,13 @@ const (
 	ActionMemberRoleChanged Action = "member_role_changed"
 	ActionMemberRemoved     Action = "member_removed"
 
+	// Targets (docs/specs.md, F-002).
+	ActionTargetAdded              Action = "target_added"
+	ActionTargetUpdated            Action = "target_updated"
+	ActionTargetDeleted            Action = "target_deleted"
+	ActionTargetAuthorised         Action = "target_authorised"
+	ActionTargetAuthorisationEnded Action = "target_authorisation_ended"
+
 	// Code uploads (docs/specs.md, F-003).
 	ActionCodeUploaded   Action = "code_uploaded"
 	ActionUploadRejected Action = "upload_rejected"

@@ -72,7 +72,7 @@ func newAuthRouter(t *testing.T, fa *fakeAuth) http.Handler {
 	if fa.sessions == nil {
 		fa.sessions = map[string]auth.Principal{"tok-alice": alice, "tok-root": restrictedAdmin}
 	}
-	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, &fakeProjects{}, nil, nil, nil, nil), fa, RouterConfig{Projects: &fakeProjects{}})
+	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, nil, &fakeProjects{}, nil, nil, nil, nil, nil), fa, RouterConfig{Projects: &fakeProjects{}})
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
 	}
@@ -451,7 +451,7 @@ func TestChunkedOversizedBodyIs413(t *testing.T) {
 func TestValidationLogsNeverContainThePassword(t *testing.T) {
 	var logs strings.Builder
 	fa := &fakeAuth{loginP: alice}
-	h, err := NewRouter(slog.New(slog.NewJSONHandler(&logs, nil)), NewServer(fa, nil, &fakeProjects{}, nil, nil, nil, nil), fa, RouterConfig{Projects: &fakeProjects{}})
+	h, err := NewRouter(slog.New(slog.NewJSONHandler(&logs, nil)), NewServer(fa, nil, &fakeProjects{}, nil, nil, nil, nil, nil), fa, RouterConfig{Projects: &fakeProjects{}})
 	if err != nil {
 		t.Fatal(err)
 	}

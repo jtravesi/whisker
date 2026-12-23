@@ -1,0 +1,308 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/google/uuid"
+
+	"github.com/jtravesi/whisker/backend/internal/auth"
+	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/targets"
+)
+
+// TargetService is the part of *targets.Service the handlers use. Every
+// method checks the caller's access again (the authorizer checked first).
+type TargetService interface {
+	List(ctx context.Context, p auth.Principal, projectID uuid.UUID) ([]targets.Target, error)
+	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (targets.Target, error)
+	Add(ctx context.Context, p auth.Principal, projectID uuid.UUID, in targets.Input, meta auth.RequestMeta) (targets.Target, error)
+	Update(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, version int32, in targets.Input, endAuthorisation bool, meta auth.RequestMeta) (targets.Target, error)
+	Delete(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, meta auth.RequestMeta) error
+	Authorise(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, version int32, reference string, meta auth.RequestMeta) (targets.Target, error)
+	Authorisations(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) ([]targets.Authorisation, error)
+}
+
+// targetErrorResponse is the error response of every target operation, like
+// projectErrorResponse.
+type targetErrorResponse struct {
+	status int
+	body   TargetError
+}
+
+func (e targetErrorResponse) visit(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(e.status)
+	return json.NewEncoder(w).Encode(e.body)
+}
+
+func (e targetErrorResponse) VisitListTargetsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e targetErrorResponse) VisitGetTargetResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e targetErrorResponse) VisitAddTargetResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e targetErrorResponse) VisitUpdateTargetResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e targetErrorResponse) VisitDeleteTargetResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e targetErrorResponse) VisitAuthoriseTargetResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e targetErrorResponse) VisitListTargetAuthorisationsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+
+// targetError maps a domain error to its response. Unknown errors return
+// false and become a generic 500 (SEC-53).
+func targetError(err error) (targetErrorResponse, bool) {
+	var invalid *targets.InvalidError
+	if errors.As(err, &invalid) {
+		fields := make([]TargetFieldError, 0, len(invalid.Fields))
+		for _, f := range invalid.Fields {
+			fields = append(fields, TargetFieldError{
+				Field: TargetFieldErrorField(f.Field), Index: f.Index, Reason: TargetFieldErrorReason(f.Reason),
+			})
+		}
+		return targetErrorResponse{http.StatusBadRequest, TargetError{Error: "invalid_target", Fields: &fields}}, true
+	}
+	var widened *targets.WidenedError
+	if errors.As(err, &widened) {
+		changes := toScopeChanges(widened.Changes)
+		return targetErrorResponse{http.StatusConflict, TargetError{Error: "scope_widened", Widened: &changes}}, true
+	}
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{targets.ErrNotFound, http.StatusNotFound, "not found"},
+		{targets.ErrNameTaken, http.StatusConflict, "name_taken"},
+		{targets.ErrLimit, http.StatusConflict, "target_limit"},
+		{targets.ErrChanged, http.StatusConflict, "target_changed"},
+	} {
+		if errors.Is(err, c.err) {
+			return targetErrorResponse{c.status, TargetError{Error: c.code}}, true
+		}
+	}
+	if r, ok := projectError(err); ok {
+		return targetErrorResponse{r.status, TargetError{Error: r.code}}, true
+	}
+	return targetErrorResponse{}, false
+}
+
+var badTargetRequest = targetErrorResponse{http.StatusBadRequest, TargetError{Error: "invalid request"}}
+
+func toTargetHosts(hosts []scope.Host) []TargetHost {
+	out := make([]TargetHost, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, TargetHost{Host: h.Name, Port: h.Port})
+	}
+	return out
+}
+
+func toScopeChanges(changes []scope.Change) []TargetScopeChange {
+	out := make([]TargetScopeChange, 0, len(changes))
+	for _, c := range changes {
+		sc := TargetScopeChange{Kind: TargetScopeChangeKind(c.Kind)}
+		if c.Host != nil {
+			sc.Host = &TargetHost{Host: c.Host.Name, Port: c.Host.Port}
+		}
+		if c.Path != "" {
+			sc.Path = &c.Path
+		}
+		out = append(out, sc)
+	}
+	return out
+}
+
+func toTargetAuthorisation(a targets.Authorisation) TargetAuthorisation {
+	out := TargetAuthorisation{
+		Id: a.ID, Reference: a.Reference, RecordedAt: a.RecordedAt,
+		RecordedBy: UserRef{Id: a.RecordedBy.ID, Username: a.RecordedBy.Username},
+		Scope: TargetScope{
+			Hosts: toTargetHosts(a.Scope.Hosts), AllowedPaths: a.Scope.Allowed, ExcludedPaths: a.Scope.Excluded,
+		},
+	}
+	if e := a.End; e != nil {
+		out.End = &TargetAuthorisationEnd{
+			By: UserRef{Id: e.By.ID, Username: e.By.Username}, At: e.At, Widened: toScopeChanges(e.Widened),
+		}
+	}
+	return out
+}
+
+func toTarget(t targets.Target) Target {
+	out := Target{
+		Id: t.ID, Name: t.Name, StartUrl: t.StartURL, Hosts: toTargetHosts(t.Scope.Hosts),
+		AllowedPaths: t.Scope.Allowed, ExcludedPaths: t.Scope.Excluded,
+		MaxRequestsPerSecond: t.MaxRequestsPerSec, AcceptInvalidCertificates: t.AcceptInvalidCerts,
+		Version: t.Version, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+		CreatedBy:          UserRef{Id: t.CreatedBy.ID, Username: t.CreatedBy.Username},
+		AuthorisationState: NotRecorded,
+	}
+	if t.Authorisation != nil {
+		a := toTargetAuthorisation(*t.Authorisation)
+		out.Authorisation, out.AuthorisationState = &a, ScopeChanged
+		if t.Authorised() {
+			out.AuthorisationState = Authorised
+		}
+	}
+	return out
+}
+
+func targetInput(name, startURL string, hosts []TargetHost, allowed, excluded []string, speed int, acceptInvalid bool) targets.Input {
+	in := targets.Input{
+		Name: name, StartURL: startURL, MaxRequestsPerSec: speed, AcceptInvalidCerts: acceptInvalid,
+		Scope: scope.Scope{Allowed: allowed, Excluded: excluded},
+	}
+	for _, h := range hosts {
+		in.Scope.Hosts = append(in.Scope.Hosts, scope.Host{Name: h.Host, Port: h.Port})
+	}
+	return in
+}
+
+// ListTargets returns the project's targets.
+func (s *Server) ListTargets(ctx context.Context, req ListTargetsRequestObject) (ListTargetsResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ts, err := s.targets.List(ctx, p, req.ProjectId)
+	if r, ok := targetError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Target, 0, len(ts))
+	for _, t := range ts {
+		out = append(out, toTarget(t))
+	}
+	return ListTargets200JSONResponse{Targets: out}, nil
+}
+
+// GetTarget returns one target.
+func (s *Server) GetTarget(ctx context.Context, req GetTargetRequestObject) (GetTargetResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	t, err := s.targets.Get(ctx, p, req.ProjectId, req.TargetId)
+	if r, ok := targetError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return GetTarget200JSONResponse(toTarget(t)), nil
+}
+
+// AddTarget adds a target to an active project.
+func (s *Server) AddTarget(ctx context.Context, req AddTargetRequestObject) (AddTargetResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	if b == nil {
+		return badTargetRequest, nil
+	}
+	in := targetInput(b.Name, b.StartUrl, b.Hosts, b.AllowedPaths, b.ExcludedPaths, b.MaxRequestsPerSecond, b.AcceptInvalidCertificates)
+	t, err := s.targets.Add(ctx, p, req.ProjectId, in, requestMeta(ctx))
+	if r, ok := targetError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return AddTarget201JSONResponse(toTarget(t)), nil
+}
+
+// UpdateTarget edits a target of an active project.
+func (s *Server) UpdateTarget(ctx context.Context, req UpdateTargetRequestObject) (UpdateTargetResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	if b == nil {
+		return badTargetRequest, nil
+	}
+	in := targetInput(b.Name, b.StartUrl, b.Hosts, b.AllowedPaths, b.ExcludedPaths, b.MaxRequestsPerSecond, b.AcceptInvalidCertificates)
+	end := b.EndAuthorisation != nil && *b.EndAuthorisation
+	t, err := s.targets.Update(ctx, p, req.ProjectId, req.TargetId, b.Version, in, end, requestMeta(ctx))
+	if r, ok := targetError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return UpdateTarget200JSONResponse(toTarget(t)), nil
+}
+
+// DeleteTarget deletes a target of an active project.
+func (s *Server) DeleteTarget(ctx context.Context, req DeleteTargetRequestObject) (DeleteTargetResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = s.targets.Delete(ctx, p, req.ProjectId, req.TargetId, requestMeta(ctx))
+	if r, ok := targetError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return DeleteTarget204Response{}, nil
+}
+
+// AuthoriseTarget records that testing a target is authorised.
+func (s *Server) AuthoriseTarget(ctx context.Context, req AuthoriseTargetRequestObject) (AuthoriseTargetResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return badTargetRequest, nil
+	}
+	reference := ""
+	if req.Body.Reference != nil {
+		reference = *req.Body.Reference
+	}
+	t, err := s.targets.Authorise(ctx, p, req.ProjectId, req.TargetId, req.Body.Version, reference, requestMeta(ctx))
+	if r, ok := targetError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return AuthoriseTarget201JSONResponse(toTarget(t)), nil
+}
+
+// ListTargetAuthorisations returns a target's authorisations.
+func (s *Server) ListTargetAuthorisations(ctx context.Context, req ListTargetAuthorisationsRequestObject) (ListTargetAuthorisationsResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	as, err := s.targets.Authorisations(ctx, p, req.ProjectId, req.TargetId)
+	if r, ok := targetError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TargetAuthorisation, 0, len(as))
+	for _, a := range as {
+		out = append(out, toTargetAuthorisation(a))
+	}
+	return ListTargetAuthorisations200JSONResponse{Authorisations: out}, nil
+}

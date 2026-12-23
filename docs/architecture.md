@@ -95,7 +95,9 @@ Adding a tool = adapter + real output fixtures + parser tests + taxonomy mapping
 | Module | Responsibility |
 |---|---|
 | `auth` | Users, sessions, roles and permissions, audit log |
-| `projects` | Projects, members, targets, scope, credentials, code uploads |
+| `projects` | Projects, members, credentials, code uploads |
+| `targets` | Targets of dynamic scans and the record of who authorised testing them |
+| `scope` | The rules of a scope: how hosts and paths are written, what a scope allows and what widens it. No database or network, so the api and the scope-gateway use the same code |
 | `scans` | Scan lifecycle: queued → running → done / failed / cancelled, one sandboxed job per tool; the tool adapter interface and the worker's scheduler |
 | `tools` | Adapters, one package per tool (`opengrep`, `trivy`) |
 | `jobs` | Sandboxed job runner through the Docker proxy (SEC-10..12) |
@@ -118,7 +120,9 @@ Modules talk through internal service interfaces, never through each other's tab
 - **MFA**: TOTP (RFC 6238, implemented in `auth`), each time step accepted once. Seeds are encrypted by the `secrets` module: AES-256-GCM with `SECRETS_ENCRYPTION_KEY`, the additional data binding each ciphertext to its user row. Admin invariant checks (no self-lockout, at least one active admin with MFA) run under the target's row lock plus a transaction-wide advisory lock, so two admins cannot remove each other at once.
 
 ## 6. Core data model
-- **Project**: name (unique slug), description, report language, CVSS version shown, created by and at, archived at (archived projects are read-only), members with roles (`manager`, `analyst`, `viewer`, plus who added them and when), and later targets, scope, credentials (encrypted) and code sources. Deleting an archived project cascades to everything that references it; audit log entries keep the project ID (no foreign key) and its name in their details.
+- **Project**: name (unique slug), description, report language, CVSS version shown, created by and at, archived at (archived projects are read-only), members with roles (`manager`, `analyst`, `viewer`, plus who added them and when), targets, and later credentials (encrypted). Deleting an archived project cascades to everything that references it; audit log entries keep the project ID (no foreign key) and its name in their details.
+- **Target** (F-002): project, name (unique ignoring case), start URL, allowed hosts with their ports, allowed and excluded paths, requests per second, whether invalid certificates are accepted, and a version that grows with every edit. Hosts and paths are stored normalised: lower case names, canonical addresses, decoded paths. What could be read in two ways is refused. Editing and authorising say which version the person saw, and get a 409 if it is another.
+- **Target authorisation** (SEC-03): target, sequential number, the scope as it was, reference, recorded by and at. The newest one counts. Only its end is ever added: who widened the scope, when and what widened it. An edit that widens an authorised scope is refused until the person accepts that it ends the authorisation; the edit, the end and their audit entries are one transaction, under the project lock.
 - **Code upload** (a code source; Git repositories can be added later as another kind): project, original file name, size, SHA-256, uploaded by and at, status (`uploaded`, `extracting`, `ready`, `rejected` with a reason), extraction attempts, back-off and claim time, when it was extracted with file, byte and skipped-entry counts, and when its files were deleted.
 - **Code upload** also records when a scan was launched on it (one upload, one scan).
 - **Scan**: project, sequential number within the project, mode, tools, code upload (for SAST, unique), status (`queued`, `running`, `done`, `failed` with `upload_rejected` or `tool_failed`, `cancelled`), launched by, cancelled by, created/started/finished.

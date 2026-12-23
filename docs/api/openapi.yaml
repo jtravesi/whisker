@@ -729,6 +729,180 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/v1/projects/{projectId}/targets:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listTargets
+      summary: List the targets of a project
+      security:
+        - sessionCookie: ["project:viewer"]
+      responses:
+        "200":
+          description: Targets, sorted by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TargetList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: addTarget
+      summary: Add a target to an active project
+      description: A project has up to 50 targets.
+      security:
+        - sessionCookie: ["project:manager"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TargetInput"
+      responses:
+        "201":
+          description: The target
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+        "400":
+          $ref: "#/components/responses/InvalidTarget"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/TargetConflict"
+
+  /api/v1/projects/{projectId}/targets/{targetId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/TargetId"
+    get:
+      operationId: getTarget
+      summary: Get a target with its scope and its current authorisation
+      security:
+        - sessionCookie: ["project:viewer"]
+      responses:
+        "200":
+          description: The target
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: updateTarget
+      summary: Edit a target of an active project
+      description: >
+        Widening the scope of an authorised target ends its authorisation, so it is
+        refused with `scope_widened`, and what widens it, unless `end_authorisation` is
+        true.
+      security:
+        - sessionCookie: ["project:manager"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTargetRequest"
+      responses:
+        "200":
+          description: The target after the change
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+        "400":
+          $ref: "#/components/responses/InvalidTarget"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/TargetConflict"
+    delete:
+      operationId: deleteTarget
+      summary: Delete a target of an active project and its authorisations
+      security:
+        - sessionCookie: ["project:manager"]
+      responses:
+        "204":
+          description: Target deleted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/TargetConflict"
+
+  /api/v1/projects/{projectId}/targets/{targetId}/authorisations:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/TargetId"
+    get:
+      operationId: listTargetAuthorisations
+      summary: List the authorisations of a target
+      security:
+        - sessionCookie: ["project:viewer"]
+      responses:
+        "200":
+          description: Authorisations, newest first, at most 100
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TargetAuthorisationList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: authoriseTarget
+      summary: Record that testing a target, with its current scope, is authorised
+      description: Recording it again adds another record. The newest one counts.
+      security:
+        - sessionCookie: ["project:manager"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthoriseTargetRequest"
+      responses:
+        "201":
+          description: The target with its new authorisation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+        "400":
+          $ref: "#/components/responses/InvalidTarget"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/TargetConflict"
+
   /api/v1/projects/{projectId}/uploads:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -1869,6 +2043,305 @@ components:
         name:
           type: string
 
+    # The limits that `maxLength` and `maxItems` set here are only a cap on size.
+    # The server checks the real ones and answers which field is wrong (TargetError).
+    TargetHost:
+      type: object
+      description: An exact host name or IP address, with its port. No wildcards.
+      required: [host, port]
+      properties:
+        host:
+          type: string
+          maxLength: 255
+        port:
+          type: integer
+          description: 1 to 65535
+
+    TargetScope:
+      type: object
+      required: [hosts, allowed_paths, excluded_paths]
+      properties:
+        hosts:
+          type: array
+          maxItems: 200
+          description: 1 to 20
+          items:
+            $ref: "#/components/schemas/TargetHost"
+        allowed_paths:
+          type: array
+          maxItems: 200
+          description: At most 50. For all the hosts, with everything below each one. Empty means every path.
+          items:
+            type: string
+            maxLength: 2048
+        excluded_paths:
+          type: array
+          maxItems: 200
+          description: At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones.
+          items:
+            type: string
+            maxLength: 2048
+
+    TargetInput:
+      type: object
+      additionalProperties: false
+      required: [name, start_url, hosts, allowed_paths, excluded_paths, max_requests_per_second, accept_invalid_certificates]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          description: 1 to 64 characters, unique in the project ignoring case
+        start_url:
+          type: string
+          maxLength: 4096
+          description: http or https, inside the target's own scope
+        hosts:
+          type: array
+          maxItems: 200
+          description: 1 to 20
+          items:
+            $ref: "#/components/schemas/TargetHost"
+        allowed_paths:
+          type: array
+          maxItems: 200
+          description: At most 50. For all the hosts, with everything below each one. Empty means every path.
+          items:
+            type: string
+            maxLength: 2048
+        excluded_paths:
+          type: array
+          maxItems: 200
+          description: At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones.
+          items:
+            type: string
+            maxLength: 2048
+        max_requests_per_second:
+          type: integer
+          description: 1 to 50
+        accept_invalid_certificates:
+          type: boolean
+
+    UpdateTargetRequest:
+      type: object
+      additionalProperties: false
+      required: [version, name, start_url, hosts, allowed_paths, excluded_paths, max_requests_per_second, accept_invalid_certificates]
+      properties:
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The version the person saw. Refused with `target_changed` if it is another.
+        end_authorisation:
+          type: boolean
+          default: false
+          description: Accepts that widening the scope ends the authorisation
+        name:
+          type: string
+          maxLength: 200
+          description: 1 to 64 characters, unique in the project ignoring case
+        start_url:
+          type: string
+          maxLength: 4096
+          description: http or https, inside the target's own scope
+        hosts:
+          type: array
+          maxItems: 200
+          description: 1 to 20
+          items:
+            $ref: "#/components/schemas/TargetHost"
+        allowed_paths:
+          type: array
+          maxItems: 200
+          description: At most 50. For all the hosts, with everything below each one. Empty means every path.
+          items:
+            type: string
+            maxLength: 2048
+        excluded_paths:
+          type: array
+          maxItems: 200
+          description: At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones.
+          items:
+            type: string
+            maxLength: 2048
+        max_requests_per_second:
+          type: integer
+          description: 1 to 50
+        accept_invalid_certificates:
+          type: boolean
+
+    AuthoriseTargetRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The version whose scope the person saw. Refused with `target_changed` if it is another.
+        reference:
+          type: string
+          maxLength: 1000
+          description: At most 200 characters. For example, a contract or ticket number
+
+    TargetScopeChange:
+      type: object
+      description: Something a scan can reach since a change and could not before
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [host_added, allowed_path_added, allowed_paths_removed, excluded_path_removed]
+        host:
+          $ref: "#/components/schemas/TargetHost"
+        path:
+          type: string
+
+    TargetAuthorisation:
+      type: object
+      required: [id, scope, reference, recorded_by, recorded_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        scope:
+          $ref: "#/components/schemas/TargetScope"
+        reference:
+          type: string
+          description: Empty when none was given
+        recorded_by:
+          $ref: "#/components/schemas/UserRef"
+        recorded_at:
+          type: string
+          format: date-time
+        end:
+          $ref: "#/components/schemas/TargetAuthorisationEnd"
+
+    TargetAuthorisationEnd:
+      type: object
+      description: Set when the scope was widened after it was recorded
+      required: [by, at, widened]
+      properties:
+        by:
+          $ref: "#/components/schemas/UserRef"
+        at:
+          type: string
+          format: date-time
+        widened:
+          type: array
+          items:
+            $ref: "#/components/schemas/TargetScopeChange"
+
+    TargetAuthorisationList:
+      type: object
+      required: [authorisations]
+      properties:
+        authorisations:
+          type: array
+          items:
+            $ref: "#/components/schemas/TargetAuthorisation"
+
+    Target:
+      type: object
+      required: [id, name, start_url, hosts, allowed_paths, excluded_paths, max_requests_per_second, accept_invalid_certificates, version, authorisation_state, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 200
+          description: 1 to 64 characters, unique in the project ignoring case
+        start_url:
+          type: string
+          maxLength: 4096
+          description: http or https, inside the target's own scope
+        hosts:
+          type: array
+          maxItems: 200
+          description: 1 to 20
+          items:
+            $ref: "#/components/schemas/TargetHost"
+        allowed_paths:
+          type: array
+          maxItems: 200
+          description: At most 50. For all the hosts, with everything below each one. Empty means every path.
+          items:
+            type: string
+            maxLength: 2048
+        excluded_paths:
+          type: array
+          maxItems: 200
+          description: At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones.
+          items:
+            type: string
+            maxLength: 2048
+        max_requests_per_second:
+          type: integer
+          description: 1 to 50
+        accept_invalid_certificates:
+          type: boolean
+        version:
+          type: integer
+          format: int32
+        authorisation_state:
+          type: string
+          enum: [authorised, not_recorded, scope_changed]
+          description: Whether the target's current scope is authorised
+        authorisation:
+          $ref: "#/components/schemas/TargetAuthorisation"
+        created_by:
+          $ref: "#/components/schemas/UserRef"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    TargetList:
+      type: object
+      required: [targets]
+      properties:
+        targets:
+          type: array
+          items:
+            $ref: "#/components/schemas/Target"
+
+    TargetFieldError:
+      type: object
+      required: [field, reason]
+      properties:
+        field:
+          type: string
+          enum: [name, start_url, hosts, allowed_paths, excluded_paths, max_requests_per_second, reference]
+        index:
+          type: integer
+          description: Position in the list, from 0, for the fields that are lists
+        reason:
+          type: string
+          enum: [invalid, duplicate, out_of_range, out_of_scope]
+          description: >
+            `out_of_range`: too long, too many or outside the limits. `out_of_scope`: the
+            start URL is not inside the target's own scope.
+
+    TargetError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        fields:
+          type: array
+          description: With `invalid_target`, everything that is wrong
+          items:
+            $ref: "#/components/schemas/TargetFieldError"
+        widened:
+          type: array
+          description: With `scope_widened`, what widens the scope
+          items:
+            $ref: "#/components/schemas/TargetScopeChange"
+
     CodeUploadStatus:
       type: string
       description: >-
@@ -2988,6 +3461,13 @@ components:
       schema:
         type: string
         format: uuid
+    TargetId:
+      name: targetId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     UploadId:
       name: uploadId
       in: path
@@ -3036,6 +3516,21 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/User"
+    InvalidTarget:
+      description: Invalid request. Code `invalid_target` when it says which fields are wrong.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/TargetError"
+    TargetConflict:
+      description: >
+        The change conflicts with the current state. Codes: `archived`, `name_taken`,
+        `target_limit` (the project has no room for another target), `target_changed`
+        (someone else edited it) and `scope_widened`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/TargetError"
     NotFound:
       description: No such resource
       content:
