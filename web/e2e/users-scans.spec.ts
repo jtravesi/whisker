@@ -323,6 +323,53 @@ test("a Manager triages a finding, and a Viewer only reads it", async () => {
   await sara.goto("/projects/scan-demo/findings");
 });
 
+test("a Manager edits the report texts, and restores one", async () => {
+  await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
+  const section = sara.getByRole("region", { name: "Report texts" });
+  await section.getByRole("button", { name: "Edit texts" }).click();
+  await section.getByRole("textbox", { name: "Title" }).fill("Anyone can run commands");
+  await section
+    .getByRole("textbox", { name: "Impact" })
+    .fill("Full <b>control</b>.\n\nOf the server.");
+  await shot(sara, "finding-texts-edit-light");
+  await section.getByRole("button", { name: "Save" }).click();
+  await expect(
+    sara.getByRole("heading", { name: "Anyone can run commands", level: 2 }),
+  ).toBeVisible();
+  await expect(section.getByText("Full <b>control</b>.\n\nOf the server.")).toBeVisible();
+  await expect(section.getByText("Edited by Sara Molina")).toHaveCount(2);
+  const history = sara.getByRole("region", { name: "History" });
+  await expect(history.getByText("Sara Molina edited Title")).toBeVisible();
+  await sara.getByRole("button", { name: /Sara Molina/ }).click();
+  await sara.getByRole("button", { name: "Dark" }).click();
+  await sara.keyboard.press("Escape");
+  await shot(sara, "finding-texts");
+
+  // The list and the search know both titles.
+  await sara.goto("/projects/scan-demo/findings");
+  for (const text of ["anyone can run", "os command run"]) {
+    await sara.getByRole("searchbox").fill(text);
+    await expect(sara.getByText(/^Showing 1–1 of 1 vulnerabilities/)).toBeVisible();
+    await expect(sara.getByRole("link", { name: "Anyone can run commands" })).toBeVisible();
+  }
+  await sara.getByRole("link", { name: "Anyone can run commands" }).click();
+
+  await section.getByRole("button", { name: "Restore original: Title" }).click();
+  const dialog = sara.getByRole("dialog", { name: "Restore the original title?" });
+  await expect(dialog.getByText(/is replaced by the text from Opengrep/)).toBeVisible();
+  await shot(sara, "finding-texts-restore");
+  await dialog.getByRole("button", { name: "Restore original" }).click();
+  await expect(
+    sara.getByRole("heading", { name: "OS command run through a shell with a variable", level: 2 }),
+  ).toBeVisible();
+  await expect(history.getByText("Sara Molina restored the original Title")).toBeVisible();
+  await expect(section.getByText("Edited by Sara Molina")).toHaveCount(1);
+  await sara.getByRole("button", { name: /Sara Molina/ }).click();
+  await sara.getByRole("button", { name: "Light" }).click();
+  await sara.keyboard.press("Escape");
+  await sara.goto("/projects/scan-demo/findings");
+});
+
 test("a second scan marks what is new and what was fixed", async () => {
   await sara.getByRole("button", { name: "New scan" }).click();
   await sara.getByLabel("Source archive").setInputFiles({
@@ -352,6 +399,7 @@ test("a second scan marks what is new and what was fixed", async () => {
   await expect(sara.getByText("First seen in scan #1 · last seen in scan #2")).toBeVisible();
   // What was decided stays.
   await expect(sara.getByRole("radio", { name: "Confirmed" })).toBeChecked();
+  await expect(sara.getByText("Full <b>control</b>.\n\nOf the server.")).toBeVisible();
   const cells = sara.getByRole("region", { name: "Occurrences · 2" }).getByRole("cell");
   await expect(cells).toHaveText([
     ...["Opengrep", "#2", "shop-1.1/src/files.js:5", ""],

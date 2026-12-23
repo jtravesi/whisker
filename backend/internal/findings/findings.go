@@ -167,9 +167,11 @@ type User struct {
 
 // Kinds of history entry.
 const (
-	HistoryFound   = "found"
-	HistoryStatus  = "status"
-	HistoryComment = "comment"
+	HistoryFound    = "found"
+	HistoryStatus   = "status"
+	HistoryComment  = "comment"
+	HistoryEdited   = "edited"
+	HistoryRestored = "restored"
 )
 
 // HistoryEntry is something that happened to a vulnerability.
@@ -183,6 +185,8 @@ type HistoryEntry struct {
 	From, To *string
 	// Comment is text a user wrote (SEC-16).
 	Comment *string
+	// Text is which text was edited or restored.
+	Text *string
 }
 
 // Comment is a comment with its author.
@@ -218,6 +222,9 @@ type Vulnerability struct {
 	Lead Finding
 	// CWE has those of all its findings in that scan, the lead's first.
 	CWE []int
+	// Title and Description are those people wrote or, by default, the
+	// lead's.
+	Title, Description string
 }
 
 // Advisory is one CVE or advisory of a vulnerable dependency.
@@ -248,6 +255,9 @@ type Detail struct {
 	// History are the newest MaxHistory entries of HistoryTotal.
 	History      []HistoryEntry
 	HistoryTotal int64
+	// Texts has every one of TextFields. TextsVersion changes with each edit.
+	Texts        map[string]Text
+	TextsVersion int32
 }
 
 // snapshot runs fn in one snapshot, so what it reads agrees.
@@ -410,7 +420,8 @@ func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UU
 			out.Vulnerabilities[i] = Vulnerability{
 				ID: r.ID, Status: r.Status, Lead: fromRow(r.Finding, r.CvssVersion == cvss31),
 				Project: Project{ID: r.ProjectID, Name: r.ProjectName, CVSSVersion: r.CvssVersion},
-				First:   ScanRef{ID: r.FirstScanID, Number: r.FirstScanNumber}, Last: ScanRef{ID: r.LastScanID, Number: r.LastScanNumber},
+				Title:   orElse(r.EditedTitle, r.Finding.Title), Description: orElse(r.EditedDescription, r.Finding.Description),
+				First: ScanRef{ID: r.FirstScanID, Number: r.FirstScanNumber}, Last: ScanRef{ID: r.LastScanID, Number: r.LastScanNumber},
 			}
 		}
 		if _, err := complete(ctx, q, out.Vulnerabilities); err != nil {
@@ -436,7 +447,12 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 		if err != nil {
 			return err
 		}
+		texts, err := editedTexts(ctx, q, id, r.Finding)
+		if err != nil {
+			return err
+		}
 		vs := []Vulnerability{{
+			Title: texts[TextTitle].Text, Description: texts[TextDescription].Text,
 			ID: r.ID, Project: Project{ID: projectID}, Status: r.Status, Lead: fromRow(r.Finding, by31),
 			First: ScanRef{ID: r.FirstScanID, Number: r.FirstScanNumber}, Last: ScanRef{ID: r.LastScanID, Number: r.LastScanNumber},
 		}}
@@ -444,7 +460,7 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 		if err != nil {
 			return err
 		}
-		d.Vulnerability = vs[0]
+		d.Vulnerability, d.Texts, d.TextsVersion = vs[0], texts, r.TextsVersion
 		if d.Lead.Dependency != nil {
 			for _, l := range last {
 				d.Advisories = append(d.Advisories, advisory(l, by31))
@@ -480,7 +496,7 @@ func addHistory(ctx context.Context, q *sqlc.Queries, d *Detail, found time.Time
 		return err
 	}
 	for _, e := range events {
-		h := HistoryEntry{Kind: e.Kind, At: e.CreatedAt, From: e.FromStatus, To: e.ToStatus, Comment: e.Comment}
+		h := HistoryEntry{Kind: e.Kind, At: e.CreatedAt, From: e.FromStatus, To: e.ToStatus, Comment: e.Comment, Text: e.TextField}
 		if e.UserID != nil && e.Username != nil && e.DisplayName != nil {
 			h.User = &User{ID: *e.UserID, Username: *e.Username, DisplayName: *e.DisplayName}
 		}

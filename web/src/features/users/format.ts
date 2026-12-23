@@ -2,7 +2,7 @@
 // AuditLog). Labels follow the wording the designs use.
 
 import type { components } from "../../api/schema.gen.ts";
-import { STATUS_LABELS } from "../findings/format.ts";
+import { STATUS_LABELS, TEXT_FIELDS, TEXT_LABELS } from "../findings/format.ts";
 
 export type User = components["schemas"]["User"];
 export type AuditEvent = components["schemas"]["AuditEvent"];
@@ -63,6 +63,8 @@ export const ACTION_LABELS: Record<string, string> = {
   scan_cancelled: "Scan cancelled",
   vulnerability_status_changed: "Finding status changed",
   vulnerability_commented: "Finding commented",
+  vulnerability_texts_edited: "Finding texts edited",
+  vulnerability_texts_restored: "Finding texts restored",
 };
 
 /** Rejection reasons of uploads, as F-003 words them. */
@@ -128,6 +130,13 @@ export function actionLabel(
     const from = VULNERABILITY_STATUS_LABELS[String(e.details.from)];
     const to = VULNERABILITY_STATUS_LABELS[String(e.details.to)];
     return from && to ? `${base} in ${project}: ${from} → ${to}` : `${base} in ${project}`;
+  }
+  if (e.action === "vulnerability_texts_edited" || e.action === "vulnerability_texts_restored") {
+    const { texts } = e.details;
+    const names = TEXT_FIELDS.filter((f) => Array.isArray(texts) && texts.includes(f));
+    return names.length > 0
+      ? `${base} in ${project}: ${names.map((f) => TEXT_LABELS[f]).join(", ")}`
+      : `${base} in ${project}`;
   }
   if (e.action === "vulnerability_commented") return `${base} in ${project}`;
   return `${base}: ${project}`;

@@ -27,6 +27,7 @@ import {
   SeverityChip,
   StatusChip,
 } from "../features/findings/parts.tsx";
+import { ReportTexts } from "../features/findings/texts.tsx";
 import { History, TriagePanel } from "../features/findings/triage.tsx";
 import { canAnalyse, isArchived, type Project } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
@@ -35,7 +36,7 @@ import a from "../features/users/admin.module.css";
 
 /**
  * Finding detail (design: FindingDetail): one vulnerability with its header,
- * CVSS, CWE and OWASP, location, occurrences, description, triage and
+ * CVSS, CWE and OWASP, location, occurrences, report texts, triage and
  * history. What comes from the tool, the scanned code or people's comments is
  * rendered as text (SEC-16).
  */
@@ -115,13 +116,12 @@ export function FindingDetailPage() {
       <div className={s.columns}>
         <div className={s.column}>
           <Occurrences vulnerability={f} base={base} />
-          <section className={s.section} aria-labelledby="finding-description">
-            <h3 id="finding-description" className={s.sectionTitle}>
-              Description
-            </h3>
-            <p className={s.description}>{f.description}</p>
-            <span className={s.descriptionNote}>Text from the tool, shown as plain text.</span>
-          </section>
+          <ReportTexts
+            key={f.id}
+            project={project}
+            vulnerability={f}
+            canEdit={canAnalyse(project, me) && !isArchived(project)}
+          />
           <History vulnerability={f} />
         </div>
         <div className={s.column}>

@@ -123,3 +123,57 @@ func TestTriageMigrationDownAndUp(t *testing.T) {
 		}
 	}
 }
+
+func TestReportTextsMigrationDownAndUp(t *testing.T) {
+	f := newVulnFixture(t)
+	f.scan("opengrep", found(sampleFinding(0)))
+	f.decide("app/f0.py", "confirmed")
+	var id uuid.UUID
+	if err := f.pool.QueryRow(f.ctx, `SELECT id FROM vulnerabilities`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	edit := func() {
+		t.Helper()
+		if err := triage.NewService(f.pool).SaveTexts(f.ctx, f.manager, f.project, id, triage.TextChange{Texts: map[string]*string{"title": new("Mine")}}, auth.RequestMeta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit()
+	m, err := db.NewMigrator(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.Close() }()
+	if err := m.DownTo(f.ctx, 13); err != nil {
+		t.Fatal(err)
+	}
+	events := func(want int) {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM vulnerability_events`).Scan(&n); err != nil || n != want {
+			t.Fatalf("%d events, want %d: %v", n, want, err)
+		}
+	}
+	events(1)
+	if err := m.Up(f.ctx, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	edit()
+	events(2)
+
+	for name, values := range map[string]string{
+		"without a field": `'edited', u.id, NULL, NULL, NULL, 'x', NULL`, "without the old text": `'restored', u.id, NULL, NULL, 'title', NULL, NULL`,
+		"with a comment": `'edited', u.id, NULL, NULL, 'title', 'x', 'x'`, "a status with a text": `'status', u.id, 'open', 'fixed', 'title', 'x', NULL`,
+	} {
+		_, err := f.pool.Exec(f.ctx, `INSERT INTO vulnerability_events (vulnerability_id, kind, user_id, from_status, to_status, text_field, text_replaced, comment, created_at)
+			SELECT v.id, `+values+`, now() FROM vulnerabilities v, users u LIMIT 1`)
+		if err == nil || !strings.Contains(err.Error(), "vulnerability_events_shape") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Deleting the project deletes its texts.
+	if _, err := f.pool.Exec(f.ctx, `DELETE FROM projects`); err != nil {
+		t.Fatal(err)
+	}
+	events(0)
+}
