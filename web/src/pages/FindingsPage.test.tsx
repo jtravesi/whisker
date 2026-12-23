@@ -7,6 +7,7 @@ import type { Vulnerability } from "../features/findings/format.ts";
 import type { Project } from "../features/projects/format.ts";
 import type { Scan } from "../features/scans/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
+import { check, filterButton } from "../test/filters.ts";
 import {
   dependencyVulnerability,
   secretVulnerability,
@@ -515,7 +516,11 @@ describe("FindingsPage", () => {
     api.calls
       .filter((c) => c.path.endsWith("/vulnerabilities"))
       .map((c) => {
-        const { limit, ...rest } = Object.fromEntries(new URLSearchParams(c.search));
+        // A repeated parameter reads "a,b".
+        const query = new URLSearchParams(c.search);
+        const { limit, ...rest } = Object.fromEntries(
+          [...query.keys()].map((key) => [key, query.getAll(key).join()]),
+        );
         expect(limit).toBe("50");
         return rest;
       });
@@ -544,13 +549,13 @@ describe("FindingsPage", () => {
     await screen.findByRole("table");
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(router.state.location.search).toBe("?page=2");
-    await pick("Severity", "Critical");
+    await check(user, "Severity", "Critical");
     expect(router.state.location.search).toBe("?severity=critical");
-    await pick("Status", "All");
-    await pick("Category", "SAST");
-    await pick("Tool", "Trivy (secrets)");
-    await pick("CWE", "CWE-89");
-    await pick("OWASP", "A05 Injection");
+    await check(user, "Status", "All");
+    await check(user, "Category", "Secrets", "SAST");
+    await check(user, "Tool", "Trivy (secrets)");
+    await check(user, "CWE", "CWE-89");
+    await check(user, "OWASP", "A05 Injection");
     await pick("CVSS", "7.0–8.9");
     await pick("Scan", "#13");
     await user.click(screen.getByRole("checkbox", { name: "New in latest scan" }));
@@ -558,8 +563,8 @@ describe("FindingsPage", () => {
       expect(queries(api).at(-1)).toEqual({
         offset: "0",
         severity: "critical",
-        status: "all",
-        category: "sast",
+        status: "open,confirmed,false-positive,accepted-risk,fixed",
+        category: "sast,secrets",
         tool: "trivy-secrets",
         cwe: "89",
         owasp: "A05",
@@ -568,12 +573,109 @@ describe("FindingsPage", () => {
         new: "true",
       }),
     );
-    await user.selectOptions(screen.getByRole("combobox", { name: "Severity" }), "All");
+    expect(router.state.location.search).toContain("status=all&category=sast&category=secrets&");
+    await check(user, "Severity", "All");
     expect(router.state.location.search).not.toContain("severity");
   });
 
+  it("checks several values without closing the list, with the keyboard alone", async () => {
+    const { api, router, user } = setup(project(), [scan()], { "": [vulnerability()] });
+    await screen.findByRole("table");
+    const category = filterButton("Category");
+    expect(category.textContent).toBe("AllAll");
+    category.focus();
+    await user.keyboard("{Enter}");
+    const list = within(screen.getByRole("group", { name: "Category" }));
+    const box = (name: string) => list.getByRole<HTMLInputElement>("checkbox", { name });
+    expect(document.activeElement).toBe(box("All"));
+    expect(box("All").checked).toBe(true);
+    await user.keyboard("{ArrowDown} {ArrowDown}{ArrowDown}{ArrowDown} ");
+    expect([box("All").checked, box("SAST").checked, box("SCA").checked]).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(router.state.location.search).toBe("?category=sast&category=secrets");
+    await waitFor(() =>
+      expect(queries(api).at(-1)).toEqual({ offset: "0", category: "sast,secrets" }),
+    );
+    expect(filterButton("Category").getAttribute("aria-expanded")).toBe("true");
+    // Unchecking the last one is no filter.
+    await user.keyboard(" {ArrowUp}{ArrowUp} ");
+    expect(box("All").checked).toBe(true);
+    expect(router.state.location.search).toBe("");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Category" })).toBeNull();
+    expect(document.activeElement).toBe(category);
+    // Leaving the list closes it too.
+    await user.keyboard("{Enter}{Shift>}{Tab}{Tab}{/Shift}");
+    expect(screen.queryByRole("group", { name: "Category" })).toBeNull();
+    await user.click(category);
+    await user.click(document.body);
+    expect(screen.queryByRole("group", { name: "Category" })).toBeNull();
+  });
+
+  it("starts with Open and Confirmed checked, and shows every status with none", async () => {
+    const { api, router, user } = setup(project(), [scan()], { "": [vulnerability()] });
+    await screen.findByRole("table");
+    expect(screen.getByRole("button", { name: "Status Open, Confirmed" })).toBeTruthy();
+    await check(user, "Status", "Fixed");
+    expect(router.state.location.search).toBe("?status=open&status=confirmed&status=fixed");
+    expect(
+      await screen.findByText(/ · Open \+ Confirmed \+ Fixed · most severe first$/),
+    ).toBeTruthy();
+    await check(user, "Status", "Fixed");
+    expect(router.state.location.search).toBe("");
+    await check(user, "Status", "Open", "Confirmed");
+    expect(router.state.location.search).toBe("?status=all");
+    expect(screen.getByRole("button", { name: "Status All" })).toBeTruthy();
+    expect(await screen.findByText(/ · All statuses · most severe first$/)).toBeTruthy();
+    expect(queries(api).at(-1)?.status).toBe("open,confirmed,false-positive,accepted-risk,fixed");
+  });
+
+  it("says how many are chosen when their names do not fit", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
+    const room = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(100);
+    try {
+      setup(
+        project(),
+        [scan()],
+        { "": [vulnerability()] },
+        { path: "/projects/acme-webshop/findings?severity=high&severity=low&tool=opengrep" },
+      );
+      await screen.findByRole("table");
+      expect(screen.getByRole("button", { name: "Severity 2 selected" })).toBeTruthy();
+      // One name is cut instead.
+      expect(screen.getByRole("button", { name: "Tool Opengrep" })).toBeTruthy();
+    } finally {
+      width.mockRestore();
+      room.mockRestore();
+    }
+  });
+
+  it("takes 50 CWEs at most", async () => {
+    const chosen = Array.from({ length: 50 }, (_, i) => `cwe=${i + 100}`).join("&");
+    const { user } = setup(
+      project(),
+      [scan()],
+      { "": [vulnerability()] },
+      { path: `/projects/acme-webshop/findings?${chosen}` },
+    );
+    await screen.findByRole("table");
+    await user.click(filterButton("CWE"));
+    const box = (name: string) => screen.getByRole<HTMLInputElement>("checkbox", { name });
+    expect(screen.getByText("At most 50 at a time.")).toBeTruthy();
+    expect([box("CWE-89").disabled, box("CWE-100").disabled]).toEqual([true, false]);
+    // CWE-100 goes away with its check, because no vulnerability has it: the
+    // keyboard stays in the list.
+    await user.click(box("CWE-100"));
+    expect(box("CWE-89").disabled).toBe(false);
+    expect(screen.queryByRole("checkbox", { name: "CWE-100" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: "CWE" }));
+  });
+
   it("opens a filtered list from its URL and ignores values that are not valid", async () => {
-    const { api } = setup(
+    const { api, user } = setup(
       project(),
       [scan()],
       { "": [vulnerability()] },
@@ -587,8 +689,13 @@ describe("FindingsPage", () => {
     expect(queries(api)).toEqual([{ offset: "0", q: "sql", status: "fixed", cwe: "79" }]);
     expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("sql");
     // Offered although no vulnerability has it now.
-    const cwe = screen.getByRole("combobox", { name: "CWE" }) as HTMLSelectElement;
-    expect([...cwe.options].map((o) => o.textContent)).toEqual(["All", "CWE-79", "CWE-89"]);
+    await user.click(filterButton("CWE"));
+    const cwe = within(screen.getByRole("group", { name: "CWE" }));
+    expect(cwe.getAllByRole("checkbox").map((x) => x.parentElement?.textContent)).toEqual([
+      "All",
+      "CWE-79",
+      "CWE-89",
+    ]);
     expect(
       screen.getByText("Showing 1–1 of 1 vulnerabilities · Fixed · most severe first"),
     ).toBeTruthy();
@@ -618,7 +725,7 @@ describe("FindingsPage", () => {
     expect(router.state.historyAction).toBe("REPLACE");
     // Choosing a filter while a search waits keeps both.
     await user.type(box, "c");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Severity" }), "High");
+    await check(user, "Severity", "High");
     await waitFor(() =>
       expect(queries(api).at(-1)).toEqual({ offset: "0", q: "50% a&b c", severity: "high" }),
     );

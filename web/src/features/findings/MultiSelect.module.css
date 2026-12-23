@@ -1,0 +1,61 @@
+/* A filter with several values (not drawn, see docs/ui/README.md): the button
+   looks like the other filters' selects, the list like the row menu. */
+.button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+}
+.button[aria-expanded="true"] {
+  border-color: var(--color-accent);
+}
+.chosen {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.measure {
+  position: absolute;
+  visibility: hidden;
+}
+.wrap .panel {
+  /* left: set when it opens, so that it stays in the window */
+  right: auto;
+  width: max-content;
+  min-width: 100%;
+  max-width: calc(100vw - 32px);
+  max-height: 340px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.wrap .panel:focus {
+  outline: none;
+}
+.wrap .item {
+  flex-shrink: 0;
+  min-height: 36px;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+.item input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: inherit;
+}
+.wrap .item:has(input:disabled) {
+  color: var(--color-muted);
+  cursor: not-allowed;
+}
+.wrap .sep {
+  flex-shrink: 0;
+}
+.note {
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--color-muted);
+}

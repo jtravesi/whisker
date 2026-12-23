@@ -7,6 +7,7 @@ import type { AllVulnerabilityList } from "../features/findings/api.ts";
 import type { Vulnerability } from "../features/findings/format.ts";
 import type { Scan } from "../features/scans/format.ts";
 import { fakeApi } from "../test/fakeApi.ts";
+import { check } from "../test/filters.ts";
 import { detail, vulnerability, vulnerabilityList } from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
@@ -151,7 +152,7 @@ describe("AllFindingsPage", () => {
       "a-old (archived)",
     ]);
     expect(select("Scan").disabled).toBe(true);
-    await user.selectOptions(select("Severity"), "Critical");
+    await check(user, "Severity", "Critical");
     await user.selectOptions(select("Project"), "acme-webshop");
     expect(router.state.location.search).toBe("?project=acme-webshop&severity=critical");
     await waitFor(() => expect(options("Scan")).toEqual(["Any", "#13"]));
@@ -256,7 +257,7 @@ describe("AllFindingsPage", () => {
     await screen.findByRole("table");
     fail = true;
     await qc.refetchQueries({ queryKey: ["projects"] });
-    await user.selectOptions(select("Severity"), "High");
+    await check(user, "Severity", "High");
     await waitFor(() => expect(queries(api).at(-1)).toEqual({ offset: "0", severity: "high" }));
   });
 

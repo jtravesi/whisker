@@ -407,7 +407,6 @@ func TestFilters(t *testing.T) {
 	// A foreign project, whose data must never count.
 	f.scanWith(f.other, f.outsider, row{rule: "sqli", score31: 9.8, score40: 9.3, file: "b.py", line: 1, cwe: []int32{666}})
 
-	severity := func(s findings.Severity) *findings.Severity { return &s }
 	cases := []struct {
 		name string
 		f    findings.Filter
@@ -415,30 +414,30 @@ func TestFilters(t *testing.T) {
 		v31  string // as v40 when empty
 	}{
 		{"none", findings.Filter{}, "sqli,tls,CVE-1,info", "sqli,CVE-1,tls,info"},
-		{"all", findings.Filter{Status: "all"}, "sqli,hash,tls,CVE-1,cookie,info", "sqli,CVE-1,tls,hash,cookie,info"},
-		{"fixed", findings.Filter{Status: "fixed"}, "hash,cookie", ""},
+		{"all", findings.Filter{Statuses: findings.Statuses}, "sqli,hash,tls,CVE-1,cookie,info", "sqli,CVE-1,tls,hash,cookie,info"},
+		{"fixed", findings.Filter{Statuses: []string{"fixed"}}, "hash,cookie", ""},
 		{"scan", findings.Filter{ScanID: &f.scan}, "sqli,hash,tls,cookie", "sqli,tls,hash,cookie"},
-		{"scan and open", findings.Filter{ScanID: &f.scan, Status: "open"}, "sqli,tls", ""},
-		{"critical", findings.Filter{Severity: severity("critical")}, "sqli", ""},
-		{"high", findings.Filter{Severity: severity("high")}, "tls", "CVE-1"},
-		{"medium", findings.Filter{Severity: severity("medium")}, "CVE-1", "tls"},
-		{"low", findings.Filter{Severity: severity("low"), Status: "all"}, "cookie", ""},
-		{"no severity", findings.Filter{Severity: severity("none")}, "info", ""},
+		{"scan and open", findings.Filter{ScanID: &f.scan, Statuses: []string{"open"}}, "sqli,tls", ""},
+		{"critical", findings.Filter{Severities: []findings.Severity{"critical"}}, "sqli", ""},
+		{"high", findings.Filter{Severities: []findings.Severity{"high"}}, "tls", "CVE-1"},
+		{"medium", findings.Filter{Severities: []findings.Severity{"medium"}}, "CVE-1", "tls"},
+		{"low", findings.Filter{Severities: []findings.Severity{"low"}, Statuses: findings.Statuses}, "cookie", ""},
+		{"no severity", findings.Filter{Severities: []findings.Severity{"none"}}, "info", ""},
 		{"range up to 6.9", findings.Filter{CVSS: &findings.Range{Min: 4, Max: 6.9}}, "CVE-1", "tls"},
 		{"range from 7.0", findings.Filter{CVSS: &findings.Range{Min: 7, Max: 8.9}}, "tls", "CVE-1"},
-		{"range and another severity", findings.Filter{CVSS: &findings.Range{Min: 9, Max: 10}, Severity: severity("low")}, "", ""},
-		{"category", findings.Filter{Category: new("sca")}, "CVE-1", ""},
-		{"tool", findings.Filter{Tool: new("opengrep")}, "sqli,tls,CVE-1,info", "sqli,CVE-1,tls,info"},
-		{"another tool", findings.Filter{Tool: new("trivy-sca")}, "", ""},
-		{"second CWE", findings.Filter{CWE: new(int32(297))}, "tls", ""},
-		{"CWE of another CVE", findings.Filter{CWE: new(int32(1333))}, "CVE-1", ""},
-		{"CWE of another project", findings.Filter{CWE: new(int32(666))}, "", ""},
-		{"OWASP", findings.Filter{OWASP: new("A05:2025"), Severity: severity("critical")}, "sqli", ""},
-		{"another OWASP", findings.Filter{OWASP: new("A01:2025")}, "", ""},
+		{"range and another severity", findings.Filter{CVSS: &findings.Range{Min: 9, Max: 10}, Severities: []findings.Severity{"low"}}, "", ""},
+		{"category", findings.Filter{Categories: []string{"sca"}}, "CVE-1", ""},
+		{"tool", findings.Filter{Tools: []string{"opengrep"}}, "sqli,tls,CVE-1,info", "sqli,CVE-1,tls,info"},
+		{"another tool", findings.Filter{Tools: []string{"trivy-sca"}}, "", ""},
+		{"second CWE", findings.Filter{CWEs: []int32{297}}, "tls", ""},
+		{"CWE of another CVE", findings.Filter{CWEs: []int32{1333}}, "CVE-1", ""},
+		{"CWE of another project", findings.Filter{CWEs: []int32{666}}, "", ""},
+		{"OWASP", findings.Filter{OWASP: []string{"A05:2025"}, Severities: []findings.Severity{"critical"}}, "sqli", ""},
+		{"another OWASP", findings.Filter{OWASP: []string{"A01:2025"}}, "", ""},
 		{"new", findings.Filter{New: true}, "CVE-1,info", ""},
 		{"new in an older scan", findings.Filter{New: true, ScanID: &f.scan}, "", ""},
 		{"title", findings.Filter{Query: " tITLE sq "}, "sqli", ""},
-		{"path", findings.Filter{Query: "A.py", Status: "all"}, "tls,cookie", ""},
+		{"path", findings.Filter{Query: "A.py", Statuses: findings.Statuses}, "tls,cookie", ""},
 		{"package", findings.Filter{Query: "LODASH"}, "CVE-1", ""},
 		{"CVE that is not the lead", findings.Filter{Query: "cve-2"}, "CVE-1", ""},
 		{"percent", findings.Filter{Query: "0%"}, "info", ""},
@@ -448,8 +447,21 @@ func TestFilters(t *testing.T) {
 		{"quote", findings.Filter{Query: `' OR 1=1 --`}, "", ""},
 		{"not the snippet", findings.Filter{Query: "<b>"}, "", ""},
 		{"not the description", findings.Filter{Query: "Desc"}, "", ""},
-		{"blank", findings.Filter{Query: "  ", Severity: severity("critical")}, "sqli", ""},
-		{"several", findings.Filter{Query: "py", Severity: severity("high"), CWE: new(int32(295)), ScanID: &second}, "tls", "-"},
+		{"blank", findings.Filter{Query: "  ", Severities: []findings.Severity{"critical"}}, "sqli", ""},
+		{"severities", findings.Filter{Severities: []findings.Severity{"critical", "medium"}}, "sqli,CVE-1", "sqli,tls"},
+		{"every severity", findings.Filter{Severities: []findings.Severity{"critical", "high", "medium", "low", "none"}}, "sqli,tls,CVE-1,info", "sqli,CVE-1,tls,info"},
+		{"severities in a range", findings.Filter{Severities: []findings.Severity{"critical", "high", "none"}, CVSS: &findings.Range{Min: 0.1, Max: 8.9}}, "tls", "CVE-1"},
+		{"statuses", findings.Filter{Statuses: []string{"open", "fixed"}, Query: "a.py"}, "tls,cookie", ""},
+		{"categories", findings.Filter{Categories: []string{"sca", "secrets"}}, "CVE-1", ""},
+		{"categories and severity", findings.Filter{Categories: []string{"sast", "sca"}, Severities: []findings.Severity{"critical"}}, "sqli", ""},
+		{"tools", findings.Filter{Tools: []string{"trivy-sca", "opengrep"}}, "sqli,tls,CVE-1,info", "sqli,CVE-1,tls,info"},
+		{"CWEs", findings.Filter{CWEs: []int32{200, 297, 666}}, "tls,info", ""},
+		{"CWEs of one vulnerability", findings.Filter{CWEs: []int32{1321, 1333}}, "CVE-1", ""},
+		{"OWASP categories", findings.Filter{OWASP: []string{"A01:2025", "A05:2025"}, Severities: []findings.Severity{"critical"}}, "sqli", ""},
+		{"empty lists", findings.Filter{
+			Severities: []findings.Severity{}, Statuses: []string{}, Categories: []string{}, Tools: []string{}, CWEs: []int32{}, OWASP: []string{},
+		}, "sqli,tls,CVE-1,info", "sqli,CVE-1,tls,info"},
+		{"several", findings.Filter{Query: "py", Severities: []findings.Severity{"high"}, CWEs: []int32{295}, ScanID: &second}, "tls", "-"},
 	}
 	check := func(version string, want func(i int) string) {
 		for i, c := range cases {
@@ -465,7 +477,7 @@ func TestFilters(t *testing.T) {
 				t.Errorf("%s %s: %q of %d, want %q", version, c.name, got, page.Total, want(i))
 			}
 			// The counts follow every filter but the severity.
-			c.f.Severity = nil
+			c.f.Severities = nil
 			all, err := f.svc.List(f.ctx, f.viewer, f.project, c.f)
 			if err != nil {
 				t.Fatal(err)
@@ -519,7 +531,7 @@ func TestSeverityScoresAgreeWithRating(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := findings.Rating(score)
-		page, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{Query: "sqli", Severity: &want, Limit: 1})
+		page, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{Query: "sqli", Severities: []findings.Severity{want}, Limit: 1})
 		if err != nil || page.Total != 1 || page.Severities[want] != 1 {
 			t.Fatalf("%.1f is %s: %+v, %v", score, want, page, err)
 		}

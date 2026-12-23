@@ -87,11 +87,6 @@ export function formatWhen(iso: string, now = new Date()): string {
 }
 
 /** The Status filter; active is what is still to be solved. */
-export const STATUS_FILTER_LABELS: Record<
-  components["schemas"]["VulnerabilityStatusFilter"],
-  string
-> = { active: "Open + Confirmed", all: "All", ...STATUS_LABELS };
-
 export const CATEGORY_LABELS: Record<Vulnerability["category"], string> = {
   sast: "SAST",
   sca: "SCA",

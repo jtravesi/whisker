@@ -113,8 +113,9 @@ WHERE EXISTS (SELECT 1 FROM scans o JOIN scan_jobs j ON j.scan_id = o.id
 -- not archived: a page of their IDs, most severe first, then by location, and
 -- how many there are. Only projects the caller may see count for anything
 -- (SEC-30, SEC-31). Each one is scored in the CVSS version of its project.
--- The severity bounds apply to the page and the totals, not to the count of
--- each severity (thresholds of findings.Rating). scan_id needs project_id.
+-- A filter that is null does not apply; the others match any of their values.
+-- severities applies to the page and the totals, not to the count of each
+-- severity (thresholds of findings.Rating). scan_id needs project_id.
 -- name: SearchVulnerabilities :one
 WITH visible AS (
     SELECT p.id, p.name, p.cvss_version FROM projects p
@@ -129,6 +130,8 @@ WITH visible AS (
     JOIN vulnerabilities v ON v.project_id = p.id
 ), matched AS MATERIALIZED (
     SELECT v.id, v.project_id, v.project_name, v.cvss_version, v.score,
+        CASE WHEN v.score >= 9.0 THEN 'critical' WHEN v.score >= 7.0 THEN 'high' WHEN v.score >= 4.0 THEN 'medium'
+            WHEN v.score > 0 THEN 'low' ELSE 'none' END AS severity,
         f.file_path, f.start_line, f.start_col, f.package, f.rule_id
     FROM scored v
     JOIN findings f ON f.id = v.lead_id
@@ -136,14 +139,14 @@ WITH visible AS (
       AND (sqlc.narg(scan_id)::uuid IS NULL OR v.fingerprint IN (
           SELECT x.fingerprint FROM findings x WHERE x.project_id = sqlc.narg(project_id)::uuid AND x.scan_id = sqlc.narg(scan_id)::uuid))
       AND (NOT sqlc.arg(only_new)::bool OR v.first_scan_id = ANY(sqlc.arg(newest_scan_ids)::uuid[]))
-      AND (sqlc.narg(category)::text IS NULL OR v.category = sqlc.narg(category)::text)
-      AND (sqlc.narg(tool)::text IS NULL OR v.tool = sqlc.narg(tool)::text)
-      AND (sqlc.narg(owasp)::text IS NULL OR f.owasp = sqlc.narg(owasp)::text)
+      AND (sqlc.narg(categories)::text[] IS NULL OR v.category = ANY(sqlc.narg(categories)::text[]))
+      AND (sqlc.narg(tools)::text[] IS NULL OR v.tool = ANY(sqlc.narg(tools)::text[]))
+      AND (sqlc.narg(owasp)::text[] IS NULL OR f.owasp = ANY(sqlc.narg(owasp)::text[]))
       AND v.score BETWEEN sqlc.arg(min_score)::float8 AND sqlc.arg(max_score)::float8
-      AND (sqlc.narg(cwe)::int IS NULL OR EXISTS (
+      AND (sqlc.narg(cwes)::int[] IS NULL OR EXISTS (
           SELECT 1 FROM findings x
           WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id
-            AND sqlc.narg(cwe)::int = ANY(x.cwe)))
+            AND x.cwe && sqlc.narg(cwes)::int[]))
       AND (sqlc.narg(pattern)::text IS NULL
           OR f.title ILIKE sqlc.narg(pattern)::text OR f.file_path ILIKE sqlc.narg(pattern)::text
           OR f.package ILIKE sqlc.narg(pattern)::text
@@ -152,24 +155,23 @@ WITH visible AS (
               SELECT 1 FROM findings x
               WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id
                 AND x.rule_id ILIKE sqlc.narg(pattern)::text))
+), chosen AS (
+    SELECT * FROM matched WHERE sqlc.narg(severities)::text[] IS NULL OR severity = ANY(sqlc.narg(severities)::text[])
 ), page AS (
     SELECT id, row_number() OVER (ORDER BY score DESC, project_name, file_path, start_line, start_col, package, rule_id, id) AS n
-    FROM matched
-    WHERE score BETWEEN sqlc.arg(min_severity)::float8 AND sqlc.arg(max_severity)::float8
+    FROM chosen
     ORDER BY n
     LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(off)::int
 )
 SELECT ARRAY(SELECT id FROM page ORDER BY n)::uuid[] AS ids,
-    ARRAY(SELECT DISTINCT cvss_version FROM matched
-          WHERE score BETWEEN sqlc.arg(min_severity)::float8 AND sqlc.arg(max_severity)::float8
-          ORDER BY cvss_version)::text[] AS cvss_versions,
-    count(*) FILTER (WHERE score BETWEEN sqlc.arg(min_severity)::float8 AND sqlc.arg(max_severity)::float8) AS total,
-    count(DISTINCT project_id) FILTER (WHERE score BETWEEN sqlc.arg(min_severity)::float8 AND sqlc.arg(max_severity)::float8) AS projects,
-    count(*) FILTER (WHERE score >= 9.0) AS critical,
-    count(*) FILTER (WHERE score >= 7.0 AND score < 9.0) AS high,
-    count(*) FILTER (WHERE score >= 4.0 AND score < 7.0) AS medium,
-    count(*) FILTER (WHERE score > 0 AND score < 4.0) AS low,
-    count(*) FILTER (WHERE score = 0) AS none
+    ARRAY(SELECT DISTINCT cvss_version FROM chosen ORDER BY cvss_version)::text[] AS cvss_versions,
+    (SELECT count(*) FROM chosen) AS total,
+    (SELECT count(DISTINCT project_id) FROM chosen) AS projects,
+    count(*) FILTER (WHERE severity = 'critical') AS critical,
+    count(*) FILTER (WHERE severity = 'high') AS high,
+    count(*) FILTER (WHERE severity = 'medium') AS medium,
+    count(*) FILTER (WHERE severity = 'low') AS low,
+    count(*) FILTER (WHERE severity = 'none') AS none
 FROM matched;
 
 -- The vulnerabilities of a page, in the order of ids, which come from

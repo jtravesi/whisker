@@ -275,10 +275,23 @@ var cvssRanges = map[CVSSRange]findings.Range{
 	"9.0-10": {Min: 9.0, Max: 10}, "7.0-8.9": {Min: 7.0, Max: 8.9}, "4.0-6.9": {Min: 4.0, Max: 6.9}, "0.1-3.9": {Min: 0.1, Max: 3.9},
 }
 
+// values converts a parameter that takes several.
+func values[To, From ~string](from *[]From) []To {
+	if from == nil {
+		return nil
+	}
+	out := make([]To, len(*from))
+	for i, v := range *from {
+		out[i] = To(v)
+	}
+	return out
+}
+
 // toFilter converts parameters that the spec has already validated.
 func toFilter(r ListVulnerabilitiesParams) findings.Filter {
 	f := findings.Filter{
-		ScanID: r.ScanId, Severity: (*findings.Severity)(r.Severity), Category: (*string)(r.Category), Tool: (*string)(r.Tool), CWE: r.Cwe,
+		ScanID: r.ScanId, Severities: values[findings.Severity](r.Severity), Statuses: values[string](r.Status),
+		Categories: values[string](r.Category), Tools: values[string](r.Tool), OWASP: values[string](r.Owasp),
 		New: r.New != nil && *r.New, Limit: 50,
 	}
 	if r.Q != nil {
@@ -287,11 +300,11 @@ func toFilter(r ListVulnerabilitiesParams) findings.Filter {
 	if r.Cvss != nil {
 		f.CVSS = new(cvssRanges[*r.Cvss])
 	}
-	if r.Status != nil {
-		f.Status = string(*r.Status)
+	if r.Cwe != nil {
+		f.CWEs = *r.Cwe
 	}
-	if r.Owasp != nil {
-		f.OWASP = new(string(*r.Owasp) + ":2025")
+	for i := range f.OWASP {
+		f.OWASP[i] += ":2025"
 	}
 	if r.Limit != nil {
 		f.Limit = int32(*r.Limit) //nolint:gosec // bounded by the spec (100)

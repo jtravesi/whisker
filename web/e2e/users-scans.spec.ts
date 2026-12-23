@@ -91,6 +91,16 @@ test.beforeAll(async ({ browser }) => {
   await adminPage.context().close();
 });
 
+/** Opens a filter that takes several values, clicks these checkboxes and closes it. */
+async function check(page: Page, name: string, ...options: string[]) {
+  await page.getByRole("button", { name: new RegExp(`^${name} `) }).click();
+  const list = page.getByRole("group", { name });
+  for (const option of options) {
+    await list.getByRole("checkbox", { name: option, exact: true }).click();
+  }
+  await page.keyboard.press("Escape");
+}
+
 test("a Manager opens the Scans tab of a new project and starts a scan", async () => {
   await sara.getByRole("button", { name: "New project" }).first().click();
   const form = sara.getByRole("form", { name: "New project" });
@@ -295,7 +305,7 @@ test("a Manager triages a finding, and a Viewer only reads it", async () => {
   await expect(
     sara.getByText(/^Showing 1–3 of 3 vulnerabilities · Open \+ Confirmed/),
   ).toBeVisible();
-  await sara.getByRole("combobox", { name: "Status" }).selectOption("Accepted risk");
+  await check(sara, "Status", "All", "Accepted risk");
   await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
   await form.getByRole("radio", { name: "Confirmed" }).check();
   await form.getByRole("textbox").fill("Reproduced. Fix planned for release 2.3.");
@@ -449,7 +459,7 @@ test("findings are searched and filtered, and the URL keeps it", async () => {
     sara.getByText(/^Showing 1–1 of 1 vulnerabilities · Open \+ Confirmed · /),
   ).toBeVisible();
 
-  await sara.getByRole("combobox", { name: "Severity" }).selectOption("Critical");
+  await check(sara, "Severity", "Critical");
   await expect(sara.getByText("No vulnerabilities match these filters")).toBeVisible();
   // The summary still says where the match is.
   await expect(summary).toHaveText("Critical0High1Medium0Low0None0");
@@ -459,8 +469,51 @@ test("findings are searched and filtered, and the URL keeps it", async () => {
     sara.getByText(/^Showing 1–4 of 4 vulnerabilities · Open \+ Confirmed · /),
   ).toBeVisible();
 
-  await sara.getByRole("combobox", { name: "Status" }).selectOption("All");
-  await sara.getByRole("combobox", { name: "CWE" }).selectOption("CWE-95");
+  // Everything but the dependencies, without closing the list.
+  await sara.getByRole("button", { name: "Category All" }).click();
+  const categories = sara.getByRole("group", { name: "Category" });
+  await categories.getByRole("checkbox", { name: "SAST" }).check();
+  await categories.getByRole("checkbox", { name: "Secrets" }).check();
+  await expect(sara.getByText(/^Showing 1–3 of 3 vulnerabilities · /)).toBeVisible();
+  await expect(sara.getByRole("button", { name: "Category SAST, Secrets" })).toBeVisible();
+  await expect(sara).toHaveURL(/\?category=sast&category=secrets$/);
+  await shot(sara, "findings-categories");
+  await sara.getByRole("button", { name: /Sara Molina/ }).click();
+  await sara.getByRole("button", { name: "Light" }).click();
+  await sara.keyboard.press("Escape");
+  await sara.getByRole("button", { name: "Category SAST, Secrets" }).click();
+  await shot(sara, "findings-categories-light");
+  await sara.keyboard.press("Escape");
+  await sara.getByRole("button", { name: "OWASP All" }).click();
+  await shot(sara, "findings-owasp-light");
+  await sara.keyboard.press("Escape");
+  // In a narrow window every list stays inside it.
+  const size = sara.viewportSize();
+  for (const width of [1100, 900, 700, 480]) {
+    await sara.setViewportSize({ width, height: 800 });
+    for (const name of ["Severity", "Status", "Category", "Tool", "CWE", "OWASP"]) {
+      await sara.getByRole("button", { name: new RegExp(`^${name} `) }).click();
+      const box = await sara.getByRole("group", { name }).boundingBox();
+      expect(box?.x, `${name} at ${width}`).toBeGreaterThanOrEqual(0);
+      expect((box?.x ?? 0) + (box?.width ?? 0), `${name} at ${width}`).toBeLessThanOrEqual(width);
+      await sara.keyboard.press("Escape");
+    }
+  }
+  if (size) await sara.setViewportSize(size);
+  await sara.keyboard.press("Escape");
+  await check(sara, "Status", "False positive", "Fixed");
+  await expect(sara.getByRole("button", { name: "Status 4 selected" })).toBeVisible();
+  await shot(sara, "findings-selected-light");
+  await sara.getByRole("button", { name: /Sara Molina/ }).click();
+  await sara.getByRole("button", { name: "Dark" }).click();
+  await sara.keyboard.press("Escape");
+  await sara.getByRole("button", { name: /^Status / }).click();
+  await shot(sara, "findings-status");
+  await sara.keyboard.press("Escape");
+  await check(sara, "Category", "All");
+
+  await check(sara, "Status", "All");
+  await check(sara, "CWE", "CWE-95");
   await expect(
     sara.getByText("Showing 1–2 of 2 vulnerabilities · All statuses · most severe first"),
   ).toBeVisible();
@@ -520,7 +573,7 @@ test("the Findings page lists the vulnerabilities of every project of the user",
 
   await sara.getByRole("combobox", { name: "Project" }).selectOption("scan-other");
   await sara.getByRole("combobox", { name: "Scan" }).selectOption("#1");
-  await sara.getByRole("combobox", { name: "Category" }).selectOption("SCA");
+  await check(sara, "Category", "SCA");
   await expect(
     sara.getByText(/^Showing 1–1 of 1 vulnerabilities in 1 project · scan #1 · /),
   ).toBeVisible();

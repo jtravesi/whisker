@@ -587,9 +587,9 @@ func (q *Queries) ReopenVulnerabilities(ctx context.Context, arg ReopenVulnerabi
 const searchVulnerabilities = `-- name: SearchVulnerabilities :one
 WITH visible AS (
     SELECT p.id, p.name, p.cvss_version FROM projects p
-    WHERE ($3::bool OR EXISTS (
-          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $4))
-      AND (p.id = $5::uuid OR ($5::uuid IS NULL AND p.archived_at IS NULL))
+    WHERE ($1::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
+      AND (p.id = $3::uuid OR ($3::uuid IS NULL AND p.archived_at IS NULL))
 ), scored AS (
     SELECT v.id, v.project_id, v.fingerprint, v.fingerprint_version, v.category, v.tool, v.file_path, v.status, v.first_scan_id, v.last_scan_id, v.cvss31_score, v.cvss31_finding_id, v.cvss40_score, v.cvss40_finding_id, v.created_at, v.updated_at, v.texts_version, p.name AS project_name, p.cvss_version,
         CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_score ELSE v.cvss40_score END AS score,
@@ -598,53 +598,52 @@ WITH visible AS (
     JOIN vulnerabilities v ON v.project_id = p.id
 ), matched AS MATERIALIZED (
     SELECT v.id, v.project_id, v.project_name, v.cvss_version, v.score,
+        CASE WHEN v.score >= 9.0 THEN 'critical' WHEN v.score >= 7.0 THEN 'high' WHEN v.score >= 4.0 THEN 'medium'
+            WHEN v.score > 0 THEN 'low' ELSE 'none' END AS severity,
         f.file_path, f.start_line, f.start_col, f.package, f.rule_id
     FROM scored v
     JOIN findings f ON f.id = v.lead_id
-    WHERE ($6::text[] IS NULL OR v.status = ANY($6::text[]))
-      AND ($7::uuid IS NULL OR v.fingerprint IN (
-          SELECT x.fingerprint FROM findings x WHERE x.project_id = $5::uuid AND x.scan_id = $7::uuid))
-      AND (NOT $8::bool OR v.first_scan_id = ANY($9::uuid[]))
-      AND ($10::text IS NULL OR v.category = $10::text)
-      AND ($11::text IS NULL OR v.tool = $11::text)
-      AND ($12::text IS NULL OR f.owasp = $12::text)
-      AND v.score BETWEEN $13::float8 AND $14::float8
-      AND ($15::int IS NULL OR EXISTS (
+    WHERE ($4::text[] IS NULL OR v.status = ANY($4::text[]))
+      AND ($5::uuid IS NULL OR v.fingerprint IN (
+          SELECT x.fingerprint FROM findings x WHERE x.project_id = $3::uuid AND x.scan_id = $5::uuid))
+      AND (NOT $6::bool OR v.first_scan_id = ANY($7::uuid[]))
+      AND ($8::text[] IS NULL OR v.category = ANY($8::text[]))
+      AND ($9::text[] IS NULL OR v.tool = ANY($9::text[]))
+      AND ($10::text[] IS NULL OR f.owasp = ANY($10::text[]))
+      AND v.score BETWEEN $11::float8 AND $12::float8
+      AND ($13::int[] IS NULL OR EXISTS (
           SELECT 1 FROM findings x
           WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id
-            AND $15::int = ANY(x.cwe)))
-      AND ($16::text IS NULL
-          OR f.title ILIKE $16::text OR f.file_path ILIKE $16::text
-          OR f.package ILIKE $16::text
-          OR EXISTS (SELECT 1 FROM vulnerability_texts t WHERE t.vulnerability_id = v.id AND t.field = 'title' AND t.body ILIKE $16::text)
+            AND x.cwe && $13::int[]))
+      AND ($14::text IS NULL
+          OR f.title ILIKE $14::text OR f.file_path ILIKE $14::text
+          OR f.package ILIKE $14::text
+          OR EXISTS (SELECT 1 FROM vulnerability_texts t WHERE t.vulnerability_id = v.id AND t.field = 'title' AND t.body ILIKE $14::text)
           OR EXISTS (
               SELECT 1 FROM findings x
               WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id
-                AND x.rule_id ILIKE $16::text))
+                AND x.rule_id ILIKE $14::text))
+), chosen AS (
+    SELECT id, project_id, project_name, cvss_version, score, severity, file_path, start_line, start_col, package, rule_id FROM matched WHERE $15::text[] IS NULL OR severity = ANY($15::text[])
 ), page AS (
     SELECT id, row_number() OVER (ORDER BY score DESC, project_name, file_path, start_line, start_col, package, rule_id, id) AS n
-    FROM matched
-    WHERE score BETWEEN $1::float8 AND $2::float8
+    FROM chosen
     ORDER BY n
-    LIMIT $18::int OFFSET $17::int
+    LIMIT $17::int OFFSET $16::int
 )
 SELECT ARRAY(SELECT id FROM page ORDER BY n)::uuid[] AS ids,
-    ARRAY(SELECT DISTINCT cvss_version FROM matched
-          WHERE score BETWEEN $1::float8 AND $2::float8
-          ORDER BY cvss_version)::text[] AS cvss_versions,
-    count(*) FILTER (WHERE score BETWEEN $1::float8 AND $2::float8) AS total,
-    count(DISTINCT project_id) FILTER (WHERE score BETWEEN $1::float8 AND $2::float8) AS projects,
-    count(*) FILTER (WHERE score >= 9.0) AS critical,
-    count(*) FILTER (WHERE score >= 7.0 AND score < 9.0) AS high,
-    count(*) FILTER (WHERE score >= 4.0 AND score < 7.0) AS medium,
-    count(*) FILTER (WHERE score > 0 AND score < 4.0) AS low,
-    count(*) FILTER (WHERE score = 0) AS none
+    ARRAY(SELECT DISTINCT cvss_version FROM chosen ORDER BY cvss_version)::text[] AS cvss_versions,
+    (SELECT count(*) FROM chosen) AS total,
+    (SELECT count(DISTINCT project_id) FROM chosen) AS projects,
+    count(*) FILTER (WHERE severity = 'critical') AS critical,
+    count(*) FILTER (WHERE severity = 'high') AS high,
+    count(*) FILTER (WHERE severity = 'medium') AS medium,
+    count(*) FILTER (WHERE severity = 'low') AS low,
+    count(*) FILTER (WHERE severity = 'none') AS none
 FROM matched
 `
 
 type SearchVulnerabilitiesParams struct {
-	MinSeverity   float64
-	MaxSeverity   float64
 	IsAdmin       bool
 	UserID        uuid.UUID
 	ProjectID     *uuid.UUID
@@ -652,13 +651,14 @@ type SearchVulnerabilitiesParams struct {
 	ScanID        *uuid.UUID
 	OnlyNew       bool
 	NewestScanIds []uuid.UUID
-	Category      *string
-	Tool          *string
-	Owasp         *string
+	Categories    []string
+	Tools         []string
+	Owasp         []string
 	MinScore      float64
 	MaxScore      float64
-	Cwe           *int32
+	Cwes          []int32
 	Pattern       *string
+	Severities    []string
 	Off           int32
 	Lim           int32
 }
@@ -679,12 +679,11 @@ type SearchVulnerabilitiesRow struct {
 // not archived: a page of their IDs, most severe first, then by location, and
 // how many there are. Only projects the caller may see count for anything
 // (SEC-30, SEC-31). Each one is scored in the CVSS version of its project.
-// The severity bounds apply to the page and the totals, not to the count of
-// each severity (thresholds of findings.Rating). scan_id needs project_id.
+// A filter that is null does not apply; the others match any of their values.
+// severities applies to the page and the totals, not to the count of each
+// severity (thresholds of findings.Rating). scan_id needs project_id.
 func (q *Queries) SearchVulnerabilities(ctx context.Context, arg SearchVulnerabilitiesParams) (SearchVulnerabilitiesRow, error) {
 	row := q.db.QueryRow(ctx, searchVulnerabilities,
-		arg.MinSeverity,
-		arg.MaxSeverity,
 		arg.IsAdmin,
 		arg.UserID,
 		arg.ProjectID,
@@ -692,13 +691,14 @@ func (q *Queries) SearchVulnerabilities(ctx context.Context, arg SearchVulnerabi
 		arg.ScanID,
 		arg.OnlyNew,
 		arg.NewestScanIds,
-		arg.Category,
-		arg.Tool,
+		arg.Categories,
+		arg.Tools,
 		arg.Owasp,
 		arg.MinScore,
 		arg.MaxScore,
-		arg.Cwe,
+		arg.Cwes,
 		arg.Pattern,
+		arg.Severities,
 		arg.Off,
 		arg.Lim,
 	)

@@ -255,15 +255,19 @@ func TestStatusFilters(t *testing.T) {
 	f.mustSave("tls", "open", "false-positive", "")
 	f.mustSave("cookie", "open", "accepted-risk", "")
 	for status, want := range map[string]string{
-		"": "sqli,hash", "active": "sqli,hash", "open": "sqli", "confirmed": "hash", "false-positive": "tls", "accepted-risk": "cookie",
-		"fixed": "", "all": "sqli,hash,tls,cookie",
+		"": "sqli,hash", "open,confirmed": "sqli,hash", "open": "sqli", "confirmed": "hash", "false-positive": "tls", "accepted-risk": "cookie",
+		"fixed": "", "confirmed,accepted-risk": "hash,cookie", strings.Join(findings.Statuses, ","): "sqli,hash,tls,cookie",
 	} {
-		page, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{Status: status, Limit: 10})
+		filter := findings.Filter{Limit: 10}
+		if status != "" {
+			filter.Statuses = strings.Split(status, ",")
+		}
+		page, err := f.svc.List(f.ctx, f.viewer, f.project, filter)
 		if err != nil || rules(page.Vulnerabilities) != want {
 			t.Errorf("%q: %s, %v", status, rules(page.Vulnerabilities), err)
 		}
 	}
-	page, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{Status: "active", ScanID: &f.scan, Limit: 10})
+	page, err := f.svc.List(f.ctx, f.viewer, f.project, findings.Filter{Statuses: []string{"open", "confirmed"}, ScanID: &f.scan, Limit: 10})
 	if err != nil || rules(page.Vulnerabilities) != "sqli,hash" {
 		t.Errorf("active in a scan: %s, %v", rules(page.Vulnerabilities), err)
 	}

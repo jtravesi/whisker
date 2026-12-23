@@ -278,34 +278,27 @@ func (s *Service) read(ctx context.Context, p auth.Principal, projectID uuid.UUI
 	})
 }
 
-// Filter selects vulnerabilities. Each one must match every field set.
+// Filter selects vulnerabilities. Each one must match every field set, and
+// any of the values of a field that takes several.
 type Filter struct {
 	// ScanID keeps what that scan found. It needs a project.
 	ScanID *uuid.UUID
 	// Query is text in the title, path, package, or any rule ID, CVE or
 	// advisory.
 	Query string
-	// Severity and CVSS are in the version the project displays.
-	Severity *Severity
-	CVSS     *Range
-	// Status is a status, StatusActive or StatusAll. Empty: active, or all
-	// with ScanID.
-	Status         string
-	Category, Tool *string
-	CWE            *int32
-	// OWASP is a category ID, e.g. "A05:2025".
-	OWASP *string
+	// Severities and CVSS are in the version the project displays.
+	Severities []Severity
+	CVSS       *Range
+	// Statuses, when empty, are open and confirmed, or every one with ScanID.
+	Statuses          []string
+	Categories, Tools []string
+	CWEs              []int32
+	// OWASP has category IDs, e.g. "A05:2025".
+	OWASP []string
 	New   bool
 	// Limit and Offset choose the page.
 	Limit, Offset int32
 }
-
-// Groups of statuses, in a Filter.
-const (
-	// StatusActive is open and confirmed: what is still to be solved.
-	StatusActive = "active"
-	StatusAll    = "all"
-)
 
 // Range is a range of CVSS scores, both ends included. Scores have one
 // decimal.
@@ -313,9 +306,13 @@ type Range struct{ Min, Max float64 }
 
 var allScores = Range{0, 10}
 
-// severityScores are the scores of each rating, as in Rating.
-var severityScores = map[Severity]Range{
-	SeverityCritical: {9.0, 10}, SeverityHigh: {7.0, 8.9}, SeverityMedium: {4.0, 6.9}, SeverityLow: {0.1, 3.9}, SeverityNone: {0, 0},
+// anyOf returns the values as text or, when there are none, nil: no filter.
+func anyOf[T ~string](values []T) []string {
+	var out []string
+	for _, v := range values {
+		out = append(out, string(v))
+	}
+	return out
 }
 
 // Page is what a Filter selects.
@@ -327,7 +324,7 @@ type Page struct {
 	// versions they display.
 	Projects     int64
 	CVSSVersions []string
-	// Severities counts what matches it without its Severity.
+	// Severities counts what matches it without its Severities.
 	Severities map[Severity]int64
 	// CWEs are those of all the vulnerabilities of the project, or of every
 	// project listed, without a filter.
@@ -357,25 +354,22 @@ func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UU
 	}
 	arg := sqlc.SearchVulnerabilitiesParams{
 		UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID,
-		ScanID: f.ScanID, OnlyNew: f.New, Category: f.Category, Tool: f.Tool, Owasp: f.OWASP, Cwe: f.CWE,
-		MinScore: allScores.Min, MaxScore: allScores.Max, MinSeverity: allScores.Min, MaxSeverity: allScores.Max,
+		ScanID: f.ScanID, OnlyNew: f.New,
+		Severities: anyOf(f.Severities), Statuses: anyOf(f.Statuses), Categories: anyOf(f.Categories), Tools: anyOf(f.Tools), Owasp: anyOf(f.OWASP),
+		MinScore: allScores.Min, MaxScore: allScores.Max,
 		Lim: f.Limit, Off: f.Offset,
 	}
-	switch {
-	case f.Status == StatusActive, f.Status == "" && f.ScanID == nil:
+	if len(f.Statuses) == 0 && f.ScanID == nil {
 		arg.Statuses = []string{StatusOpen, StatusConfirmed}
-	case f.Status != "" && f.Status != StatusAll:
-		arg.Statuses = []string{f.Status}
+	}
+	if len(f.CWEs) > 0 {
+		arg.Cwes = f.CWEs
 	}
 	if text := strings.TrimSpace(f.Query); text != "" {
 		arg.Pattern = new(db.Contains(text))
 	}
 	if f.CVSS != nil {
 		arg.MinScore, arg.MaxScore = f.CVSS.Min, f.CVSS.Max
-	}
-	if f.Severity != nil {
-		r := severityScores[*f.Severity]
-		arg.MinSeverity, arg.MaxSeverity = r.Min, r.Max
 	}
 	var out Page
 	err := s.snapshot(ctx, func(q *sqlc.Queries) error {

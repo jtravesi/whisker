@@ -7,8 +7,8 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { api } from "../../api/client.ts";
 import type { components } from "../../api/schema.gen.ts";
 import { PROJECTS_KEY } from "../projects/api.ts";
-import type { Filters } from "./filters.ts";
-import { PAGE_SIZE, type TextField, type VulnerabilityDetail } from "./format.ts";
+import { keysOf, type Filters } from "./filters.ts";
+import { PAGE_SIZE, STATUS_LABELS, type TextField, type VulnerabilityDetail } from "./format.ts";
 
 export const FINDINGS_KEY = ["findings"] as const;
 
@@ -21,12 +21,13 @@ function filterQuery(f: Filters) {
     limit: PAGE_SIZE,
     offset: f.page * PAGE_SIZE,
     ...(f.q && { q: f.q }),
-    ...(f.severity && { severity: f.severity }),
-    ...(f.status && { status: f.status }),
-    ...(f.category && { category: f.category }),
-    ...(f.tool && { tool: f.tool }),
-    ...(f.cwe !== null && { cwe: f.cwe }),
-    ...(f.owasp && { owasp: f.owasp }),
+    ...(f.severity.length && { severity: [...f.severity] }),
+    // Without it, the API takes its default: every status has to be named.
+    ...(f.status && { status: f.status.length ? [...f.status] : keysOf(STATUS_LABELS) }),
+    ...(f.category.length && { category: [...f.category] }),
+    ...(f.tool.length && { tool: [...f.tool] }),
+    ...(f.cwe.length && { cwe: [...f.cwe] }),
+    ...(f.owasp.length && { owasp: [...f.owasp] }),
     ...(f.cvss && { cvss: f.cvss }),
     ...(f.scan && { scan_id: f.scan }),
     ...(f.isNew && { new: true }),

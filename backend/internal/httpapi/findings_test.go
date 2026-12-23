@@ -131,7 +131,7 @@ func TestListVulnerabilities(t *testing.T) {
 		t.Errorf("counts %+v, CWEs %v", list.Severities, list.Cwes)
 	}
 	v := list.Vulnerabilities[0]
-	if v.Status != VulnerabilityStatusOpen || !v.New || v.FirstScan.Number != 3 || v.LastScan.Number != 5 ||
+	if v.Status != Open || !v.New || v.FirstScan.Number != 3 || v.LastScan.Number != 5 ||
 		v.Tool != Opengrep || v.RuleId != "py-code-injection-eval" || !slices.Equal(v.Cwe, []int64{95, 94}) ||
 		v.Owasp == nil || v.Owasp.Id != "A05:2025" || v.Owasp.Name != "Injection" || v.Cvss.V31.Score != 9.8 ||
 		v.Cvss.V40.Vector == "" || v.Severity != SeverityCritical || v.Confidence != ConfidenceMedium || v.Location.File != "app/views.py" ||
@@ -148,10 +148,11 @@ func TestListVulnerabilities(t *testing.T) {
 	if rec.Code != http.StatusOK || !reflect.DeepEqual(w.ff.filter, findings.Filter{Limit: 50}) {
 		t.Errorf("defaults: %d, %+v", rec.Code, w.ff.filter)
 	}
-	rec = serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"?q=a%25%20b&severity=none&cvss=7.0-8.9&status=all&category=sca&tool=trivy-sca&cwe=79&owasp=A05&new=true", "", w.as("viewer")...)
+	rec = serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"?q=a%25%20b&severity=none&cvss=7.0-8.9&status=open&status=fixed&category=sca&category=sast&tool=trivy-sca&tool=opengrep&cwe=79&cwe=89&owasp=A05&owasp=A10&new=true", "", w.as("viewer")...)
 	want := findings.Filter{
-		Query: "a% b", Severity: new(findings.SeverityNone), CVSS: &findings.Range{Min: 7, Max: 8.9}, Status: "all", Category: new("sca"),
-		Tool: new("trivy-sca"), CWE: new(int32(79)), OWASP: new("A05:2025"), New: true, Limit: 50,
+		Query: "a% b", Severities: []findings.Severity{"none"}, CVSS: &findings.Range{Min: 7, Max: 8.9}, Statuses: []string{"open", "fixed"},
+		Categories: []string{"sca", "sast"},
+		Tools:      []string{"trivy-sca", "opengrep"}, CWEs: []int32{79, 89}, OWASP: []string{"A05:2025", "A10:2025"}, New: true, Limit: 50,
 	}
 	if rec.Code != http.StatusOK || !reflect.DeepEqual(w.ff.filter, want) {
 		t.Errorf("filters: %d, %+v", rec.Code, w.ff.filter)
@@ -159,6 +160,10 @@ func TestListVulnerabilities(t *testing.T) {
 	for _, query := range []string{
 		"?limit=101", "?limit=0", "?offset=-1", "?scan_id=1", "?q=" + strings.Repeat("a", 201), "?severity=info", "?cvss=0-10", "?status=wontfix",
 		"?category=dast", "?tool=zap", "?cwe=0", "?cwe=x", "?cwe=2147483648", "?owasp=A11", "?new=maybe",
+		"?severity=high&severity=info", "?severity=high,low", "?severity=", "?status=all", "?status=open&status=active", "?cwe=79&cwe=x",
+		"?severity=high" + strings.Repeat("&severity=high", 5), "?status=open" + strings.Repeat("&status=open", 5),
+		"?category=sca" + strings.Repeat("&category=sca", 3), "?tool=opengrep" + strings.Repeat("&tool=opengrep", 3),
+		"?owasp=A01" + strings.Repeat("&owasp=A01", 10), "?cwe=79" + strings.Repeat("&cwe=79", 50),
 	} {
 		if rec := serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", query, rec.Code)
@@ -187,15 +192,16 @@ func TestListAllVulnerabilities(t *testing.T) {
 
 	project, scan := uuid.New(), uuid.New()
 	rec = serve(w.h, http.MethodGet, path+"?project_id="+project.String()+"&scan_id="+scan.String()+
-		"&q=a%25%20b&severity=none&cvss=7.0-8.9&status=all&category=sca&tool=trivy-sca&cwe=79&owasp=A05&new=true&limit=10&offset=20", "", w.as("viewer")...)
+		"&q=a%25%20b&severity=none&cvss=7.0-8.9&status=open&status=fixed&category=sca&category=sast&tool=trivy-sca&tool=opengrep&cwe=79&cwe=89&owasp=A05&owasp=A10&new=true&limit=10&offset=20", "", w.as("viewer")...)
 	want := findings.Filter{
-		ScanID: &scan, Query: "a% b", Severity: new(findings.SeverityNone), CVSS: &findings.Range{Min: 7, Max: 8.9}, Status: "all", Category: new("sca"),
-		Tool: new("trivy-sca"), CWE: new(int32(79)), OWASP: new("A05:2025"), New: true, Limit: 10, Offset: 20,
+		ScanID: &scan, Query: "a% b", Severities: []findings.Severity{"none"}, CVSS: &findings.Range{Min: 7, Max: 8.9}, Statuses: []string{"open", "fixed"},
+		Categories: []string{"sca", "sast"},
+		Tools:      []string{"trivy-sca", "opengrep"}, CWEs: []int32{79, 89}, OWASP: []string{"A05:2025", "A10:2025"}, New: true, Limit: 10, Offset: 20,
 	}
 	if rec.Code != http.StatusOK || w.ff.project == nil || *w.ff.project != project || !reflect.DeepEqual(w.ff.filter, want) {
 		t.Errorf("filters: %d, %v, %+v", rec.Code, w.ff.project, w.ff.filter)
 	}
-	for _, query := range []string{"?limit=101", "?offset=-1", "?project_id=webshop", "?severity=info", "?q=" + strings.Repeat("a", 201)} {
+	for _, query := range []string{"?limit=101", "?offset=-1", "?project_id=webshop", "?severity=info", "?severity=high&severity=info", "?q=" + strings.Repeat("a", 201)} {
 		if rec := serve(w.h, http.MethodGet, path+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", query, rec.Code)
 		}
