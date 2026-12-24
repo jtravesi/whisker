@@ -94,9 +94,13 @@ services:
     volumes:
       # Uploaded archives: the api writes them, the worker removes them.
       - uploads:/var/lib/whisker/uploads
+      # The scope-gateway's socket: connecting to it needs no write access.
+      - gateway-socket:/run/whisker-gateway:ro
     networks: [backend]
     depends_on:
       migrate: {condition: service_completed_successfully}
+      # Started, not healthy: only saving targets needs it.
+      scope-gateway: {condition: service_started}
     healthcheck:
       test: ["CMD", "/usr/local/bin/api", "healthcheck"]
       interval: 10s
@@ -187,6 +191,33 @@ services:
         limits: {cpus: "0.5", memory: 64m, pids: 64}
     restart: unless-stopped
 
+  # Looks up the hosts of targets for the api, and will be the only way out
+  # for dynamic scans (SEC-01, SEC-02). It answers on a Unix socket, so no
+  # network reaches it, and has no access to PostgreSQL, Docker or the code.
+  scope-gateway:
+    <<: *hardening
+    image: whisker-backend:local
+    pull_policy: never
+    entrypoint: ["/usr/local/bin/scopegateway"]
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - gateway-socket:/run/whisker-gateway
+    networks: [targets]
+    depends_on:
+      # Only so that the image, which migrate builds, exists.
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/scopegateway", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits: {cpus: "0.5", memory: 64m, pids: 64}
+    restart: unless-stopped
+
   # Build only: the Opengrep tool image, with the project's rules in it.
   # Its containers are started by the worker through docker-proxy, never by
   # compose (the profile keeps `up` from running it).
@@ -200,7 +231,7 @@ services:
     profiles: [tools]
 
   # Keeps Trivy's vulnerability database up to date (F-005), so dependency
-  # scans run offline. The only service that needs to reach the internet: it
+  # scans run offline. It has its own way to the internet: it
   # shares no network with the others and has no access to code, PostgreSQL
   # or Docker (SEC-11). Its image also runs the Trivy scan jobs.
   trivy-db:
@@ -259,9 +290,12 @@ networks:
     internal: true
   # Outbound only, for trivy-db alone.
   egress: {}
+  # Outbound only, for the scope-gateway alone.
+  targets: {}
 
 volumes:
   pgdata:
+  gateway-socket:
   trivy-db:
     name: *trivy-db-volume
   uploads:

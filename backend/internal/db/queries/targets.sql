@@ -54,11 +54,12 @@ WHERE project_id = @project_id AND id = @id;
 -- name: DeleteTarget :exec
 DELETE FROM targets WHERE project_id = @project_id AND id = @id;
 
--- Keeps the row of a host that was there already.
+-- Keeps the row of a host that was there already, with its addresses.
 -- name: PutTargetHost :exec
-INSERT INTO target_hosts (target_id, host, port, position)
-VALUES (@target_id, @host, @port, @position)
-ON CONFLICT (target_id, host, port) DO UPDATE SET position = excluded.position;
+INSERT INTO target_hosts (target_id, host, port, position, checked_at, resolved)
+VALUES (@target_id, @host, @port, @position, sqlc.arg(now)::timestamptz, @resolved)
+ON CONFLICT (target_id, host, port) DO UPDATE
+SET position = excluded.position, checked_at = excluded.checked_at, resolved = excluded.resolved;
 
 -- name: DeleteTargetHost :exec
 DELETE FROM target_hosts WHERE target_id = @target_id AND host = @host AND port = @port;
@@ -74,3 +75,72 @@ WHERE a.target_id = sqlc.arg(target_id)::uuid;
 UPDATE target_authorisations
 SET ended_by = @ended_by, ended_at = sqlc.arg(now)::timestamptz, widened = @widened
 WHERE id = @id AND ended_at IS NULL;
+
+-- Marks which of a host's private addresses the last check found.
+-- name: MarkTargetAddresses :exec
+UPDATE target_addresses SET current = (address = ANY(sqlc.arg(addresses)::inet[]))
+WHERE target_id = @target_id AND host = @host AND port = @port;
+
+-- A request for an address the host no longer has asks for nothing.
+-- name: DropStaleAddressRequests :exec
+DELETE FROM target_addresses
+WHERE target_id = @target_id AND host = @host AND port = @port AND status = 'pending' AND NOT current;
+
+-- Asks for the addresses that have no row yet, and returns those.
+-- name: RequestNewAddresses :many
+INSERT INTO target_addresses (target_id, host, port, address, requested_by, requested_at)
+SELECT sqlc.arg(target_id)::uuid, sqlc.arg(host)::text, sqlc.arg(port)::int, a, sqlc.arg(requested_by)::uuid, sqlc.arg(now)::timestamptz
+FROM unnest(sqlc.arg(addresses)::inet[]) AS a
+ON CONFLICT (target_id, host, port, address) DO NOTHING
+RETURNING address;
+
+-- Asks again for what was refused or revoked.
+-- name: RequestAddressesAgain :many
+UPDATE target_addresses
+SET status = 'pending', requested_by = @requested_by, requested_at = sqlc.arg(now)::timestamptz,
+    decided_by = NULL, decided_at = NULL, reason = ''
+WHERE target_id = @target_id AND current AND status IN ('refused', 'revoked')
+RETURNING host, port, address;
+
+-- The private addresses the hosts of these targets have now.
+-- name: ListCurrentTargetAddresses :many
+SELECT target_id, host, port, address, status, reason FROM target_addresses
+WHERE target_id = ANY(@target_ids::uuid[]) AND current
+ORDER BY target_id, host, port, address;
+
+-- The two lists of the admins' screen, newest first. Requests of archived
+-- projects are left out: nothing can be decided about them.
+-- name: ListPrivateAddresses :many
+SELECT sqlc.embed(a), t.name AS target_name, p.id AS project_id, p.name AS project_name,
+       r.username AS requested_by_username, d.username AS decided_by_username
+FROM target_addresses a
+JOIN targets t ON t.id = a.target_id
+JOIN projects p ON p.id = t.project_id
+JOIN users r ON r.id = a.requested_by
+LEFT JOIN users d ON d.id = a.decided_by
+WHERE a.status = @status AND (a.status <> 'pending' OR p.archived_at IS NULL)
+ORDER BY coalesce(a.decided_at, a.requested_at) DESC, a.id
+LIMIT @lim OFFSET @off;
+
+-- name: CountPrivateAddresses :one
+SELECT count(*) FILTER (WHERE a.status = 'pending' AND p.archived_at IS NULL) AS pending,
+       count(*) FILTER (WHERE a.status = 'approved') AS approved
+FROM target_addresses a
+JOIN targets t ON t.id = a.target_id
+JOIN projects p ON p.id = t.project_id
+WHERE a.status IN ('pending', 'approved');
+
+-- name: GetPrivateAddress :one
+SELECT sqlc.embed(a), t.name AS target_name, p.id AS project_id, p.name AS project_name,
+       r.username AS requested_by_username, d.username AS decided_by_username
+FROM target_addresses a
+JOIN targets t ON t.id = a.target_id
+JOIN projects p ON p.id = t.project_id
+JOIN users r ON r.id = a.requested_by
+LEFT JOIN users d ON d.id = a.decided_by
+WHERE a.id = @id;
+
+-- name: DecidePrivateAddress :exec
+UPDATE target_addresses
+SET status = @status, reason = @reason, decided_by = @decided_by, decided_at = sqlc.arg(now)::timestamptz
+WHERE id = @id;

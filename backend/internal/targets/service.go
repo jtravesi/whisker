@@ -24,13 +24,15 @@ import (
 
 // Service implements targets.
 type Service struct {
-	pool *pgxpool.Pool
-	now  func() time.Time
+	pool     *pgxpool.Pool
+	resolver Resolver
+	now      func() time.Time
 }
 
-// NewService returns a targets service backed by pool.
-func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, now: time.Now}
+// NewService returns a targets service backed by pool, that looks up hosts
+// with resolver.
+func NewService(pool *pgxpool.Pool, resolver Resolver) *Service {
+	return &Service{pool: pool, resolver: resolver, now: time.Now}
 }
 
 // read runs fn on one snapshot, so that a target, its hosts and its
@@ -157,6 +159,29 @@ func load(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, id *uuid.UU
 	for _, h := range hosts {
 		t := byID[h.TargetID]
 		t.Scope.Hosts = append(t.Scope.Hosts, scope.Host{Name: h.Host, Port: int(h.Port)})
+		c := HostCheck{Status: HostPublic}
+		switch {
+		case h.CheckedAt == nil:
+			c.Status = HostUnchecked
+		case !h.Resolved:
+			c.Status = HostUnresolved
+		}
+		t.Checks = append(t.Checks, c)
+	}
+	addrs, err := q.ListCurrentTargetAddresses(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range addrs {
+		t := byID[a.TargetID]
+		c := &t.Checks[slices.Index(t.Scope.Hosts, scope.Host{Name: a.Host, Port: int(a.Port)})]
+		if c.Status == HostUnresolved {
+			continue // what it had before
+		}
+		c.Status = HostPrivate
+		if st := Approval(a.Status); st.rank() > c.Approval.rank() {
+			c.Approval, c.Reason = st, a.Reason
+		}
 	}
 	auths, err := q.LatestTargetAuthorisations(ctx, ids)
 	if err != nil {
@@ -197,25 +222,28 @@ func event(p auth.Principal, a projects.Access, action audit.Action, meta auth.R
 	return projects.AuditEvent(p, a, action, meta, details)
 }
 
-func putHosts(ctx context.Context, q *sqlc.Queries, id uuid.UUID, hosts []scope.Host) error {
-	for i, h := range hosts {
-		if err := q.PutTargetHost(ctx, sqlc.PutTargetHostParams{
-			TargetID: id, Host: h.Name, Port: int32(h.Port), Position: int32(i), //nolint:gosec // G115: both bounded by normalise
-		}); err != nil {
-			return err
-		}
+// check validates what a person wrote and looks up its hosts. It runs
+// before the transaction, which would keep the project locked meanwhile.
+func (s *Service) check(ctx context.Context, p auth.Principal, projectID uuid.UUID, in Input) (Input, map[string]lookup, error) {
+	if err := s.mayManage(ctx, p, projectID); err != nil {
+		return Input{}, nil, err
 	}
-	return nil
+	in, err := in.normalise()
+	if err != nil {
+		return Input{}, nil, err
+	}
+	found, err := s.lookUp(ctx, in.Scope.Hosts)
+	return in, found, err
 }
 
 // Add adds a target to an active project.
 func (s *Service) Add(ctx context.Context, p auth.Principal, projectID uuid.UUID, in Input, meta auth.RequestMeta) (Target, error) {
+	in, found, err := s.check(ctx, p, projectID, in)
+	if err != nil {
+		return Target{}, err
+	}
 	var out Target
-	err := s.change(ctx, p, projectID, func(q *sqlc.Queries, a projects.Access) error {
-		in, err := in.normalise()
-		if err != nil {
-			return err
-		}
+	err = s.change(ctx, p, projectID, func(q *sqlc.Queries, a projects.Access) error {
 		n, err := q.CountTargets(ctx, projectID)
 		if err != nil {
 			return err
@@ -232,10 +260,10 @@ func (s *Service) Add(ctx context.Context, p auth.Principal, projectID uuid.UUID
 		if err != nil {
 			return err
 		}
-		if err := putHosts(ctx, q, id, in.Scope.Hosts); err != nil {
+		if err := audit.Record(ctx, q, now, event(p, a, audit.ActionTargetAdded, meta, id, in.Name, nil)); err != nil {
 			return err
 		}
-		if err := audit.Record(ctx, q, now, event(p, a, audit.ActionTargetAdded, meta, id, in.Name, nil)); err != nil {
+		if err := putHosts(ctx, q, p, a, id, in, found, now, meta); err != nil {
 			return err
 		}
 		out, err = get(ctx, q, projectID, id)
@@ -271,10 +299,18 @@ func (in Input) changed(next Input) []string {
 
 // Update edits a target the person saw in the given version. Widening the
 // scope ends a valid authorisation: without endAuthorisation it is refused
-// with a *WidenedError.
+// with a *WidenedError. Saving it without changes checks its hosts again.
 func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, version int32, in Input, endAuthorisation bool, meta auth.RequestMeta) (Target, error) {
+	// Before anything is looked up: another project's target is not found.
+	if _, err := s.Get(ctx, p, projectID, id); err != nil {
+		return Target{}, err
+	}
+	in, found, err := s.check(ctx, p, projectID, in)
+	if err != nil {
+		return Target{}, err
+	}
 	var out Target
-	err := s.change(ctx, p, projectID, func(q *sqlc.Queries, a projects.Access) error {
+	err = s.change(ctx, p, projectID, func(q *sqlc.Queries, a projects.Access) error {
 		cur, err := get(ctx, q, projectID, id)
 		if err != nil {
 			return err
@@ -282,21 +318,20 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, id uu
 		if cur.Version != version {
 			return ErrChanged
 		}
-		in, err := in.normalise()
-		if err != nil {
-			return err
-		}
+		now := s.now()
 		fields := cur.changed(in)
 		if len(fields) == 0 {
-			out = cur
-			return nil
+			if err := putHosts(ctx, q, p, a, id, in, found, now, meta); err != nil {
+				return err
+			}
+			out, err = get(ctx, q, projectID, id)
+			return err
 		}
 		widened := cur.Scope.Widened(in.Scope)
 		ends := cur.Authorised() && len(widened) > 0
 		if ends && !endAuthorisation {
 			return &WidenedError{Changes: widened}
 		}
-		now := s.now()
 		if err := q.UpdateTarget(ctx, sqlc.UpdateTargetParams{
 			ProjectID: projectID, ID: id, Name: in.Name, StartUrl: in.StartURL, AllowedPaths: in.Scope.Allowed, ExcludedPaths: in.Scope.Excluded,
 			MaxRequestsPerSecond:      int32(in.MaxRequestsPerSec), //nolint:gosec // G115: bounded by normalise
@@ -312,10 +347,10 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, id uu
 				return err
 			}
 		}
-		if err := putHosts(ctx, q, id, in.Scope.Hosts); err != nil {
+		if err := audit.Record(ctx, q, now, event(p, a, audit.ActionTargetUpdated, meta, id, in.Name, map[string]any{"fields": fields})); err != nil {
 			return err
 		}
-		if err := audit.Record(ctx, q, now, event(p, a, audit.ActionTargetUpdated, meta, id, in.Name, map[string]any{"fields": fields})); err != nil {
+		if err := putHosts(ctx, q, p, a, id, in, found, now, meta); err != nil {
 			return err
 		}
 		if ends {

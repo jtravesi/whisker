@@ -29,6 +29,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/db"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/findings"
+	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/httpapi"
 	"github.com/jtravesi/whisker/backend/internal/logging"
 	"github.com/jtravesi/whisker/backend/internal/opengrep"
@@ -131,7 +132,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Available: []string{opengrep.Name, trivy.SCA, trivy.Secrets}, NeedDatabase: []string{trivy.SCA},
 	})
 	findingSvc := findings.NewService(pool)
-	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc, uploadSvc, scanSvc, findingSvc, triage.NewService(pool), targets.NewService(pool)), authSvc,
+	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc, uploadSvc, scanSvc, findingSvc, triage.NewService(pool), targets.NewService(pool, gateway.NewClient(gateway.Socket))), authSvc,
 		httpapi.RouterConfig{TrustedProxies: cfg.TrustedProxies, Projects: projectSvc, MaxUploadBytes: cfg.Uploads.MaxArchiveBytes})
 	if err != nil {
 		return err

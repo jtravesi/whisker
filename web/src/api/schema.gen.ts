@@ -470,7 +470,7 @@ export interface paths {
         put?: never;
         /**
          * Add a target to an active project
-         * @description A project has up to 50 targets.
+         * @description A project has up to 50 targets. Saving a target, here or when editing it, looks up its hosts and asks the admins to approve their private addresses.
          */
         post: operations["addTarget"];
         delete?: never;
@@ -522,6 +522,100 @@ export interface paths {
          * @description Recording it again adds another record. The newest one counts.
          */
         post: operations["authoriseTarget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/targets/{targetId}/address-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the admins again for the private addresses they refused or revoked */
+        post: operations["requestTargetAddresses"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/private-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the private addresses waiting for approval and the approved ones */
+        get: operations["listPrivateAddresses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/private-addresses/{addressId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let scans of the target reach a private address */
+        post: operations["approvePrivateAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/private-addresses/{addressId}/refuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refuse a private address */
+        post: operations["refusePrivateAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/private-addresses/{addressId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take back an approval */
+        post: operations["revokePrivateAddress"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1216,6 +1310,22 @@ export interface components {
         TargetAuthorisationList: {
             authorisations: components["schemas"]["TargetAuthorisation"][];
         };
+        /** @description A host of the target, and what was found when the target was last saved */
+        TargetHostState: {
+            host: string;
+            port: number;
+            /**
+             * @description `unchecked`: saved before whisker checked addresses; save the target again. `unresolved`: the name has no address now.
+             * @enum {string}
+             */
+            status: "unchecked" | "unresolved" | "public" | "private";
+            /**
+             * @description For private hosts. With several addresses, the one furthest from approved. The addresses are only shown to admins, in the private addresses.
+             * @enum {string}
+             */
+            approval?: "pending" | "approved" | "refused" | "revoked";
+            refusal_reason?: string;
+        };
         Target: {
             /** Format: uuid */
             id: string;
@@ -1223,8 +1333,7 @@ export interface components {
             name: string;
             /** @description http or https, inside the target's own scope */
             start_url: string;
-            /** @description 1 to 20 */
-            hosts: components["schemas"]["TargetHost"][];
+            hosts: components["schemas"]["TargetHostState"][];
             /** @description At most 50. For all the hosts, with everything below each one. Empty means every path. */
             allowed_paths: string[];
             /** @description At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones. */
@@ -1246,6 +1355,42 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        PrivateAddress: {
+            /** Format: uuid */
+            id: string;
+            project: components["schemas"]["ProjectRef"];
+            target: components["schemas"]["TargetRef"];
+            host: string;
+            port: number;
+            address: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "refused" | "revoked";
+            requested_by: components["schemas"]["UserRef"];
+            /** Format: date-time */
+            requested_at: string;
+            decided_by?: components["schemas"]["UserRef"];
+            /** Format: date-time */
+            decided_at?: string;
+            refusal_reason?: string;
+        };
+        TargetRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        PrivateAddressList: {
+            /** @description Without those of archived projects */
+            pending: components["schemas"]["PrivateAddress"][];
+            /** Format: int64 */
+            pending_total: number;
+            approved: components["schemas"]["PrivateAddress"][];
+            /** Format: int64 */
+            approved_total: number;
+        };
+        RefuseAddressRequest: {
+            /** @description At most 200 characters. The people of the project see it. */
+            reason?: string;
+        };
         TargetList: {
             targets: components["schemas"]["Target"][];
         };
@@ -1255,10 +1400,10 @@ export interface components {
             /** @description Position in the list, from 0, for the fields that are lists */
             index?: number;
             /**
-             * @description `out_of_range`: too long, too many or outside the limits. `out_of_scope`: the start URL is not inside the target's own scope.
+             * @description `out_of_range`: too long, too many or outside the limits. `out_of_scope`: the start URL is not inside the target's own scope. `address_not_allowed`: the host has an address that nobody can approve, such as a loopback one.
              * @enum {string}
              */
-            reason: "invalid" | "duplicate" | "out_of_range" | "out_of_scope";
+            reason: "invalid" | "duplicate" | "out_of_range" | "out_of_scope" | "address_not_allowed";
         };
         TargetError: {
             error: string;
@@ -1912,6 +2057,15 @@ export interface components {
                 "application/json": components["schemas"]["User"];
             };
         };
+        /** @description The private address after the change */
+        PrivateAddressResponse: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PrivateAddress"];
+            };
+        };
         /** @description Invalid request. Code `invalid_target` when it says which fields are wrong. */
         InvalidTarget: {
             headers: {
@@ -1921,7 +2075,7 @@ export interface components {
                 "application/json": components["schemas"]["TargetError"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `archived`, `name_taken`, `target_limit` (the project has no room for another target), `target_changed` (someone else edited it) and `scope_widened`. */
+        /** @description The change conflicts with the current state. Codes: `archived`, `name_taken`, `target_limit` (the project has no room for another target), `target_changed` (someone else edited it), `scope_widened` and `nothing_to_request` (no address was refused or revoked). */
         TargetConflict: {
             headers: {
                 [name: string]: unknown;
@@ -1939,7 +2093,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`. */
+        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is no longer waiting, or no longer approved). */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -1993,7 +2147,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Temporarily unable to process the request; retry later. Code `storage_full` when there is no room for an upload. */
+        /** @description Temporarily unable to process the request; retry later. Code `storage_full` when there is no room for an upload, and `resolver_unavailable` when the hosts of a target cannot be looked up. */
         ServiceUnavailable: {
             headers: {
                 [name: string]: unknown;
@@ -2029,6 +2183,7 @@ export interface components {
         ProjectId: string;
         MemberUserId: string;
         TargetId: string;
+        AddressId: string;
         UploadId: string;
         ScanId: string;
         VulnerabilityId: string;
@@ -2772,6 +2927,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["TargetConflict"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getTarget: {
@@ -2830,6 +2986,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["TargetConflict"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     deleteTarget: {
@@ -2913,6 +3070,117 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["TargetConflict"];
+        };
+    };
+    requestTargetAddresses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The target after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Target"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TargetConflict"];
+        };
+    };
+    listPrivateAddresses: {
+        parameters: {
+            query?: {
+                /** @description Skips this many of each list */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of both lists, newest first, at most 200 of each */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivateAddressList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    approvePrivateAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PrivateAddressResponse"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    refusePrivateAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefuseAddressRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["PrivateAddressResponse"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    revokePrivateAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PrivateAddressResponse"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listCodeUploads: {

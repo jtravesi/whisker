@@ -349,3 +349,14 @@ func (d DB) LogValue() slog.Value {
 		slog.String("sslmode", d.SSLMode),
 	)
 }
+
+// LoadLogLevel reads LOG_LEVEL, for the services with no other setting.
+func LoadLogLevel(getenv func(string) string) (slog.Level, error) {
+	level := slog.LevelInfo
+	if v := getenv("LOG_LEVEL"); v != "" {
+		if err := level.UnmarshalText([]byte(v)); err != nil {
+			return 0, errors.New("LOG_LEVEL must be one of debug, info, warn, error")
+		}
+	}
+	return level, nil
+}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jtravesi/whisker/backend/internal/auth"
+	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scope"
 	"github.com/jtravesi/whisker/backend/internal/targets"
@@ -78,6 +81,79 @@ func (f *fakeTargets) Authorisations(context.Context, auth.Principal, uuid.UUID,
 	return []targets.Authorisation{}, f.err
 }
 
+func (f *fakeTargets) RequestAddresses(context.Context, auth.Principal, uuid.UUID, uuid.UUID, auth.RequestMeta) (targets.Target, error) {
+	return f.one()
+}
+
+func cannedAddress(status targets.Approval) targets.PrivateAddress {
+	return targets.PrivateAddress{
+		ID: uuid.New(), ProjectID: uuid.New(), ProjectName: "acme-webshop", TargetID: uuid.New(), TargetName: "portal",
+		Host: scope.Host{Name: "portal.internal.example.com", Port: 8080}, Address: netip.MustParseAddr("10.20.4.15"), Status: status,
+		RequestedBy: targets.User{ID: uuid.New(), Username: "jdoe"}, RequestedAt: time.Now(),
+	}
+}
+
+func (f *fakeTargets) PrivateAddresses(context.Context, auth.Principal, int32) (targets.PrivateAddresses, error) {
+	return targets.PrivateAddresses{Pending: []targets.PrivateAddress{cannedAddress(targets.ApprovalPending)}, PendingTotal: 1}, f.err
+}
+
+func (f *fakeTargets) Approve(context.Context, auth.Principal, uuid.UUID, auth.RequestMeta) (targets.PrivateAddress, error) {
+	return cannedAddress(targets.ApprovalApproved), f.err
+}
+
+func (f *fakeTargets) Refuse(_ context.Context, _ auth.Principal, _ uuid.UUID, reason string, _ auth.RequestMeta) (targets.PrivateAddress, error) {
+	a := cannedAddress(targets.ApprovalRefused)
+	a.Reason = reason
+	return a, f.err
+}
+
+func (f *fakeTargets) Revoke(context.Context, auth.Principal, uuid.UUID, auth.RequestMeta) (targets.PrivateAddress, error) {
+	return cannedAddress(targets.ApprovalRevoked), f.err
+}
+
+// Only admins read and decide about private addresses (SEC-02).
+func TestPrivateAddressesAreForAdmins(t *testing.T) {
+	w := newProjectWorld(t)
+	id := "/api/v1/private-addresses/" + uuid.NewString()
+	for _, c := range []struct{ method, path, body, want string }{
+		{http.MethodGet, "/api/v1/private-addresses", "", `"address":"10.20.4.15"`},
+		{http.MethodGet, "/api/v1/private-addresses?offset=200", "", `"pending_total":1`},
+		{http.MethodPost, id + "/approve", "", `"status":"approved"`},
+		{http.MethodPost, id + "/refuse", `{"reason":"Production"}`, `"refusal_reason":"Production"`},
+		{http.MethodPost, id + "/refuse", `{}`, `"status":"refused"`},
+		{http.MethodPost, id + "/revoke", "", `"status":"revoked"`},
+	} {
+		for _, who := range []string{"viewer", "analyst", "manager", "outsider"} {
+			if rec := serve(w.h, c.method, c.path, c.body, w.as(who)...); rec.Code != 403 {
+				t.Errorf("%s %s as %s: %d", c.method, c.path, who, rec.Code)
+			}
+		}
+		if rec := serve(w.h, c.method, c.path, c.body); rec.Code != 401 {
+			t.Errorf("%s %s without session: %d", c.method, c.path, rec.Code)
+		}
+		if rec := serve(w.h, c.method, c.path, c.body, w.as("admin")...); rec.Code != 200 || !strings.Contains(rec.Body.String(), c.want) {
+			t.Errorf("%s %s as admin: %d %s", c.method, c.path, rec.Code, rec.Body)
+		}
+	}
+	for err, want := range map[error]int{targets.ErrAddressNotFound: 404, targets.ErrAddressChanged: 409, projects.ErrArchived: 409} {
+		w.fg.err = err
+		if rec := serve(w.h, http.MethodPost, id+"/approve", "", w.as("admin")...); rec.Code != want {
+			t.Errorf("%v: %d, want %d", err, rec.Code, want)
+		}
+	}
+}
+
+func TestTargetHostStates(t *testing.T) {
+	w := newProjectWorld(t)
+	tg := cannedTarget()
+	tg.Checks = []targets.HostCheck{{Status: targets.HostPrivate, Approval: targets.ApprovalRefused, Reason: "Production"}}
+	w.fg.target = &tg
+	rec := serve(w.h, http.MethodGet, "/api/v1/projects/"+w.project.String()+"/targets/"+tg.ID.String(), "", w.as("manager")...)
+	if !strings.Contains(rec.Body.String(), `"hosts":[{"approval":"refused","host":"staging.example.com","port":443,"refusal_reason":"Production","status":"private"}]`) {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestTargetErrors(t *testing.T) {
 	w := newProjectWorld(t)
 	one := 1
@@ -98,6 +174,8 @@ func TestTargetErrors(t *testing.T) {
 			`{"error":"invalid_target","fields":[{"field":"hosts","index":1,"reason":"duplicate"}]}`},
 		{&targets.WidenedError{Changes: []scope.Change{{Kind: scope.HostAdded, Host: &scope.Host{Name: "b.example", Port: 443}}, {Kind: scope.ExcludedPathRemoved, Path: "/logout"}}}, 409,
 			`{"error":"scope_widened","widened":[{"host":{"host":"b.example","port":443},"kind":"host_added"},{"kind":"excluded_path_removed","path":"/logout"}]}`},
+		{targets.ErrNothingToRequest, 409, `{"error":"nothing_to_request"}`},
+		{fmt.Errorf("%w: dial unix /run/x", gateway.ErrUnavailable), 503, `{"error":"resolver_unavailable"}`},
 		{errors.New("db down"), 500, `{"error":"internal error"}`},
 	} {
 		w.fg.err = c.err

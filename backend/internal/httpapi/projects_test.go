@@ -174,6 +174,7 @@ var projectSamples = map[string]struct{ query, body string }{
 	"DELETE /api/v1/projects/{projectId}/targets/{targetId}":                     {},
 	"GET /api/v1/projects/{projectId}/targets/{targetId}/authorisations":         {},
 	"POST /api/v1/projects/{projectId}/targets/{targetId}/authorisations":        {body: `{"version":1}`},
+	"POST /api/v1/projects/{projectId}/targets/{targetId}/address-requests":      {},
 	"POST /api/v1/projects/{projectId}/uploads":                                  {query: "?filename=app.zip", body: "PK\x03\x04 archive"},
 	"GET /api/v1/projects/{projectId}/uploads":                                   {},
 	"DELETE /api/v1/projects/{projectId}/uploads":                                {},

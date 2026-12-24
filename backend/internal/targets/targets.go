@@ -26,6 +26,8 @@ const (
 	MaxRequestsPerSec  = 50
 	// MaxAuthorisations bounds how many a list returns.
 	MaxAuthorisations = 100
+	// MaxPrivateAddresses bounds a page of each list of the admins' screen.
+	MaxPrivateAddresses = 200
 )
 
 var (
@@ -37,6 +39,15 @@ var (
 	ErrLimit = errors.New("too many targets")
 	// ErrChanged: the target is not in the version the person saw.
 	ErrChanged = errors.New("target has changed")
+	// ErrNothingToRequest: no address of the target was refused or revoked.
+	ErrNothingToRequest = errors.New("no address to ask for again")
+	// ErrAddressChanged: the private address is not in the status the
+	// decision needs.
+	ErrAddressChanged = errors.New("private address has changed")
+	// ErrAddressNotFound: no such private address.
+	ErrAddressNotFound = errors.New("private address not found")
+	// ErrInvalidReason: the reason of a refusal is too long or not text.
+	ErrInvalidReason = errors.New("invalid reason")
 )
 
 // Field names a field of the form.
@@ -62,6 +73,8 @@ const (
 	ReasonDuplicate  Reason = "duplicate"
 	ReasonOutOfRange Reason = "out_of_range"
 	ReasonOutOfScope Reason = "out_of_scope"
+	// ReasonAddress: the host has an address nobody can approve.
+	ReasonAddress Reason = "address_not_allowed"
 )
 
 // FieldError is one thing wrong with what the person wrote.
@@ -183,9 +196,61 @@ type Target struct {
 	CreatedBy User
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Checks has what is known about each host of the scope, in its order.
+	Checks []HostCheck
 	// Authorisation is the newest record, valid or not; nil when testing
 	// the target was never authorised.
 	Authorisation *Authorisation
+}
+
+// HostStatus is what the last check of a host found.
+type HostStatus string
+
+// Host statuses.
+const (
+	// HostUnchecked: saved before there were checks.
+	HostUnchecked  HostStatus = "unchecked"
+	HostUnresolved HostStatus = "unresolved"
+	HostPublic     HostStatus = "public"
+	HostPrivate    HostStatus = "private"
+)
+
+// Approval is the status of a private address.
+type Approval string
+
+// Approvals.
+const (
+	ApprovalPending  Approval = "pending"
+	ApprovalApproved Approval = "approved"
+	ApprovalRefused  Approval = "refused"
+	ApprovalRevoked  Approval = "revoked"
+)
+
+// rank orders approvals by how far they are from approved.
+func (a Approval) rank() int {
+	switch a {
+	case ApprovalApproved:
+		return 1
+	case ApprovalPending:
+		return 2
+	case ApprovalRevoked:
+		return 3
+	case ApprovalRefused:
+		return 4
+	}
+	return 0
+}
+
+// HostCheck is what the people of a project may know about a host. It never
+// has its private address: with it, whoever manages a project could map the
+// internal network (SEC-02).
+type HostCheck struct {
+	Status HostStatus
+	// Approval is set for private hosts. With several addresses, it is the
+	// one furthest from approved.
+	Approval Approval
+	// Reason of a refusal.
+	Reason string
 }
 
 // Authorised reports whether the current scope is authorised.

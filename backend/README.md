@@ -6,6 +6,7 @@ Go services: `api` (REST API, `cmd/api`) and `worker` (scan pipelines, `cmd/work
 | Path | Contents |
 |---|---|
 | `cmd/api` | API server. Subcommands: `serve` (default), `migrate`, `healthcheck`, `users create` / `users reset-mfa`, `secrets generate-key` |
+| `cmd/scopegateway` | Scope-gateway: looks up the hosts of targets for the api. Subcommand: `healthcheck` |
 | `cmd/worker` | Worker service (expired-session purge for now) |
 | `internal/auth` | Accounts, Argon2id passwords, sign-in and lockout, sessions, first-admin bootstrap (F-001) |
 | `internal/audit` | Append-only audit log writer and reader (SEC-60) |

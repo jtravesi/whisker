@@ -55,6 +55,12 @@ const (
 	ActionTargetAuthorised         Action = "target_authorised"
 	ActionTargetAuthorisationEnded Action = "target_authorisation_ended"
 
+	// Private addresses of targets (docs/specs.md, F-002).
+	ActionPrivateAddressRequested Action = "private_address_requested"
+	ActionPrivateAddressApproved  Action = "private_address_approved"
+	ActionPrivateAddressRefused   Action = "private_address_refused"
+	ActionPrivateAddressRevoked   Action = "private_address_revoked"
+
 	// Code uploads (docs/specs.md, F-003).
 	ActionCodeUploaded   Action = "code_uploaded"
 	ActionUploadRejected Action = "upload_rejected"

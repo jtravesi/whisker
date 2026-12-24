@@ -125,7 +125,7 @@ e2e: ## Browser end-to-end tests (Playwright) on a throwaway stack
 	status=0; \
 	$(E2E) up -d --build --wait web || status=1; \
 	if [ $$status -eq 0 ]; then $(E2E) run --rm playwright || status=1; fi; \
-	if [ $$status -ne 0 ]; then $(E2E) logs --no-color api worker docker-proxy web > web/test-results/stack.log 2>&1; fi; \
+	if [ $$status -ne 0 ]; then $(E2E) logs --no-color api worker docker-proxy scope-gateway web > web/test-results/stack.log 2>&1; fi; \
 	$(E2E_CLEAN); \
 	if [ $$status -ne 0 ]; then echo "e2e: FAILED (see web/test-results)" >&2; else echo "e2e: OK"; fi; \
 	exit $$status

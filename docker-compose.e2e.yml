@@ -54,10 +54,36 @@ services:
       SECRETS_ENCRYPTION_KEY: ${E2E_SECRETS_KEY:?run through make e2e}
     volumes:
       - uploads:/var/lib/whisker/uploads
+      - gateway-socket:/run/whisker-gateway:ro
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      scope-gateway: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/api", "healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # As in docker-compose.yml, with a private name that only exists here. On
+  # an internal network: the tests look up nothing outside.
+  scope-gateway:
+    image: whisker-backend:local
+    pull_policy: never
+    entrypoint: ["/usr/local/bin/scopegateway"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      LOG_LEVEL: warn
+    extra_hosts:
+      - "portal.internal.example.com:10.20.4.15"
+    volumes:
+      - gateway-socket:/run/whisker-gateway
+    networks: [targets]
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
-      test: ["CMD", "/usr/local/bin/api", "healthcheck"]
+      test: ["CMD", "/usr/local/bin/scopegateway", "healthcheck"]
       interval: 2s
       timeout: 5s
       retries: 30
@@ -159,8 +185,12 @@ networks:
   # worker <-> docker-proxy only.
   docker:
     internal: true
+  # scope-gateway only.
+  targets:
+    internal: true
 
 volumes:
+  gateway-socket:
   uploads:
     name: *uploads-volume
   # Created by `make e2e`, which also removes it.
