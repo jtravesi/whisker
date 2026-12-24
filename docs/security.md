@@ -17,7 +17,7 @@ Baseline: **OWASP ASVS 5.0 level 2**. Requirement IDs (`SEC-xx`) are referenced 
 | ID | Requirement |
 |---|---|
 | SEC-10 | Tool containers are ephemeral, rootless, unprivileged, with read-only root FS, seccomp default profile and CPU/memory/time limits |
-| SEC-11 | SAST containers run with no network. The vulnerability database they use is downloaded by a separate service (`trivy-db`) on its own network, without access to code, the database server or Docker, and mounted read-only. DAST containers can only reach the scope-gateway |
+| SEC-11 | SAST containers run with no network. The vulnerability database they use is downloaded by a separate service (`trivy-db`) on its own network, without access to code, the database server or Docker, and mounted read-only. DAST containers have no network either: only the socket of their own scan in the scope-gateway |
 | SEC-12 | `api` has no access to the Docker socket. `worker` reaches Docker only through a socket proxy that allow-lists both the API calls and the container settings a job may request (sandbox of SEC-10/11, allowed images, no host mounts, at most a small `noexec` tmpfs at `/tmp`) |
 | SEC-13 | Uploaded archives: size and file-count limits, no path traversal (zip slip), symlinks not followed, never executed. Extracted only inside a sandboxed tool container (SEC-10, SEC-11), never in the api |
 | SEC-14 | (Future, when Git cloning is added) no hooks, no submodules, size limits, tokens encrypted per SEC-40 |

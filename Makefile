@@ -11,7 +11,7 @@ COMPOSE := docker compose
 CHECK   := docker compose -f docker-compose.check.yml
 E2E     := docker compose -f docker-compose.e2e.yml
 
-.PHONY: help up down logs ps gen check check-backend check-rules check-trivy check-web test-targets secret-key e2e
+.PHONY: help up down logs ps gen check check-backend check-rules check-trivy check-gateway check-web test-targets secret-key e2e
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -52,6 +52,8 @@ check-backend:
 	$(MAKE) --no-print-directory check-rules || status=1; \
 	echo "==> trivy image"; \
 	$(MAKE) --no-print-directory check-trivy || status=1; \
+	echo "==> scope-gateway"; \
+	$(MAKE) --no-print-directory check-gateway || status=1; \
 	$(CHECK) down --remove-orphans >/dev/null 2>&1; \
 	if [ $$status -ne 0 ]; then echo "check-backend: FAILED" >&2; else echo "check-backend: OK"; fi; \
 	exit $$status
@@ -83,6 +85,36 @@ check-trivy:
 			> "$$dir/$$tool.json" || exit 1; \
 	done && \
 	$$check verify /work
+
+# Runs the real scope-gateway, a small application on another port of "this
+# computer" and, like a scan's tool, containers without network that only have
+# the socket of their scan. Everything happens in an internal network made
+# here: nothing goes out.
+GATEWAY_SANDBOX := --read-only --cap-drop ALL --security-opt no-new-privileges:true
+
+check-gateway:
+	@docker build -q --target runtime -t whisker-backend:local backend >/dev/null
+	@dir=$$(mktemp -d); chmod 755 "$$dir"; id=whisker-gwcheck-$$$$; \
+	trap 'docker rm -f $$id-gateway $$id-app >/dev/null 2>&1; \
+		docker volume rm -f $$id-control $$id-scans >/dev/null 2>&1; \
+		docker network rm $$id >/dev/null 2>&1; rm -rf "$$dir"' EXIT; \
+	$(CHECK) run --rm --no-deps -e CGO_ENABLED=0 -v $$dir:/work backend-dev go build -o /work/check ./internal/gateway/gatewaycheck || exit 1; \
+	tool="docker run --rm --network none $(GATEWAY_SANDBOX) -v $$dir:/work:ro --entrypoint /work/check"; \
+	docker run --rm --network none -u $$(id -u):$$(id -g) -v $$dir:/work --entrypoint /work/check whisker-backend:local prepare /work/stack && \
+	docker network create --internal $$id >/dev/null && \
+	docker run -d --name $$id-app --network $$id $(GATEWAY_SANDBOX) -v $$dir:/work:ro \
+		--entrypoint /work/check whisker-backend:local app >/dev/null && \
+	app=$$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $$id-app) && \
+	docker run -d --name $$id-gateway --network $$id $(GATEWAY_SANDBOX) --add-host host.docker.internal:$$app \
+		-v $$id-control:/run/whisker-control -v $$id-scans:/run/whisker-scans --tmpfs /run/whisker-gateway:uid=65532,mode=0700 \
+		-v $$dir/stack:/run/whisker-stack:ro --entrypoint /usr/local/bin/scopegateway whisker-backend:local >/dev/null && \
+	$$tool -v $$id-control:/run/whisker-control:ro whisker-backend:local open && \
+	for scan in 1 2; do \
+		$$tool --mount type=volume,src=$$id-scans,dst=/scan,readonly,volume-subpath=00000000-0000-4000-8000-00000000000$$scan \
+			whisker-backend:local scan $$scan $$app || exit 1; \
+	done && \
+	$$tool -v $$id-control:/run/whisker-control:ro whisker-backend:local close || \
+	{ docker logs $$id-gateway 2>&1 | tail -20; exit 1; }
 
 # Same pattern as check-backend: every step runs, failure is reported at the end.
 check-web:

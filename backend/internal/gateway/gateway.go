@@ -1,10 +1,13 @@
 // Package gateway is the scope-gateway: the only whisker service with a way
-// out to the targets of dynamic scans (SEC-01, SEC-02). For now it only
-// answers which addresses a name has; the proxy that enforces the scope of a
-// scan comes with ZAP.
+// out to the targets of dynamic scans (SEC-01, SEC-02). It answers the api
+// which addresses a name has, and it is the proxy that lets each scan reach
+// its scope and nothing else.
 //
-// It listens on a Unix socket in a volume that it shares with the api. No
-// network reaches it, so scanned applications and tool containers cannot.
+// It only listens on Unix sockets, each in a volume that it shares with who
+// uses it: one for the api, one for the worker, which opens and closes the
+// access of scans, and one for each scan. No network reaches it, so scanned
+// applications cannot, and a tool's container has only the socket of its own
+// scan.
 package gateway
 
 import (
@@ -26,8 +29,17 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/stack"
 )
 
-// Socket is where the gateway answers the api, in the shared volume.
-const Socket = "/run/whisker-gateway/resolve.sock"
+const (
+	// Socket is where the gateway answers the api.
+	Socket = "/run/whisker-gateway/resolve.sock"
+	// ControlSocket is where it answers the worker.
+	ControlSocket = "/run/whisker-control/control.sock"
+	// ScansDir has a folder for each scan, named after its ID, with only its
+	// ScanSocket. The scan's container mounts that folder and no other.
+	ScansDir = "/run/whisker-scans"
+	// ScanSocket is the name of a scan's proxy in its folder.
+	ScanSocket = "proxy.sock"
+)
 
 const (
 	lookupTimeout = 5 * time.Second
@@ -193,7 +205,7 @@ func OwnNetworks() ([]netip.Prefix, error) {
 
 // Listen opens the socket, replacing the one a stopped gateway left.
 func Listen(ctx context.Context, path string) (net.Listener, error) {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) { //nolint:gosec // G703: fixed, or with a UUID
 		return nil, err
 	}
 	var lc net.ListenConfig
@@ -201,8 +213,9 @@ func Listen(ctx context.Context, path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Only whisker's own user, which the api runs as too.
-	if err := os.Chmod(path, 0o600); err != nil {
+	// Only whisker's own user, which the api, the worker and the containers
+	// of tools run as too.
+	if err := os.Chmod(path, 0o600); err != nil { //nolint:gosec // G703: as above
 		_ = l.Close()
 		return nil, err
 	}
@@ -216,22 +229,21 @@ type Client struct {
 }
 
 // NewClient returns a client of the gateway on a socket.
-func NewClient(socket string) *Client {
+func NewClient(socket string) *Client { return &Client{http: onSocket(socket), networks: OwnNetworks} }
+
+func onSocket(path string) *http.Client {
 	var d net.Dialer
-	return &Client{
-		http: &http.Client{Timeout: clientTimeout, Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return d.DialContext(ctx, "unix", socket) },
-		}},
-		networks: OwnNetworks,
-	}
+	return &http.Client{Timeout: clientTimeout, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return d.DialContext(ctx, "unix", path) },
+	}}
 }
 
-func (c *Client) do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+func ask(ctx context.Context, c *http.Client, method, path string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://scope-gateway"+path, body)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
@@ -240,7 +252,7 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader) (*
 
 // Health checks that the gateway answers.
 func (c *Client) Health(ctx context.Context) error {
-	resp, err := c.do(ctx, http.MethodGet, "/health", nil)
+	resp, err := ask(ctx, c.http, http.MethodGet, "/health", nil)
 	if err != nil {
 		return err
 	}
@@ -262,7 +274,7 @@ func (c *Client) Resolve(ctx context.Context, hosts []string) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	resp, err := c.do(ctx, http.MethodPost, "/resolve", strings.NewReader(string(b)))
+	resp, err := ask(ctx, c.http, http.MethodPost, "/resolve", strings.NewReader(string(b)))
 	if err != nil {
 		return Answer{}, err
 	}
