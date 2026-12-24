@@ -434,17 +434,18 @@ func TestProxyConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Listen != ":2375" || p.Socket != "/var/run/docker.sock" || p.UploadsVolume != "whisker_uploads" || p.TrivyDBVolume != "whisker_trivy-db" || len(p.Images) != 2 ||
+	if p.Listen != ":2375" || p.Socket != "/var/run/docker.sock" || p.UploadsVolume != "whisker_uploads" || p.TrivyDBVolume != "whisker_trivy-db" || p.GatewayScansVolume != "whisker_gateway-scans" || len(p.Images) != 2 ||
 		p.MaxMemory != 8192<<20 || p.MaxNanoCPUs != 4e9 || p.MaxPids != 1024 || p.MaxLogBytes != 512<<20 {
 		t.Fatalf("got %+v", p)
 	}
 	for key, val := range map[string]string{
-		"DOCKER_PROXY_LISTEN":          "2375",
-		"DOCKER_PROXY_SOCKET":          "docker.sock",
-		"DOCKER_PROXY_UPLOADS_VOLUME":  "/var/lib",
-		"DOCKER_PROXY_TRIVY_DB_VOLUME": "whisker_uploads",
-		"DOCKER_PROXY_MAX_PIDS":        "1",
-		"DOCKER_PROXY_IMAGES":          "a b",
+		"DOCKER_PROXY_LISTEN":               "2375",
+		"DOCKER_PROXY_SOCKET":               "docker.sock",
+		"DOCKER_PROXY_UPLOADS_VOLUME":       "/var/lib",
+		"DOCKER_PROXY_TRIVY_DB_VOLUME":      "whisker_uploads",
+		"DOCKER_PROXY_GATEWAY_SCANS_VOLUME": "whisker_trivy-db",
+		"DOCKER_PROXY_MAX_PIDS":             "1",
+		"DOCKER_PROXY_IMAGES":               "a b",
 	} {
 		_, err := LoadProxy(env(map[string]string{"DOCKER_PROXY_IMAGES": "whisker-backend:local", key: val}))
 		if err == nil || !strings.Contains(err.Error(), key) {

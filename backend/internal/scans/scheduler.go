@@ -17,6 +17,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/docker"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
+	"github.com/jtravesi/whisker/backend/internal/scope"
 	"github.com/jtravesi/whisker/backend/internal/vulns"
 )
 
@@ -57,9 +58,23 @@ type ToolJob struct {
 	CodeVolume string
 	// RootDir is the archive's only top-level folder, or empty (F-011).
 	RootDir string
+	// Target is set for dynamic scans, which have no code.
+	Target *Target
 	// StartedAt is the claim's token: outcomes are recorded only while
 	// the row still carries it.
 	StartedAt time.Time
+}
+
+// Target is what a dynamic scan runs against (F-007), as it was when the scan
+// was launched.
+type Target struct {
+	ID       uuid.UUID
+	StartURL string
+	Scope    scope.Scope
+	// Full adds the active scan.
+	Full bool
+	// Access is the ID of this run in the scope-gateway.
+	Access uuid.UUID
 }
 
 // MaxFindings bounds the findings of one tool job; a tool's parser
@@ -97,6 +112,36 @@ type Finding struct {
 	// SecretType is set for CategorySecrets only. The secret itself, and
 	// the line it is in, must never be part of a finding (SEC-42).
 	SecretType string
+	// HTTP is set for CategoryDAST only.
+	HTTP *HTTP
+}
+
+// HTTP is where a dynamic scan found something, and the request and response
+// that show it (F-013).
+type HTTP struct {
+	Method string
+	URL    string
+	// Param is the parameter, header or cookie, or empty.
+	Param string
+	// Evidence is the part of the response that shows it, or empty.
+	Evidence          string
+	Request, Response HTTPMessage
+	// Passive: the rule only reads responses, so its finding is one for the
+	// whole host (F-011).
+	Passive bool
+	// URLs affected, at most MaxURLs, and how many there were.
+	URLs     []string
+	URLTotal int
+}
+
+// HTTPMessage is a request or a response, with its secrets masked.
+type HTTPMessage struct {
+	Text string
+	// Cut: there was more, which is not kept.
+	Cut bool
+	// BinaryType and BinarySize describe a body that is not text.
+	BinaryType string
+	BinarySize int64
 }
 
 // Finding categories.
@@ -104,6 +149,7 @@ const (
 	CategorySAST    = "sast"
 	CategorySCA     = "sca"
 	CategorySecrets = "secrets"
+	CategoryDAST    = "dast"
 )
 
 // Dependency is a vulnerable package in a lockfile or manifest.
@@ -131,6 +177,21 @@ type Outcome struct {
 	// Manifests and DatabaseUpdatedAt are set by dependency scans.
 	Manifests         *int
 	DatabaseUpdatedAt *time.Time
+	// Dynamic is set by dynamic scans.
+	Dynamic *Dynamic
+}
+
+// Dynamic is what a dynamic scan says besides its findings.
+type Dynamic struct {
+	// Partial is the reason why the job ended early, as in a job that
+	// failed. Its findings are kept, and it fixes no vulnerability.
+	Partial string
+	// Unreached is the scope-gateway's reason if the target never answered.
+	Unreached string
+	// URLs found in the scope.
+	URLs int
+	// Rules that ran until the end: only they can fix a vulnerability (F-011).
+	Rules []string
 }
 
 // Tool is a scan tool's adapter (architecture.md §4). Spec builds the

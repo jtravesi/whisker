@@ -289,6 +289,21 @@ func (s Scope) Allows(h Host, path string) bool {
 		!anyCovers(s.Excluded, path, coversFold)
 }
 
+// idRE is a path segment that only names one of many: a number or a UUID.
+var idRE = regexp.MustCompile(`^(?:[0-9]+|[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12})$`)
+
+// PathTemplate returns a path with its numbers and UUIDs replaced, so that
+// the pages of two orders are the same page (F-011).
+func PathTemplate(path string) string {
+	segs := strings.Split(path, "/")
+	for i, s := range segs {
+		if idRE.MatchString(s) {
+			segs[i] = "{id}"
+		}
+	}
+	return strings.Join(segs, "/")
+}
+
 // AnyPath reports whether the scope has no rules about paths.
 func (s Scope) AnyPath() bool {
 	return len(s.Excluded) == 0 && (len(s.Allowed) == 0 || slices.Contains(s.Allowed, "/"))

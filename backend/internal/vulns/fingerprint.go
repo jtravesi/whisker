@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/jtravesi/whisker/backend/internal/scope"
 )
 
 // FingerprintVersion identifies the method of Fingerprints. Changing what
@@ -23,6 +25,7 @@ const (
 	sast    = "sast"
 	sca     = "sca"
 	secrets = "secrets"
+	dast    = "dast"
 )
 
 // Item is what a finding's fingerprint is made of. Line and Col only order
@@ -39,6 +42,11 @@ type Item struct {
 	// Ecosystem, Package and InstalledVersion are for dependencies.
 	Ecosystem, Package, InstalledVersion string
 	SecretType                           string
+	// Target, Host (with its port), Method, Path (decoded) and Param are for
+	// dynamic scans. Passive: the rule only reads responses, and what it
+	// finds is one issue for the whole host.
+	Target, Host, Method, Path, Param string
+	Passive                           bool
 }
 
 // Fingerprints returns the fingerprint of each of a job's findings. They
@@ -66,8 +74,9 @@ func Fingerprints(root string, items []Item) [][]byte {
 			n = 0
 		}
 		position := n
-		if items[at].Category == sca {
-			// The vulnerabilities of one package are one.
+		if c := items[at].Category; c == sca || c == dast {
+			// The vulnerabilities of one package are one, and so is what a
+			// rule finds twice in the same place.
 			position = 0
 		}
 		sum := sha256.Sum256(binary.AppendUvarint([]byte(keys[at]), uint64(position))) //nolint:gosec // never negative
@@ -87,6 +96,11 @@ func key(root string, it Item) string {
 		fields = append(fields, it.Ecosystem, it.Package, it.InstalledVersion)
 	case secrets:
 		fields = append(fields, it.SecretType)
+	case dast:
+		fields = append(fields, it.Target, it.RuleID, it.Host, it.Param)
+		if !it.Passive {
+			fields = append(fields, it.Method, scope.PathTemplate(it.Path))
+		}
 	}
 	b := []byte{FingerprintVersion}
 	for _, f := range fields {

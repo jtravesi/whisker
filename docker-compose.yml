@@ -18,6 +18,11 @@ x-uploads-volume: &uploads-volume ${UPLOADS_VOLUME:-whisker_uploads}
 # TRIVY_DB_VOLUME for a second stack on the same Docker host.
 x-trivy-db-volume: &trivy-db-volume ${TRIVY_DB_VOLUME:-whisker_trivy-db}
 
+# The volume with the socket of each dynamic scan, written by scope-gateway
+# and mounted read-only, one scan at a time, by ZAP jobs. It is another one in
+# each stack without any setting: two gateways must not share it.
+x-gateway-scans-volume: &gateway-scans-volume ${COMPOSE_PROJECT_NAME:-whisker}_gateway-scans
+
 x-backend-env: &backend-env
   POSTGRES_HOST: postgres
   POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
@@ -173,10 +178,11 @@ services:
     user: "0:0"
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      DOCKER_PROXY_IMAGES: whisker-backend:local,whisker-opengrep:local,whisker-trivy:local
+      DOCKER_PROXY_IMAGES: whisker-backend:local,whisker-opengrep:local,whisker-trivy:local,whisker-zap:local
       DOCKER_PROXY_MAX_LOG_MB: ${DOCKER_PROXY_MAX_LOG_MB:-512}
       DOCKER_PROXY_UPLOADS_VOLUME: *uploads-volume
       DOCKER_PROXY_TRIVY_DB_VOLUME: *trivy-db-volume
+      DOCKER_PROXY_GATEWAY_SCANS_VOLUME: *gateway-scans-volume
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       # The stack's networks and ports, for the scope-gateway.
@@ -242,6 +248,16 @@ services:
       additional_contexts:
         rules: ./rules
     image: whisker-opengrep:local
+    pull_policy: never
+    profiles: [tools]
+
+  # Build only, as above: the ZAP image, with the program that drives it.
+  zap-image:
+    build:
+      context: ./tools/zap
+      additional_contexts:
+        backend: ./backend
+    image: whisker-zap:local
     pull_policy: never
     profiles: [tools]
 
@@ -313,6 +329,7 @@ volumes:
   gateway-socket:
   gateway-control:
   gateway-scans:
+    name: *gateway-scans-volume
   stack-info:
   trivy-db:
     name: *trivy-db-volume

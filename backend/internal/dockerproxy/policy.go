@@ -34,6 +34,10 @@ type Policy struct {
 	// TrivyDBVolume is the volume of vulnerability databases. Jobs may
 	// mount one version of it, read-only. Empty: none.
 	TrivyDBVolume string
+	// GatewayScansVolume is the volume with the folder of each dynamic scan
+	// in the scope-gateway. Jobs may mount one of them, read-only: its
+	// socket is their only way out. Empty: none.
+	GatewayScansVolume string
 	// Upper bounds for the resource limits every job must set.
 	MaxMemory   int64
 	MaxNanoCPUs int64
@@ -46,8 +50,8 @@ const (
 	// maxCreateBody bounds a create request body.
 	maxCreateBody = 64 << 10
 	// maxTmpfsBytes bounds a job's tmpfs, which also counts towards its
-	// memory limit.
-	maxTmpfsBytes = 256 << 20
+	// memory limit. ZAP keeps there all that it visits.
+	maxTmpfsBytes = 1 << 30
 )
 
 var (
@@ -223,6 +227,10 @@ func (p Policy) checkMount(m docker.Mount) error {
 	case m.Source == p.TrivyDBVolume && p.TrivyDBVolume != "":
 		if !m.ReadOnly || !docker.IsTrivyDBVersion(subpath) {
 			return errors.New("the vulnerability database volume is mounted read-only, one version at a time")
+		}
+	case m.Source == p.GatewayScansVolume && p.GatewayScansVolume != "":
+		if !m.ReadOnly || !docker.IsUUID(subpath) {
+			return errors.New("the volume of the scope-gateway is mounted read-only, one scan at a time")
 		}
 	default:
 		return errors.New("volume is not allowed")

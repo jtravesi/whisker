@@ -192,3 +192,17 @@ func FuzzParseURL(f *testing.F) {
 		}
 	})
 }
+
+func TestPathTemplate(t *testing.T) {
+	for path, want := range map[string]string{
+		"/":                   "/",
+		"/orders/1/lines/20/": "/orders/{id}/lines/{id}/",
+		"/v1/orders/1a":       "/v1/orders/1a",
+		"/f/3f8F0f0e-5a51-4a53-8a4e-0c0a0b0c0d0e.pdf": "/f/3f8F0f0e-5a51-4a53-8a4e-0c0a0b0c0d0e.pdf",
+		"/f/3f8F0f0e-5a51-4a53-8a4e-0c0a0b0c0d0e":     "/f/{id}",
+	} {
+		if got := PathTemplate(path); got != want {
+			t.Errorf("PathTemplate(%q) = %q, want %q", path, got, want)
+		}
+	}
+}

@@ -1,0 +1,17 @@
+# Vulnerable applications to try dynamic scans on (`make test-targets`). NEVER
+# expose them. See tests/targets/README.md.
+name: whisker-targets
+
+services:
+  shop:
+    build: ./tests/targets/shop
+    image: whisker-target-shop:local
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "${TARGETS_ADDR:-127.0.0.1}:${SHOP_PORT:-8000}:8000"
+      - "${TARGETS_ADDR:-127.0.0.1}:${SHOP_TLS_PORT:-8443}:8443"
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 128m, pids: 128}

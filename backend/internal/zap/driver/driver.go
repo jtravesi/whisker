@@ -1,0 +1,489 @@
+// Package driver runs one ZAP job inside its container (F-007). It starts
+// ZAP, tells it what to do through its local API, and writes what it found in
+// the format of internal/zap/report.
+//
+// ZAP has a file format for this (its Automation Framework), but it says
+// nothing until the end. This way a job shows how it goes, and one that runs
+// out of time still gives what it found.
+package driver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jtravesi/whisker/backend/internal/gateway"
+	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/zap/report"
+)
+
+// contextName is the name of the scope inside ZAP.
+const contextName = "scan"
+
+const (
+	// Free space in /tmp, where ZAP keeps what it visits: with less than the
+	// first the crawl ends, and with less than the second, everything does.
+	crawlSpace = 0.35
+	minSpace   = 0.08
+	// Threads of the active scan. Each one may have a browser.
+	activeThreads = 3
+	maxDepth      = 10
+	browserTries  = 2
+	// maxFailures is how many times in a row ZAP may not say how it goes.
+	maxFailures = 5
+	// quiet is how many polls a crawler has to end once it is told to.
+	quiet = 30
+)
+
+// errStopped ends a phase because the job has no more time or space.
+var errStopped = errors.New("stopped")
+
+type job struct {
+	cfg   report.Config
+	zap   *api
+	dead  <-chan struct{}
+	log   *slog.Logger
+	out   *writer
+	poll  time.Duration
+	space func() float64
+	start time.Time
+
+	// stopped is one of report's reasons, once the job must end.
+	stopped string
+	last    report.Progress
+	end     report.End
+}
+
+// Run runs the job. An error means that there is no result.
+func Run(ctx context.Context, cfg report.Config, out io.Writer, log *slog.Logger) error {
+	start := time.Now()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	addr, err := forward(ctx, filepath.Join(report.ScanDir, gateway.ScanSocket))
+	if err != nil {
+		return err
+	}
+	zap, dead, stop, err := launch(ctx, cfg, addr)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	j := &job{cfg: cfg, zap: zap, dead: dead, log: log, poll: time.Second, space: freeSpace, start: start}
+	j.out = &writer{w: out, left: cfg.OutputBytes}
+	return j.run(ctx)
+}
+
+func (j *job) run(ctx context.Context) error {
+	if err := j.configure(ctx); err != nil {
+		return err
+	}
+	j.progress(report.Crawling, 0)
+	reason, err := j.reach(ctx)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		j.end.Unreached = reason
+		return j.out.line(report.Line{End: &j.end})
+	}
+	phases := []func(context.Context) error{j.crawl, j.passive}
+	if j.cfg.Full {
+		phases = append(phases, j.active, j.passive)
+	}
+	for _, phase := range phases {
+		if err := phase(ctx); errors.Is(err, errStopped) {
+			j.log.Warn("the job ends early", "reason", j.stopped, "phase", j.last.Phase)
+			j.halt(ctx)
+			break
+		} else if err != nil {
+			return err
+		}
+	}
+	return j.collect(ctx)
+}
+
+// halt stops all that ZAP is doing, to read what it found until now.
+func (j *job) halt(ctx context.Context) {
+	for _, action := range []string{"spider/action/stopAllScans", "ajaxSpider/action/stop", "ascan/action/stopAllScans"} {
+		if err := j.zap.call(ctx, action, nil, nil); err != nil {
+			j.log.Warn("ZAP did not stop", "error", err)
+		}
+	}
+	for range quiet {
+		var out struct{ Status string }
+		if err := j.zap.call(ctx, "ajaxSpider/view/status", nil, &out); err == nil && out.Status == "stopped" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(j.poll):
+		}
+	}
+}
+
+// wait calls done every poll until it says true, or the job has to end. ZAP
+// may be too busy to answer: only when it does not for a while, the job ends.
+func (j *job) wait(ctx context.Context, done func() (bool, error)) error {
+	failures := 0
+	for {
+		ok, err := done()
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			failures++
+			j.log.Warn("ZAP does not say how it goes", "error", err)
+		case ok:
+			return nil
+		default:
+			failures = 0
+		}
+		switch {
+		case failures == maxFailures:
+			j.stopped = report.StoppedError
+			return errStopped
+		case j.elapsed() >= time.Duration(j.cfg.Total)*time.Second:
+			j.stopped = report.StoppedTime
+			return errStopped
+		case j.space() < minSpace:
+			j.stopped = report.StoppedSpace
+			return errStopped
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-j.dead:
+			return errors.New("ZAP stopped")
+		case <-time.After(j.poll):
+		}
+	}
+}
+
+func (j *job) elapsed() time.Duration { return time.Since(j.start) }
+
+func (j *job) progress(phase report.Phase, urls int) {
+	p := report.Progress{Phase: phase, URLs: max(urls, j.last.URLs)}
+	if p != j.last {
+		j.last = p
+		_ = j.out.line(report.Line{Progress: &p})
+	}
+}
+
+func join(ids []int) string {
+	s := make([]string, len(ids))
+	for i, id := range ids {
+		s[i] = strconv.Itoa(id)
+	}
+	return strings.Join(s, ",")
+}
+
+type option struct {
+	name   string
+	params map[string]string
+}
+
+func (j *job) configure(ctx context.Context) error {
+	var version struct{ Version string }
+	if err := j.zap.call(ctx, "core/view/version", nil, &version); err != nil {
+		return err
+	}
+	start := report.Start{Version: version.Version}
+	for _, kind := range []string{"pscan", "ascan"} {
+		var list struct{ Scanners []struct{ ID string } }
+		if err := j.zap.call(ctx, kind+"/view/scanners", nil, &list); err != nil {
+			return err
+		}
+		for _, s := range list.Scanners {
+			id, err := strconv.Atoi(s.ID)
+			if err != nil {
+				return fmt.Errorf("rule %q: %w", s.ID, err)
+			}
+			start.Rules = append(start.Rules, id)
+		}
+	}
+	slices.Sort(start.Rules)
+	if err := j.out.line(report.Line{Start: &start}); err != nil {
+		return err
+	}
+	yes := strconv.FormatBool
+	options := []option{
+		{"pscan/action/disableAllScanners", nil},
+		{"pscan/action/enableScanners", map[string]string{"ids": join(j.cfg.Passive)}},
+		{"ascan/action/disableAllScanners", nil},
+		{"context/action/newContext", map[string]string{"contextName": contextName}},
+		{"spider/action/setOptionPostForm", map[string]string{"Boolean": yes(j.cfg.Full)}},
+		{"spider/action/setOptionMaxDepth", map[string]string{"Integer": strconv.Itoa(maxDepth)}},
+		{"ajaxSpider/action/setOptionBrowserId", map[string]string{"String": "firefox-headless"}},
+		{"ajaxSpider/action/setOptionNumberOfBrowsers", map[string]string{"Integer": "1"}},
+		{"ajaxSpider/action/setOptionMaxDuration", map[string]string{"Integer": strconv.FormatInt(max(j.cfg.Crawl/60, 1), 10)}},
+	}
+	if j.cfg.Full {
+		options = append(options,
+			option{"ascan/action/enableScanners", map[string]string{"ids": join(slices.Concat(j.cfg.Active, j.cfg.Helpers))}},
+			option{"ascan/action/setOptionThreadPerHost", map[string]string{"Integer": strconv.Itoa(activeThreads)}},
+			option{"ascan/action/setOptionHostPerScan", map[string]string{"Integer": "1"}},
+		)
+	}
+	in, out := patterns(j.cfg)
+	for _, re := range in {
+		options = append(options, option{"context/action/includeInContext", map[string]string{"contextName": contextName, "regex": re}})
+	}
+	for _, re := range out {
+		options = append(options, option{"context/action/excludeFromContext", map[string]string{"contextName": contextName, "regex": re}})
+	}
+	for _, o := range options {
+		if err := j.zap.call(ctx, o.name, o.params, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// patterns writes the scope as the regular expressions of a ZAP context.
+func patterns(cfg report.Config) (include, exclude []string) {
+	// A path as it is, and as a URL has it.
+	path := func(p string) string {
+		if p == "/" {
+			return "(?:/.*)?"
+		}
+		escaped := (&url.URL{Path: p}).EscapedPath()
+		return "(?:" + regexp.QuoteMeta(p) + "|" + regexp.QuoteMeta(escaped) + `)(?:[/?#].*)?`
+	}
+	for _, h := range cfg.Hosts {
+		name := regexp.QuoteMeta(h.Name)
+		if strings.Contains(h.Name, ":") {
+			name = `\[` + name + `\]`
+		}
+		origin := "https?://" + name + ":" + strconv.Itoa(h.Port)
+		if scheme := map[int]string{80: "http", 443: "https"}[h.Port]; scheme != "" {
+			origin = "(?:" + origin + "|" + scheme + "://" + name + ")"
+		}
+		allowed := cfg.Allowed
+		if len(allowed) == 0 {
+			include = append(include, "^"+origin+"(?:[/?#].*)?$")
+		}
+		for _, p := range allowed {
+			include = append(include, "^"+origin+path(p)+"$")
+		}
+	}
+	for _, p := range cfg.Excluded {
+		exclude = append(exclude, "(?i)^https?://[^/]+"+path(p)+"$")
+	}
+	return include, exclude
+}
+
+type zapMessage struct {
+	RequestHeader, RequestBody, ResponseHeader, ResponseBody string
+}
+
+var gatewayHeader = regexp.MustCompile(`(?im)^` + gateway.Header + `:[ \t]*([a-z_]+)`)
+
+// blockedBy returns the gateway's reason if it wrote the response, and not
+// the application.
+func (m zapMessage) blockedBy() string {
+	if found := gatewayHeader.FindStringSubmatch(m.ResponseHeader); found != nil {
+		return found[1]
+	}
+	return ""
+}
+
+// reach asks for the start URL. It returns the gateway's reason if the
+// application never answers.
+func (j *job) reach(ctx context.Context) (string, error) {
+	const tries = 3
+	for try := 1; ; try++ {
+		var out struct{ AccessURL []zapMessage }
+		err := j.zap.call(ctx, "core/action/accessUrl", map[string]string{"url": j.cfg.StartURL, "followRedirects": "false"}, &out)
+		reason := string(gateway.ReasonNoResponse)
+		if err == nil && len(out.AccessURL) > 0 && out.AccessURL[0].ResponseHeader != "" {
+			reason = out.AccessURL[0].blockedBy()
+		}
+		if reason == "" || try == tries {
+			return reason, ctx.Err()
+		}
+		j.log.Warn("the start URL does not answer", "reason", reason, "error", err)
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-j.dead:
+			return "", errors.New("ZAP stopped")
+		case <-time.After(3 * j.poll):
+		}
+	}
+}
+
+func (j *job) found(ctx context.Context) (int, error) {
+	var list struct{ Urls []string }
+	if err := j.zap.call(ctx, "core/view/urls", nil, &list); err != nil {
+		return 0, err
+	}
+	rules := scope.Scope{Hosts: j.cfg.Hosts, Allowed: j.cfg.Allowed, Excluded: j.cfg.Excluded}
+	urls := map[string]bool{}
+	for _, raw := range list.Urls {
+		if l, ok := report.Locate(raw); ok && rules.Check(l.Host, l.Escaped) == nil {
+			urls[l.Text] = true
+		}
+	}
+	return len(urls), nil
+}
+
+// crawl follows links and forms, and then uses a browser for what only
+// JavaScript finds. It has a time limit of its own, which is not a failure.
+func (j *job) crawl(ctx context.Context) error {
+	limit := time.Duration(j.cfg.Crawl) * time.Second
+	begin := time.Now()
+	n := 0
+	// until waits for a crawler, and tells it to end at its limit.
+	until := func(limit time.Duration, status, idle, stop string, params map[string]string) (limited bool, err error) {
+		polls := 0
+		err = j.wait(ctx, func() (bool, error) {
+			// Counting takes a while in a large site.
+			if n++; n%5 == 1 {
+				urls, err := j.found(ctx)
+				if err != nil {
+					return false, err
+				}
+				j.progress(report.Crawling, urls)
+			}
+			var out struct{ Status string }
+			if err := j.zap.call(ctx, status, params, &out); err != nil {
+				return false, err
+			}
+			if out.Status == idle {
+				return true, nil
+			}
+			if limited {
+				polls++
+				return polls >= quiet, nil
+			}
+			if time.Since(begin) < limit && j.space() > crawlSpace {
+				return false, nil
+			}
+			j.log.Info("the crawl reached its limit", "crawler", status, "free_space", j.space())
+			if err := j.zap.call(ctx, stop, params, nil); err != nil {
+				return false, err
+			}
+			limited = true
+			return false, nil
+		})
+		return limited, err
+	}
+	var spider struct{ Scan string }
+	if err := j.zap.call(ctx, "spider/action/scan", map[string]string{"url": j.cfg.StartURL, "contextName": contextName}, &spider); err != nil {
+		return err
+	}
+	if _, err := until(limit/2, "spider/view/status", "100", "spider/action/stop", map[string]string{"scanId": spider.Scan}); err != nil {
+		return err
+	}
+	// On a busy computer the browser may take too long to start.
+	for try := 1; try <= browserTries; try++ {
+		if err := j.zap.call(ctx, "ajaxSpider/action/scan", map[string]string{"url": j.cfg.StartURL, "contextName": contextName}, nil); err != nil {
+			return err
+		}
+		limited, err := until(limit, "ajaxSpider/view/status", "stopped", "ajaxSpider/action/stop", nil)
+		if err != nil {
+			return err
+		}
+		var results struct{ NumberOfResults string }
+		if err := j.zap.call(ctx, "ajaxSpider/view/numberOfResults", nil, &results); err != nil {
+			return err
+		}
+		// It finds at least the start URL, if it had the time.
+		j.end.NoBrowser = results.NumberOfResults == "0" && !limited
+		if !j.end.NoBrowser {
+			break
+		}
+		j.log.Warn("the headless browser found nothing", "try", try)
+	}
+	urls, err := j.found(ctx)
+	if err != nil {
+		return err
+	}
+	j.progress(report.Crawling, urls)
+	return nil
+}
+
+// passive waits until the rules have read all the responses.
+func (j *job) passive(ctx context.Context) error {
+	if j.last.Phase == report.Crawling {
+		j.progress(report.Passive, 0)
+	}
+	return j.wait(ctx, func() (bool, error) {
+		var out struct{ RecordsToScan string }
+		err := j.zap.call(ctx, "pscan/view/recordsToScan", nil, &out)
+		return out.RecordsToScan == "0", err
+	})
+}
+
+func (j *job) active(ctx context.Context) error {
+	j.progress(report.Active, 0)
+	var in struct{ Context struct{ ID string } }
+	if err := j.zap.call(ctx, "context/view/context", map[string]string{"contextName": contextName}, &in); err != nil {
+		return err
+	}
+	var scan struct{ Scan string }
+	if err := j.zap.call(ctx, "ascan/action/scan", map[string]string{"contextId": in.Context.ID, "recurse": "true"}, &scan); err != nil {
+		return err
+	}
+	err := j.wait(ctx, func() (bool, error) {
+		var out struct{ Status string }
+		err := j.zap.call(ctx, "ascan/view/status", map[string]string{"scanId": scan.Scan}, &out)
+		return out.Status == "100", err
+	})
+	if err != nil {
+		return err
+	}
+	finished, err := j.finished(ctx, scan.Scan)
+	j.end.Rules = append(j.end.Rules, finished...)
+	return err
+}
+
+// finished returns the active rules that ran until the end on every host.
+func (j *job) finished(ctx context.Context, scan string) ([]int, error) {
+	// A list of hosts, each one followed by its rules, in lists of texts:
+	// name, ID, quality, status, time, requests, alerts.
+	var out struct{ ScanProgress []json.RawMessage }
+	if err := j.zap.call(ctx, "ascan/view/scanProgress", map[string]string{"scanId": scan}, &out); err != nil {
+		return nil, err
+	}
+	done := map[int]bool{}
+	for _, raw := range out.ScanProgress {
+		var host struct {
+			HostProcess []struct{ Plugin []string }
+		}
+		if json.Unmarshal(raw, &host) != nil {
+			continue // the name of the host
+		}
+		for _, p := range host.HostProcess {
+			if len(p.Plugin) < 4 {
+				return nil, errors.New("ascan/view/scanProgress: unexpected answer")
+			}
+			id, err := strconv.Atoi(p.Plugin[1])
+			if err != nil {
+				return nil, fmt.Errorf("ascan/view/scanProgress: %w", err)
+			}
+			ok := p.Plugin[3] == "Complete"
+			if before, seen := done[id]; seen {
+				ok = ok && before
+			}
+			done[id] = ok
+			if !ok {
+				j.log.Warn("a rule did not finish", "rule", id, "status", p.Plugin[3])
+			}
+		}
+	}
+	maps.DeleteFunc(done, func(id int, ok bool) bool { return !ok || !slices.Contains(j.cfg.Active, id) })
+	return slices.Sorted(maps.Keys(done)), nil
+}

@@ -351,7 +351,7 @@ Targets, their scope and their authorisation are in F-002.
 - Blocked requests are recorded with the scan, grouped by method, URL without its query string, and reason, with a count. At most 1,000 groups are kept, and the total is always exact. They do not make the scan fail.
 
 **ZAP (SEC-04, SEC-10, SEC-15, SEC-70)**
-- ZAP runs from an image pinned by digest, with the add-ons it includes. It never updates itself, downloads add-ons or sends telemetry.
+- ZAP runs from an image built from the official one, pinned by digest, that keeps only the add-ons whisker uses. It never updates itself, downloads add-ons or sends telemetry.
 - It crawls links and forms, and uses a headless browser for pages built with JavaScript.
 - Only an allow-list of its rules runs, kept in the repository. It leaves out rules that could cause a denial of service or that need an external server.
 - Default limits, configurable through environment variables: 30 minutes of crawling, 4 hours per job, 4 GB of memory, 2 CPUs and an output cap. ZAP's output is untrusted; raw output is not stored.

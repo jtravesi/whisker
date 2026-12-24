@@ -25,11 +25,17 @@ const (
 	MaxVersion     = 128
 	MaxFixed       = 512
 	MaxSecretType  = 128
+	MaxURL         = 2048
+	MaxParam       = 256
+	MaxEvidence    = 1024
+	MaxMessage     = 16 << 10
+	MaxURLs        = 500
 )
 
 var (
 	ecosystem   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	owaspID     = regexp.MustCompile(`^A(0[1-9]|10):2025$`)
+	httpMethod  = regexp.MustCompile(`^[A-Z]{1,32}$`)
 	confidences = []string{"high", "medium", "low"}
 )
 
@@ -72,12 +78,16 @@ func checkFinding(f Finding) error {
 		text("description", f.Description, 0, MaxDescription),
 		text("CVSS 3.1 vector", f.CVSS31Vector, 1, 200),
 		text("CVSS 4.0 vector", f.CVSS40Vector, 1, 300),
-		text("file", f.File, 1, MaxFilePath),
+		text("file", f.File, 0, MaxFilePath),
 		text("snippet", f.Snippet, 0, MaxSnippet),
 	); err != nil {
 		return err
 	}
 	switch {
+	case (f.File == "") != (f.Category == CategoryDAST):
+		return errors.New("a file is for code, and only for code")
+	case (f.HTTP != nil) != (f.Category == CategoryDAST):
+		return errors.New("an HTTP location is for dynamic scans only")
 	case len(f.File) > MaxFilePath:
 		return errors.New("file path too long")
 	case len(f.Snippet) > MaxSnippet:
@@ -119,10 +129,37 @@ func checkFinding(f Finding) error {
 			return errors.New("bad secret location")
 		}
 		return text("secret type", f.SecretType, 1, MaxSecretType)
+	case CategoryDAST:
+		if !noCode || f.StartLine != 0 || f.EndLine != 0 || f.Dependency != nil || f.SecretType != "" {
+			return errors.New("bad HTTP location")
+		}
+		return checkHTTP(*f.HTTP, text)
 	default:
 		return errors.New("bad category")
 	}
 	return nil
+}
+
+func checkHTTP(h HTTP, text func(name, v string, minLen, maxLen int) error) error {
+	if !httpMethod.MatchString(h.Method) {
+		return errors.New("bad method")
+	}
+	if len(h.URLs) == 0 || len(h.URLs) > MaxURLs || h.URLTotal < len(h.URLs) || h.URLTotal > math.MaxInt32 {
+		return errors.New("bad list of URLs")
+	}
+	errs := []error{
+		text("URL", h.URL, 1, MaxURL), text("parameter", h.Param, 0, MaxParam), text("evidence", h.Evidence, 0, MaxEvidence),
+	}
+	for _, u := range h.URLs {
+		errs = append(errs, text("affected URL", u, 1, MaxURL))
+	}
+	for _, m := range []HTTPMessage{h.Request, h.Response} {
+		errs = append(errs, text("message", m.Text, 0, MaxMessage), text("binary type", m.BinaryType, 0, 128))
+		if len(m.Text) > MaxMessage || m.BinarySize < 0 || (m.BinarySize > 0) != (m.BinaryType != "") {
+			errs = append(errs, errors.New("bad message"))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // CleanPath reports whether p, from a tool's output, is a clean path
