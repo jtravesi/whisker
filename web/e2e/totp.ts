@@ -20,6 +20,11 @@ export function stepAt(ms: number): number {
   return Math.floor(ms / 1000 / 30);
 }
 
+/** The oldest step that whisker still takes, unless it is about to end. */
+export function firstStep(ms: number): number {
+  return stepAt(ms - 25_000);
+}
+
 export function totp(secret: string, step: number): string {
   const msg = Buffer.alloc(8);
   msg.writeBigUInt64BE(BigInt(step));

@@ -5,6 +5,7 @@ import {
   Authenticator,
   expectWhole,
   newPage,
+  openAsAdmin,
   secretFrom,
   shot,
   signIn,
@@ -37,8 +38,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test("the admin opens Users; own-row actions explain why they are disabled", async () => {
-  await signIn(adminPage, admin.username, admin.password, admin.app);
-  await expect(adminPage).toHaveURL(/\/dashboard$/);
+  await openAsAdmin(adminPage);
   await adminPage.getByRole("link", { name: "Users" }).click();
   await expect(adminPage).toHaveURL(/\/users$/);
   await expect(adminPage.getByRole("heading", { name: "Users", level: 1 })).toBeVisible();

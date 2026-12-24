@@ -2,20 +2,23 @@
 // throwaway stack (make e2e), so the bootstrap admin's current password and
 // authenticator live here: self-service.spec.ts sets them up and
 // users-admin.spec.ts reuses them.
-import { expect, test, type Browser, type Page, type Locator } from "@playwright/test";
+import { expect, test, type Browser, type Cookie, type Page, type Locator } from "@playwright/test";
 
-import { stepAt, totp } from "./totp.ts";
+import { firstStep, stepAt, totp } from "./totp.ts";
 
-/** An authenticator app: each code comes from a time step not used yet. */
+/**
+ * An authenticator app. whisker takes each code once, in order, and also the
+ * ones of the time steps before and after the current one. So there are three
+ * codes to use at once, and only then does it wait for the next step.
+ */
 export class Authenticator {
   secret = "";
   private lastStep = 0;
 
   async code(): Promise<string> {
-    let step = stepAt(Date.now());
-    while (step <= this.lastStep) {
-      await new Promise((r) => setTimeout(r, 1000));
-      step = stepAt(Date.now());
+    const step = Math.max(this.lastStep + 1, firstStep(Date.now()));
+    while (step > stepAt(Date.now()) + 1) {
+      await new Promise((r) => setTimeout(r, 500));
     }
     this.lastStep = step;
     return totp(this.secret, step);
@@ -26,7 +29,21 @@ export const admin = {
   username: "admin",
   password: process.env.E2E_ADMIN_PASSWORD ?? "",
   app: new Authenticator(),
+  /** The session of the last sign-in, for the tests that are not about it. */
+  session: [] as Cookie[],
 };
+
+/** Keeps the admin's session of this page for the next tests. */
+export async function keepAdminSession(page: Page) {
+  admin.session = await page.context().cookies();
+}
+
+/** Opens the app as the admin, already signed in. */
+export async function openAsAdmin(page: Page) {
+  await page.context().addCookies(admin.session);
+  await page.goto("/dashboard");
+  await expect(page.getByRole("button", { name: /Admin/ })).toBeVisible();
+}
 
 /** Fails the test on any CSP violation in the browser console (SEC-16). */
 export function watchCsp() {
@@ -77,9 +94,19 @@ export function secretFrom(text: string | null): string {
   return (text ?? "").replace(/\s/g, "");
 }
 
-/** A page in its own browser context: one per person. */
+let people = 0;
+
+/**
+ * A page in its own browser context: one per person, each with their own
+ * address, because whisker limits the sign-ins of each one.
+ */
 export async function newPage(browser: Browser): Promise<Page> {
-  return (await browser.newContext({ baseURL: "http://localhost:8080" })).newPage();
+  people += 1;
+  const context = await browser.newContext({
+    baseURL: "http://localhost:8080",
+    extraHTTPHeaders: { "X-Forwarded-For": `192.0.2.${String(people)}` },
+  });
+  return context.newPage();
 }
 
 /** An admin creates a user through the API; returns the temporary password. */

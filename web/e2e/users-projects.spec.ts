@@ -1,13 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
-  admin,
   createUser,
-  firstSignIn,
   expectWhole,
+  firstSignIn,
   newPage,
+  openAsAdmin,
   shot,
-  signIn,
   watchCsp,
 } from "./helpers.ts";
 
@@ -30,8 +29,7 @@ test.beforeAll(async ({ browser }) => {
   adminPage = await newPage(browser);
   noraPage = await newPage(browser);
   omarPage = await newPage(browser);
-  await signIn(adminPage, admin.username, admin.password, admin.app);
-  await expect(adminPage).toHaveURL(/\/dashboard$/);
+  await openAsAdmin(adminPage);
 });
 
 test("a user with no projects creates one and becomes its Manager", async () => {
