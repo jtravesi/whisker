@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/netip"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -37,6 +38,15 @@ var (
 	// ErrInvalidURL: not an absolute http or https URL, or it carries
 	// credentials or a fragment.
 	ErrInvalidURL = errors.New("invalid URL")
+
+	// ErrHostNotAllowed: a request to a host or port outside the scope.
+	ErrHostNotAllowed = errors.New("host not allowed")
+	// ErrPathNotAllowed: a request to an excluded path, or to one that is
+	// not among the allowed ones.
+	ErrPathNotAllowed = errors.New("path not allowed")
+	// ErrPathAmbiguous: servers could read the path in different ways, so
+	// the rules cannot be applied to it.
+	ErrPathAmbiguous = errors.New("ambiguous path")
 )
 
 // Host is a host name or IP address with its port. There are no wildcards:
@@ -140,10 +150,28 @@ func ParsePath(s string) (string, error) {
 }
 
 // decodePath decodes an absolute path and refuses what servers could read
-// in different ways: dot segments, empty segments, path parameters (;),
-// backslashes, encoded slashes, double encoding and control characters.
+// in different ways: dot segments, and what decode refuses.
 func decodePath(s string) (string, error) {
-	if !strings.HasPrefix(s, "/") || len(s) > MaxPathBytes {
+	if len(s) > MaxPathBytes {
+		return "", ErrInvalidPath
+	}
+	p, err := decode(s)
+	if err != nil {
+		return "", err
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return "", ErrInvalidPath
+		}
+	}
+	return p, nil
+}
+
+// decode decodes an absolute path. It refuses empty segments, path
+// parameters (;), backslashes, encoded slashes, double encoding and control
+// characters, but not dot segments.
+func decode(s string) (string, error) {
+	if !strings.HasPrefix(s, "/") {
 		return "", ErrInvalidPath
 	}
 	p, err := url.PathUnescape(s)
@@ -161,11 +189,6 @@ func decodePath(s string) (string, error) {
 	if strings.ContainsAny(p, `\;`) || strings.Contains(p, "//") ||
 		strings.ContainsFunc(p, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
 		return "", ErrInvalidPath
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == "." || seg == ".." {
-			return "", ErrInvalidPath
-		}
 	}
 	return p, nil
 }
@@ -264,6 +287,39 @@ func (s Scope) Allows(h Host, path string) bool {
 	return slices.Contains(s.Hosts, h) &&
 		(len(s.Allowed) == 0 || anyCovers(s.Allowed, path, covers)) &&
 		!anyCovers(s.Excluded, path, coversFold)
+}
+
+// AnyPath reports whether the scope has no rules about paths.
+func (s Scope) AnyPath() bool {
+	return len(s.Excluded) == 0 && (len(s.Allowed) == 0 || slices.Contains(s.Allowed, "/"))
+}
+
+// Check says why a scan may not send a request, or nil if it may. escaped is
+// the path as it is sent. Unlike Allows, it takes any path: without rules
+// about paths all are allowed, however they are written, because odd paths
+// are part of testing. With rules, a path must have one reading only, and
+// one with dot segments must be allowed both as written and resolved.
+func (s Scope) Check(h Host, escaped string) error {
+	if !slices.Contains(s.Hosts, h) {
+		return ErrHostNotAllowed
+	}
+	if s.AnyPath() {
+		return nil
+	}
+	written, err := decode(escaped)
+	if err != nil || strings.ContainsAny(written, "?#") {
+		return ErrPathAmbiguous
+	}
+	for _, seg := range strings.Split(written, "/") {
+		// Windows ignores them at the end of a name.
+		if seg != "." && seg != ".." && strings.TrimRight(seg, ". ") != seg {
+			return ErrPathAmbiguous
+		}
+	}
+	if !s.Allows(h, written) || !s.Allows(h, path.Clean(written)) {
+		return ErrPathNotAllowed
+	}
+	return nil
 }
 
 // ChangeKind is a way to widen a scope.

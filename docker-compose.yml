@@ -193,9 +193,10 @@ services:
         limits: {cpus: "0.5", memory: 64m, pids: 64}
     restart: unless-stopped
 
-  # Looks up the hosts of targets for the api, and will be the only way out
-  # for dynamic scans (SEC-01, SEC-02). It answers on a Unix socket, so no
-  # network reaches it, and has no access to PostgreSQL, Docker or the code.
+  # The only way out for dynamic scans: the proxy that lets each one reach
+  # its scope and nothing else (SEC-01, SEC-02). It also looks up the hosts of
+  # targets for the api. It answers on Unix sockets, so no network reaches it,
+  # and has no access to PostgreSQL, Docker or the code.
   scope-gateway:
     <<: *hardening
     image: whisker-backend:local
@@ -203,8 +204,14 @@ services:
     entrypoint: ["/usr/local/bin/scopegateway"]
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    extra_hosts:
+      # Targets on this computer (localhost): Docker gives its address.
+      - "host.docker.internal:host-gateway"
     volumes:
       - gateway-socket:/run/whisker-gateway
+      # The worker's socket, and one folder with a socket for each scan.
+      - gateway-control:/run/whisker-control
+      - gateway-scans:/run/whisker-scans
       # Which networks and ports are whisker's own: docker-proxy writes it.
       - stack-info:/run/whisker-stack:ro
     networks: [targets]
@@ -222,7 +229,8 @@ services:
       start_period: 5s
     deploy:
       resources:
-        limits: {cpus: "0.5", memory: 64m, pids: 64}
+        # All the traffic of the scans, with its HTTPS opened and made again.
+        limits: {cpus: "1", memory: 256m, pids: 128}
     restart: unless-stopped
 
   # Build only: the Opengrep tool image, with the project's rules in it.
@@ -303,6 +311,8 @@ networks:
 volumes:
   pgdata:
   gateway-socket:
+  gateway-control:
+  gateway-scans:
   stack-info:
   trivy-db:
     name: *trivy-db-volume

@@ -79,6 +79,8 @@ services:
       - "portal.internal.example.com:10.20.4.15"
     volumes:
       - gateway-socket:/run/whisker-gateway
+      - gateway-control:/run/whisker-control
+      - gateway-scans:/run/whisker-scans
       - stack-info:/run/whisker-stack:ro
     networks: [targets]
     depends_on:
@@ -194,6 +196,8 @@ networks:
 
 volumes:
   gateway-socket:
+  gateway-control:
+  gateway-scans:
   stack-info:
   uploads:
     name: *uploads-volume

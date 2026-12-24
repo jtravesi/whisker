@@ -1,7 +1,7 @@
 // Command scopegateway is whisker's way out to the targets of dynamic scans
-// (SEC-01, SEC-02). For now it answers the api which addresses a name has,
-// over a Unix socket (internal/gateway). It has no access to the database,
-// Docker or the uploaded code.
+// (SEC-01, SEC-02): it tells the api which addresses a name has, and it is
+// the proxy of each scan (internal/gateway). It only listens on Unix sockets,
+// and has no access to the database, Docker or the uploaded code.
 //
 // `scopegateway healthcheck` asks the local one (container healthcheck).
 package main
@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -50,28 +51,60 @@ func main() {
 }
 
 func run(ctx context.Context, logger *slog.Logger) error {
-	l, err := gateway.Listen(ctx, gateway.Socket)
+	// The pure Go resolver, so that every name is resolved the same way.
+	lookup := (&net.Resolver{PreferGo: true}).LookupNetIP
+	own := gateway.StackOwn(stack.File)
+	scans, err := gateway.NewScans(gateway.ScansDir, gateway.Network{
+		Lookup: lookup, Own: own, Dial: (&net.Dialer{}).DialContext,
+	}, logger)
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{
-		// The pure Go resolver, so that every name is resolved the same way.
-		Handler:           gateway.Handler((&net.Resolver{PreferGo: true}).LookupNetIP, gateway.StackOwn(stack.File), logger),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    16 << 10,
+	// If one part stops, the others do too.
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	wg.Go(func() { scans.Run(ctx) })
+
+	failed := make(chan error, 2)
+	// The control socket first: when the healthcheck passes, both answer.
+	for _, s := range []struct {
+		socket  string
+		handler http.Handler
+	}{
+		{gateway.ControlSocket, scans.Handler()},
+		{gateway.Socket, gateway.Handler(lookup, own, logger)},
+	} {
+		l, err := gateway.Listen(ctx, s.socket)
+		if err != nil {
+			return err
+		}
+		srv := &http.Server{
+			Handler:           s.handler,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+			MaxHeaderBytes:    16 << 10,
+		}
+		wg.Go(func() {
+			<-ctx.Done()
+			shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(shutdown)
+		})
+		wg.Go(func() {
+			if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				failed <- err
+			}
+		})
 	}
-	go func() {
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdown)
-	}()
-	logger.Info("scope-gateway ready", "socket", gateway.Socket)
-	if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	logger.Info("scope-gateway ready", "socket", gateway.Socket, "control", gateway.ControlSocket)
+	select {
+	case err := <-failed:
 		return err
+	case <-ctx.Done():
+		return nil
 	}
-	return nil
 }

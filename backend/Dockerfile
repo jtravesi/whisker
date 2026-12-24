@@ -27,7 +27,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker && \
     go build -trimpath -ldflags="-s -w" -o /out/dockerproxy ./cmd/dockerproxy && \
     go build -trimpath -ldflags="-s -w" -o /out/scopegateway ./cmd/scopegateway && \
-    mkdir -p /out/uploads /out/code /out/trivy-db /out/gateway /out/stack
+    mkdir -p /out/uploads /out/code /out/trivy-db /out/gateway /out/control /out/scans /out/stack
 
 FROM ${RUNTIME_IMAGE} AS runtime
 COPY --from=build /out/api /out/worker /out/dockerproxy /out/scopegateway /usr/local/bin/
@@ -43,6 +43,10 @@ COPY --from=build --chown=65532:65532 --chmod=0755 /out/code /var/lib/whisker/co
 COPY --from=build --chown=65532:65532 --chmod=0755 /out/trivy-db /var/lib/whisker/trivy-db
 # The scope-gateway's socket, in a volume shared with the api (F-002).
 COPY --from=build --chown=65532:65532 --chmod=0700 /out/gateway /run/whisker-gateway
+# Its other sockets: one for the worker, and one folder for each dynamic
+# scan, which only that scan's container mounts (F-007).
+COPY --from=build --chown=65532:65532 --chmod=0700 /out/control /run/whisker-control
+COPY --from=build --chown=65532:65532 --chmod=0700 /out/scans /run/whisker-scans
 # What belongs to the stack: docker-proxy writes it, as root without
 # capabilities, and the scope-gateway reads it.
 COPY --from=build --chown=0:0 --chmod=0755 /out/stack /run/whisker-stack
