@@ -53,6 +53,21 @@ describe("audit labels", () => {
     expect(actionLabel({ action: "project_deleted", details: {} })).toBe("Project deleted");
   });
 
+  it("names the target and the private address", () => {
+    const project = { id: "7a1c2b1e-0000-4000-8000-0000000000a1", name: "acme-webshop" };
+    const details = { target_name: "portal", fields: ["hosts"] };
+    expect(actionLabel({ action: "target_updated", details, project })).toBe(
+      "Target updated in acme-webshop: portal",
+    );
+    expect(
+      actionLabel({
+        action: "private_address_approved",
+        details: { ...details, host: "portal.example", port: 8080, address: "10.20.4.15" },
+        project,
+      }),
+    ).toBe("Private address approved in acme-webshop: portal, 10.20.4.15 (portal.example:8080)");
+  });
+
   it("labels triage events", () => {
     const project = { id: "7a1c2b1e-0000-4000-8000-0000000000a1", name: "acme-webshop" };
     const details = { from: "open", to: "accepted-risk", vulnerability_id: "x" };

@@ -1,6 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { admin, createUser, firstSignIn, newPage, shot, signIn, watchCsp } from "./helpers.ts";
+import {
+  admin,
+  createUser,
+  firstSignIn,
+  expectWhole,
+  newPage,
+  shot,
+  signIn,
+  watchCsp,
+} from "./helpers.ts";
 
 // Runs after users-admin.spec.ts (alphabetical order, one worker, one
 // stack). Nora creates a project and manages it; Omar is added as a
@@ -52,6 +61,7 @@ test("a user with no projects creates one and becomes its Manager", async () => 
   await expect(
     noraPage.getByRole("menu").getByText("A project needs at least one Manager."),
   ).toHaveCount(2);
+  await expectWhole(noraPage.getByRole("menu"));
   await shot(noraPage, "project-members-last-manager");
   await noraPage.keyboard.press("Escape");
 });

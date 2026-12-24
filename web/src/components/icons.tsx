@@ -137,6 +137,13 @@ const paths = {
   play: <path d="M7 4l13 8-13 8z" />,
   stop: <rect x="6" y="6" width="12" height="12" rx="1.5" />,
   arrowRight: <path d="M5 12h14M13 6l6 6-6 6" />,
+  target: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="5" />
+      <circle cx="12" cy="12" r="1" />
+    </>
+  ),
   running: <path d="M12 3a9 9 0 109 9" />,
 } satisfies Record<string, ReactNode>;
 

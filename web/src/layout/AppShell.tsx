@@ -4,6 +4,7 @@ import { NavLink, Outlet } from "react-router";
 import { version } from "../../package.json";
 import { Icon } from "../components/icons.tsx";
 import { Logo } from "../components/Logo.tsx";
+import { PendingCount } from "../features/targets/parts.tsx";
 import type { CurrentUser } from "../session/session.ts";
 import s from "./AppShell.module.css";
 import { UserMenu } from "./UserMenu.tsx";
@@ -47,6 +48,11 @@ export function AppShell({ user }: { user: CurrentUser }) {
               <NavLink to="/users">
                 <Icon name="users" size={18} />
                 Users
+                <span className={s.navCount}>
+                  <PendingCount
+                    label={(n) => `${n} private ${n === 1 ? "address" : "addresses"} waiting`}
+                  />
+                </span>
               </NavLink>
             </nav>
           )}

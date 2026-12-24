@@ -5,7 +5,12 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
+- **Targets**: a new tab in each project for the running applications to test. Each target has its own scope: hosts, allowed and excluded paths, and requests per second. Managers record who authorised testing it, and a wider scope ends that authorisation. Black box scans, which will use targets, arrive later in 0.3.
+- **Private addresses**: whisker looks up the hosts of a target when it is saved. Admins approve each private address in Users › Private addresses, and see how many wait in the sidebar and on the Dashboard. Loopback, cloud metadata and whisker's own addresses are never allowed.
 - A new service, **`scope-gateway`**, which will be the only way out for scans of running applications. For now it looks up the hosts of their targets, so it needs to reach your DNS server.
+
+### Fixed
+- The menu of a row (•••) in Users and Members is no longer cut by its table.
 
 ## [0.2.0] - 2026-12-23
 

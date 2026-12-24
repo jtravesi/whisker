@@ -15,6 +15,7 @@ import type { CurrentUser } from "../../session/session.ts";
 import a from "../users/admin.module.css";
 import { useVulnerability } from "../findings/api.ts";
 import { useScan } from "../scans/api.ts";
+import { useTarget } from "../targets/api.ts";
 import { useProjectByName } from "./api.ts";
 import { canAnalyse, canManage, isArchived, type Project } from "./format.ts";
 import { ProjectDialogs, type ProjectDialogState } from "./ProjectDialogs.tsx";
@@ -32,7 +33,9 @@ export function useProjectContext(): ProjectContext {
 }
 
 type Page =
-  | { kind: "tab"; tab: "Overview" | "Findings" | "Scans" | "Members" | "Settings" }
+  | { kind: "tab"; tab: "Overview" | "Findings" | "Scans" | "Targets" | "Members" | "Settings" }
+  | { kind: "newTarget" }
+  | { kind: "target" | "editTarget"; targetId: string }
   | { kind: "newScan" }
   | { kind: "scan"; scanId: string }
   | { kind: "finding"; findingId: string };
@@ -43,6 +46,9 @@ function usePage(): Page {
   const scan = useMatch("/projects/:name/scans/:scanId");
   const overview = useMatch("/projects/:name/overview");
   const scans = useMatch("/projects/:name/scans");
+  const targets = useMatch("/projects/:name/targets");
+  const target = useMatch("/projects/:name/targets/:targetId");
+  const editTarget = useMatch("/projects/:name/targets/:targetId/edit");
   const members = useMatch("/projects/:name/members");
   const settings = useMatch("/projects/:name/settings");
   const scanId = scan?.params.scanId;
@@ -52,6 +58,11 @@ function usePage(): Page {
   if (scanId) return { kind: "scan", scanId };
   if (overview) return { kind: "tab", tab: "Overview" };
   if (scans) return { kind: "tab", tab: "Scans" };
+  if (targets) return { kind: "tab", tab: "Targets" };
+  if (target?.params.targetId === "new") return { kind: "newTarget" };
+  if (target?.params.targetId) return { kind: "target", targetId: target.params.targetId };
+  if (editTarget?.params.targetId)
+    return { kind: "editTarget", targetId: editTarget.params.targetId };
   if (members) return { kind: "tab", tab: "Members" };
   if (settings) return { kind: "tab", tab: "Settings" };
   return { kind: "tab", tab: "Findings" };
@@ -59,10 +70,10 @@ function usePage(): Page {
 
 /**
  * Project page (designs: ProjectPage, Dashboard, Findings, FindingDetail, Scans,
- * ScanNew, ScanDetail): breadcrumb, header with the caller's role and New
- * scan, the section tabs, and the archived notice on every page. New scan,
- * a scan's detail and a finding's detail have no tabs. Findings is the
- * landing tab.
+ * ScanNew, ScanDetail, Targets, TargetForm): breadcrumb, header with the
+ * caller's role and New scan (Add target on the Targets tab), the section
+ * tabs, and the archived notice on every page. New scan, a scan's detail and
+ * a finding's detail have no tabs. Findings is the landing tab.
  */
 export function ProjectLayout({ me }: { me: CurrentUser }) {
   const { name = "" } = useParams();
@@ -90,7 +101,11 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
 
   const base = `/projects/${p.name}`;
   const tabClass = a.tab ?? "";
-  const newScan = page.kind === "tab" && canAnalyse(p, me) && !isArchived(p);
+  const targetPage =
+    page.kind === "newTarget" || page.kind === "target" || page.kind === "editTarget";
+  const targetsTab = page.kind === "tab" && page.tab === "Targets";
+  const newScan = page.kind === "tab" && !targetsTab && canAnalyse(p, me) && !isArchived(p);
+  const addTarget = targetsTab && canManage(p, me) && !isArchived(p);
   return (
     <>
       <div className={s.head}>
@@ -114,8 +129,13 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
             New scan
           </Button>
         )}
+        {addTarget && (
+          <Button icon="plus" onClick={() => void navigate(`${base}/targets/new`)}>
+            Add target
+          </Button>
+        )}
       </div>
-      {page.kind === "tab" && (
+      {(page.kind === "tab" || targetPage) && (
         <nav className={a.tabs} aria-label="Project sections">
           <NavLink to={`${base}/overview`} className={tabClass}>
             Overview
@@ -125,6 +145,9 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
           </NavLink>
           <NavLink to={`${base}/scans`} end className={tabClass}>
             Scans
+          </NavLink>
+          <NavLink to={`${base}/targets`} className={tabClass}>
+            Targets
           </NavLink>
           <NavLink to={`${base}/members`} className={tabClass}>
             Members
@@ -172,6 +195,29 @@ function Crumb({ page, base, projectId }: { page: Page; base: string; projectId:
           <ScanNumber projectId={projectId} id={page.scanId} />
         </>
       );
+    case "newTarget":
+      return (
+        <>
+          <Link to={`${base}/targets`}>Targets</Link> / New target
+        </>
+      );
+    case "target":
+      return (
+        <>
+          <Link to={`${base}/targets`}>Targets</Link> /{" "}
+          <TargetName projectId={projectId} id={page.targetId} />
+        </>
+      );
+    case "editTarget":
+      return (
+        <>
+          <Link to={`${base}/targets`}>Targets</Link> /{" "}
+          <Link to={`${base}/targets/${page.targetId}`}>
+            <TargetName projectId={projectId} id={page.targetId} />
+          </Link>{" "}
+          / Edit
+        </>
+      );
     case "finding":
       return (
         <>
@@ -186,6 +232,12 @@ function Crumb({ page, base, projectId }: { page: Page; base: string; projectId:
 function FindingTitle({ projectId, id }: { projectId: string; id: string }) {
   const finding = useVulnerability(projectId, id);
   return <>{finding.data?.title ?? ""}</>;
+}
+
+/** Shares the target page's query, so it adds no request. */
+function TargetName({ projectId, id }: { projectId: string; id: string }) {
+  const target = useTarget(projectId, id);
+  return <>{target.data?.name ?? ""}</>;
 }
 
 /** Shares the detail page's query, so it adds no request. */

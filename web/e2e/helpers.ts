@@ -2,7 +2,7 @@
 // throwaway stack (make e2e), so the bootstrap admin's current password and
 // authenticator live here: self-service.spec.ts sets them up and
 // users-admin.spec.ts reuses them.
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page, type Locator } from "@playwright/test";
 
 import { stepAt, totp } from "./totp.ts";
 
@@ -44,6 +44,21 @@ export function watchCsp() {
 
 export async function shot(page: Page, name: string) {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`), fullPage: true });
+}
+
+/** The open row menu is whole: neither the table nor the window cuts it. */
+export async function expectWhole(menu: Locator) {
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  const covered = await menu.evaluate((el) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return [
+      { x: left + 8, y: top + 8 },
+      { x: right - 8, y: top + 8 },
+      { x: left + 8, y: bottom - 8 },
+      { x: right - 8, y: bottom - 8 },
+    ].filter(({ x, y }) => !el.contains(document.elementFromPoint(x, y))).length;
+  });
+  expect(covered, "corners of the menu that are not visible").toBe(0);
 }
 
 /** Signs in through the login page; with app, answers the code step. */

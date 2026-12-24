@@ -3,6 +3,7 @@
 
 import type { components } from "../../api/schema.gen.ts";
 import { STATUS_LABELS, TEXT_FIELDS, TEXT_LABELS } from "../findings/format.ts";
+import { hostText } from "../targets/format.ts";
 
 export type User = components["schemas"]["User"];
 export type AuditEvent = components["schemas"]["AuditEvent"];
@@ -61,6 +62,15 @@ export const ACTION_LABELS: Record<string, string> = {
   code_deleted: "Code deleted",
   scan_launched: "Scan launched",
   scan_cancelled: "Scan cancelled",
+  target_added: "Target added",
+  target_updated: "Target updated",
+  target_deleted: "Target deleted",
+  target_authorised: "Authorisation recorded",
+  target_authorisation_ended: "Authorisation ended by a wider scope",
+  private_address_requested: "Private address requested",
+  private_address_approved: "Private address approved",
+  private_address_refused: "Private address refused",
+  private_address_revoked: "Private address revoked",
   vulnerability_status_changed: "Finding status changed",
   vulnerability_commented: "Finding commented",
   vulnerability_texts_edited: "Finding texts edited",
@@ -92,7 +102,8 @@ const PROJECT_ROLE_LABELS: Record<string, string> = {
  * "Project created: acme-webshop", "Member added to acme-webshop as Viewer"
  * or "Member role changed in acme-webshop: Analyst → Manager". Upload events
  * add the file name or the rejection reason, scan events the scan number,
- * triage events the statuses.
+ * triage events the statuses, target events the target and private address
+ * events also the address and its host.
  */
 export function actionLabel(
   e: Pick<AuditEvent, "action" | "details" | "project" | "reason">,
@@ -127,6 +138,13 @@ export function actionLabel(
   if (e.action === "scan_launched" || e.action === "scan_cancelled") {
     const n = e.details.number;
     return typeof n === "number" ? `${base} in ${project}: #${n}` : `${base} in ${project}`;
+  }
+  if (e.action.startsWith("target_") || e.action.startsWith("private_address_")) {
+    const { target_name: target, address, host, port } = e.details;
+    const where = typeof target === "string" ? `${base} in ${project}: ${target}` : base;
+    return typeof address === "string" && typeof host === "string" && typeof port === "number"
+      ? `${where}, ${address} (${hostText({ host, port })})`
+      : where;
   }
   if (e.action === "vulnerability_status_changed") {
     const from = VULNERABILITY_STATUS_LABELS[String(e.details.from)];

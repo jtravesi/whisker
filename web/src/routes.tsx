@@ -18,7 +18,11 @@ import { ProjectsPage } from "./pages/ProjectsPage.tsx";
 import { ScanDetailPage } from "./pages/ScanDetailPage.tsx";
 import { ScanNewPage } from "./pages/ScanNewPage.tsx";
 import { ScansPage } from "./pages/ScansPage.tsx";
+import { PrivateAddressesPage } from "./pages/PrivateAddressesPage.tsx";
 import { SetupMfaPage, SetupPasswordPage } from "./pages/SetupPages.tsx";
+import { EditTargetPage, NewTargetPage } from "./pages/TargetFormPage.tsx";
+import { TargetPage } from "./pages/TargetPage.tsx";
+import { TargetsPage } from "./pages/TargetsPage.tsx";
 import { UsersPage } from "./pages/UsersPage.tsx";
 import { homeFor, useCurrentUser, type CurrentUser } from "./session/session.ts";
 
@@ -64,7 +68,10 @@ export const routes: RouteObject[] = [
   {
     element: <Guard access="full" render={(u) => <AppShell user={u} />} />,
     children: [
-      { path: "/dashboard", element: <Guard access="full" render={() => <DashboardPage />} /> },
+      {
+        path: "/dashboard",
+        element: <Guard access="full" render={(u) => <DashboardPage me={u} />} />,
+      },
       {
         path: "/projects",
         element: <Guard access="full" render={(u) => <ProjectsPage me={u} />} />,
@@ -84,6 +91,10 @@ export const routes: RouteObject[] = [
           // The scan id, not its number, is in the URL: the API looks scans up by id.
           { path: "scans/new", element: <ScanNewPage /> },
           { path: "scans/:scanId", element: <ScanDetailPage /> },
+          { path: "targets", element: <TargetsPage /> },
+          { path: "targets/new", element: <NewTargetPage /> },
+          { path: "targets/:targetId", element: <TargetPage /> },
+          { path: "targets/:targetId/edit", element: <EditTargetPage /> },
           { path: "members", element: <ProjectMembersPage /> },
           { path: "settings", element: <ProjectSettingsPage /> },
         ],
@@ -99,6 +110,10 @@ export const routes: RouteObject[] = [
       },
       { path: "/users", element: <Guard access="admin" render={(u) => <UsersPage me={u} />} /> },
       { path: "/users/audit", element: <Guard access="admin" render={() => <AuditLogPage />} /> },
+      {
+        path: "/users/private-addresses",
+        element: <Guard access="admin" render={() => <PrivateAddressesPage />} />,
+      },
     ],
   },
   { path: "*", element: <Home /> },

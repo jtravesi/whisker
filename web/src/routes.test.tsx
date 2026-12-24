@@ -45,6 +45,7 @@ describe("route guards", () => {
     ["/users/audit", adminUser, "/users/audit"],
     ["/users", { ...adminUser, global_role: "user" }, "/dashboard"],
     ["/users/audit", { ...adminUser, global_role: "user" }, "/dashboard"],
+    ["/users/private-addresses", { ...adminUser, global_role: "user" }, "/dashboard"],
     ["/nowhere", { ...adminUser, global_role: "user" }, "/dashboard"],
     ["/projects", { ...adminUser, global_role: "user" }, "/projects"],
     ["/dashboard", { ...adminUser, global_role: "user" }, "/dashboard"],

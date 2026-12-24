@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 
+import { PendingCount } from "../targets/parts.tsx";
 import s from "./admin.module.css";
 
-/** "Admin / Users" header with the Users | Audit log tabs. */
+/** "Admin / Users" header with the Users | Audit log | Private addresses tabs. */
 export function AdminHeader({ action }: { action?: ReactNode }) {
   const tabClass = s.tab ?? "";
   return (
@@ -22,6 +23,10 @@ export function AdminHeader({ action }: { action?: ReactNode }) {
         </NavLink>
         <NavLink to="/users/audit" className={tabClass}>
           Audit log
+        </NavLink>
+        <NavLink to="/users/private-addresses" className={tabClass}>
+          Private addresses
+          <PendingCount label={(n) => `(${n} pending)`} />
         </NavLink>
       </nav>
     </>

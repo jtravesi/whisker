@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Icon, type IconName } from "./icons.tsx";
 import { cx } from "./ui.tsx";
@@ -15,12 +15,47 @@ export interface MenuAction {
   separated?: boolean;
 }
 
+/** Between the menu and its button, and at least to the edge of the window. */
+const GAP = 4;
+const EDGE = 8;
+
+/**
+ * Puts the menu under its button, or above it when it does not fit below. It
+ * is placed on the window, because tables scroll sideways and would cut it.
+ */
+function place(menu: HTMLElement, button: HTMLElement) {
+  const b = button.getBoundingClientRect();
+  const { width, height } = menu.getBoundingClientRect();
+  const { clientWidth, clientHeight } = document.documentElement;
+  const below = b.bottom + GAP;
+  const above = b.top - GAP - height;
+  const top = below + height > clientHeight - EDGE && above >= EDGE ? above : below;
+  const left = Math.min(b.right - width, clientWidth - EDGE - width);
+  menu.style.top = `${top}px`;
+  menu.style.left = `${Math.max(EDGE, left)}px`;
+}
+
 /** Per-row actions menu (designs: Users and ProjectMembers, row menu). */
 export function RowMenu({ label, actions }: { label: string; actions: MenuAction[] }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const follow = () => {
+      if (menu.current && button.current) place(menu.current, button.current);
+    };
+    follow();
+    // Captured: the table's own scroll does not bubble.
+    window.addEventListener("scroll", follow, true);
+    window.addEventListener("resize", follow);
+    return () => {
+      window.removeEventListener("scroll", follow, true);
+      window.removeEventListener("resize", follow);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -58,7 +93,7 @@ export function RowMenu({ label, actions }: { label: string; actions: MenuAction
         <Icon name="dots" />
       </button>
       {open && (
-        <div ref={menu} role="menu" className={s.menu}>
+        <div ref={menu} role="menu" className={cx(s.menu, s.floating)}>
           {actions.map((a) => (
             <Fragment key={a.label}>
               {a.separated && <div className={s.sep} />}
