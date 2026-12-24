@@ -93,7 +93,7 @@ export function RowMenu({ label, actions }: { label: string; actions: MenuAction
         <Icon name="dots" />
       </button>
       {open && (
-        <div ref={menu} role="menu" className={s.menu}>
+        <div ref={menu} role="menu" className={cx(s.menu, s.floating)}>
           {actions.map((a) => (
             <Fragment key={a.label}>
               {a.separated && <div className={s.sep} />}

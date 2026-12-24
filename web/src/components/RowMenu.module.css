@@ -19,9 +19,11 @@
   border-color: var(--color-border-strong);
   background: var(--color-surface-active);
 }
-/* Placed by RowMenu.tsx. */
+/* Also the look of MultiSelect's list. */
 .menu {
-  position: fixed;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
   width: 290px;
   padding: 6px;
   border-radius: var(--radius-lg);
@@ -34,6 +36,11 @@
   z-index: 3;
   text-align: left;
   white-space: normal;
+}
+/* Only the row menu: RowMenu.tsx places it on the window. */
+.floating {
+  position: fixed;
+  right: auto;
 }
 .item {
   display: flex;
