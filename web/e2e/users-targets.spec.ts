@@ -1,6 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { admin, createUser, firstSignIn, newPage, shot, signIn, watchCsp } from "./helpers.ts";
+import {
+  admin,
+  createUser,
+  expectWhole,
+  firstSignIn,
+  newPage,
+  shot,
+  signIn,
+  watchCsp,
+} from "./helpers.ts";
 
 // Targets and private addresses with the real scope-gateway. The name
 // portal.internal.example.com only exists in its container
@@ -119,6 +128,10 @@ test("an admin approves the address and revokes it, and the Manager asks again",
   await taniaPage.goto("/projects/intranet/targets");
   await expect(taniaPage.getByText("Private address · approved")).toBeVisible();
   await shots(taniaPage, "targets-list");
+  await taniaPage.getByRole("button", { name: "More actions for portal" }).click();
+  await expectWhole(taniaPage.getByRole("menu"));
+  await shots(taniaPage, "targets-list-menu");
+  await taniaPage.keyboard.press("Escape");
 
   await approved.getByRole("button", { name: `Revoke ${ADDRESS}` }).click();
   await adminPage.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();

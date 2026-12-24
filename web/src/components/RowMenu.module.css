@@ -19,10 +19,9 @@
   border-color: var(--color-border-strong);
   background: var(--color-surface-active);
 }
+/* Placed by RowMenu.tsx. */
 .menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
+  position: fixed;
   width: 290px;
   padding: 6px;
   border-radius: var(--radius-lg);

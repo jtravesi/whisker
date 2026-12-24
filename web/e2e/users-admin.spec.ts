@@ -1,6 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { admin, Authenticator, newPage, secretFrom, shot, signIn, watchCsp } from "./helpers.ts";
+import {
+  admin,
+  Authenticator,
+  expectWhole,
+  newPage,
+  secretFrom,
+  shot,
+  signIn,
+  watchCsp,
+} from "./helpers.ts";
 
 // Runs after self-service.spec.ts (alphabetical order, one worker, one
 // stack): the bootstrap admin already has MFA. The admin manages "marta",
@@ -36,6 +45,7 @@ test("the admin opens Users; own-row actions explain why they are disabled", asy
   const menu = await rowMenu(admin.username);
   await expect(menu.getByText("You can't remove your own admin role.")).toBeVisible();
   await expect(menu.getByText("You can't disable your own account.")).toBeVisible();
+  await expectWhole(menu);
   await shot(adminPage, "users-own-menu");
   await adminPage.keyboard.press("Escape");
 });
