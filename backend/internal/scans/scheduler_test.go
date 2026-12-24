@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -317,6 +318,14 @@ func TestFindingsStoredWithTheJob(t *testing.T) {
 	}
 }
 
+func sampleDAST() Finding {
+	f := sampleFinding(0)
+	f.Category, f.File, f.Snippet = CategoryDAST, "", ""
+	f.StartLine, f.StartCol, f.EndLine, f.EndCol = 0, 0, 0, 0
+	f.HTTP = &HTTP{Method: "GET", URL: "http://a.example/?q=1", Param: "q", URLs: []string{"http://a.example/?q=1"}, URLTotal: 1}
+	return f
+}
+
 func TestCheckOutcome(t *testing.T) {
 	ok := sampleFinding(0)
 	if err := CheckOutcome(Outcome{Findings: []Finding{ok}}); err != nil {
@@ -363,6 +372,25 @@ func TestCheckOutcome(t *testing.T) {
 		"secret with a snippet":     {sampleSecret(), func(f *Finding) { f.Snippet = "password = 1" }},
 		"secret without type":       {sampleSecret(), func(f *Finding) { f.SecretType = "" }},
 		"secret without line":       {sampleSecret(), func(f *Finding) { f.StartLine, f.EndLine = 0, 0 }},
+		"code without a file":       {ok, func(f *Finding) { f.File = "" }},
+		"code with a request":       {ok, func(f *Finding) { f.HTTP = &HTTP{} }},
+		"dynamic without a request": {sampleDAST(), func(f *Finding) { f.HTTP = nil }},
+		"dynamic with a file":       {sampleDAST(), func(f *Finding) { f.File = "a.js" }},
+		"dynamic with a line":       {sampleDAST(), func(f *Finding) { f.StartLine, f.EndLine = 1, 1 }},
+		"dynamic with a snippet":    {sampleDAST(), func(f *Finding) { f.Snippet = "x" }},
+		"bad method":                {sampleDAST(), func(f *Finding) { f.HTTP.Method = "get /" }},
+		"no URL":                    {sampleDAST(), func(f *Finding) { f.HTTP.URL = "" }},
+		"long URL":                  {sampleDAST(), func(f *Finding) { f.HTTP.URL = strings.Repeat("a", MaxURL+1) }},
+		"long parameter":            {sampleDAST(), func(f *Finding) { f.HTTP.Param = strings.Repeat("a", MaxParam+1) }},
+		"long evidence":             {sampleDAST(), func(f *Finding) { f.HTTP.Evidence = strings.Repeat("a", MaxEvidence+1) }},
+		"long request":              {sampleDAST(), func(f *Finding) { f.HTTP.Request.Text = strings.Repeat("ñ", MaxMessage/2+1) }},
+		"nul in a response":         {sampleDAST(), func(f *Finding) { f.HTTP.Response.Text = "a\x00" }},
+		"binary without a size":     {sampleDAST(), func(f *Finding) { f.HTTP.Response.BinaryType = "image/png" }},
+		"no affected URLs":          {sampleDAST(), func(f *Finding) { f.HTTP.URLs = nil }},
+		"fewer URLs than listed":    {sampleDAST(), func(f *Finding) { f.HTTP.URLTotal = 0 }},
+		"too many URLs": {sampleDAST(), func(f *Finding) {
+			f.HTTP.URLs, f.HTTP.URLTotal = slices.Repeat([]string{"http://a.example/"}, MaxURLs+1), MaxURLs+1
+		}},
 	} {
 		if err := CheckOutcome(Outcome{Findings: []Finding{tc.ok}}); err != nil {
 			t.Fatalf("%s: %v", name, err)

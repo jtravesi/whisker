@@ -44,6 +44,31 @@ Maps every built-in secret rule of the pinned Trivy version to the kind of secre
 
 Keep one rule per line. The Trivy image build reads the IDs and fails if they differ from the rules of its version (`tools/README.md`). The backend embeds a copy, refreshed by `make gen`.
 
+## zap-rules.json
+
+Every scan rule of the pinned ZAP version (F-007). Those in `passive` and `active` run, and each has the title and description shown to users, a CWE and an impact, which gives its default CVSS 3.1 and 4.0 vectors. The OWASP category is that of the CWE. The confidence is the one that ZAP gives each result.
+
+`helpers` run with the active rules and report nothing. `left_out` never run, for one of these reasons:
+
+- `denial-of-service`: it could stop or slow down the application.
+- `external-server`: it needs a server on the internet, or one that receives calls from the target.
+- `outside-scope`: it is about something whisker does not scan, or that the scope-gateway answers.
+- `informative`: it reports no flaw.
+
+The impacts, from the most to the least serious:
+
+| Impact | What an attacker gets |
+|---|---|
+| `takeover`, `takeover-conditional` | Control of the application or its server; the second one, only under some conditions |
+| `data`, `data-conditional` | Data they should not read |
+| `intercept` | What travels between the user and the application, from the same network |
+| `browser` | Runs code, or shows content, in the browser of a user who opens a link |
+| `action` | Makes a user do something without wanting to |
+| `details`, `hint` | Details that help to prepare another attack; the second one may be a coincidence |
+| `hardening` | Nothing by itself: a protection is missing |
+
+Keep one rule per line. `make check` compares the IDs with the rules of the image and fails if they differ. The backend embeds a copy, refreshed by `make gen`.
+
 ## CVSS estimates
 
 When a vulnerability is published with only one CVSS version, `backend/internal/scoring` estimates the other from the base metrics and flags it (F-013). A 3.0 vector is read as 3.1 and is not an estimate.

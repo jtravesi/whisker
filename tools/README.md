@@ -25,3 +25,16 @@ To upgrade (a reviewed PR, SEC-74):
 4. Review the changes to the built-in secret rules (`pkg/fanal/secret/builtin-rules.go`), update that file's SHA-256 (`TRIVY_RULES_SHA256`) and bring `taxonomy/trivy-secrets.json` in line: the build prints the rules that differ. Run `make gen`.
 5. Update `Version` in `backend/internal/trivy/trivy.go` (a test checks it matches the Dockerfile).
 6. Check the database schema is still the one `backend/internal/trivydb` expects, rebuild and run `make check`, which also runs both jobs on sample code. If the JSON output changed, capture new files in `backend/internal/trivy/testdata` and check the parser tests still describe them.
+
+## zap
+
+`zap/Dockerfile` builds `whisker-zap:local` from ZAP's official image, pinned by digest. It keeps ZAP, the add-ons that a scan uses, Java and Firefox, and leaves out compilers, Python, Git, the desktop tools and every other add-on. It adds `zapdriver` (`backend/cmd/zapdriver`), the program that drives ZAP and writes the results (docs/architecture.md). A job has no network, a read-only root and a `/tmp` where nothing can run, so the browser's driver is taken out of its add-on when the image is built. The image is about 2 GB.
+
+`callhome` is among the add-ons because ZAP does not start without it. Its news, updates and telemetry are turned off.
+
+To upgrade (a reviewed PR):
+
+1. Read the release notes of ZAP and of its add-ons, and prefer a release that has been out for a couple of weeks.
+2. Update `ZAP_VERSION`, and the tag and digest in `ZAP_IMAGE`, together. Update `Version` in `backend/internal/zap/zap.go` (a test checks it matches the Dockerfile).
+3. Run `make check-zap`. If ZAP does not start or a scan finds less than before, an add-on may need another one that is left out: its messages say which.
+4. If the check says that the rules differ, bring `taxonomy/zap-rules.json` in line (`taxonomy/README.md`) and run `make gen`. Read what the changed rules do now: one that was safe may send something new.

@@ -22,10 +22,13 @@ const (
 	image   = "whisker-backend:local"
 	uploads = "whisker_uploads"
 	trivyDB = "whisker_trivy-db"
+
+	gatewayScans = "whisker_gateway-scans"
+	scanID       = "3f8f0f0e-5a51-4a53-8a4e-0c0a0b0c0d0e"
 )
 
 var policy = dockerproxy.Policy{
-	Images: []string{image}, UploadsVolume: uploads, TrivyDBVolume: trivyDB,
+	Images: []string{image}, UploadsVolume: uploads, TrivyDBVolume: trivyDB, GatewayScansVolume: gatewayScans,
 	MaxMemory: 1 << 30, MaxNanoCPUs: 2e9, MaxPids: 256, MaxLogBytes: 64 << 20,
 }
 
@@ -159,15 +162,31 @@ func TestCreateTmpfsAndDatabaseAllowed(t *testing.T) {
 	}
 }
 
-func TestDatabaseVolumeUnset(t *testing.T) {
+// What a ZAP job asks for: its socket in the scope-gateway, and room for what
+// it visits (F-007).
+func TestCreateGatewayFolderAllowed(t *testing.T) {
+	w := newWorld(t)
+	body := mutate(t, func(s, h map[string]any) {
+		tmpfs("/tmp", docker.TmpfsOptions(1<<30))(s, h)
+		dbMount(gatewayScans, scanID, true)(s, h)
+	})
+	if status, out := w.do(t, http.MethodPost, createPath(), body); status != http.StatusCreated {
+		t.Fatalf("status %d: %s", status, out)
+	}
+}
+
+func TestVolumesUnset(t *testing.T) {
 	p := policy
-	p.TrivyDBVolume = ""
+	p.TrivyDBVolume, p.GatewayScansVolume = "", ""
 	c := validSpec()
 	c.HostConfig.Mounts = append(c.HostConfig.Mounts, docker.Mount{
 		Type: "volume", Target: "/x", ReadOnly: true, VolumeOptions: &docker.VolumeOptions{Subpath: "db-1800000000"},
 	})
-	if p.CheckCreate(c) == nil {
-		t.Fatal("a volume without a name was allowed")
+	for _, subpath := range []string{"db-1800000000", scanID} {
+		c.HostConfig.Mounts[len(c.HostConfig.Mounts)-1].VolumeOptions.Subpath = subpath
+		if p.CheckCreate(c) == nil {
+			t.Errorf("a volume without a name was allowed, with %s", subpath)
+		}
 	}
 }
 
@@ -257,13 +276,17 @@ func TestCreateDenied(t *testing.T) {
 		"relative target": func(_, h map[string]any) {
 			h["Mounts"].([]any)[1].(map[string]any)["Target"] = "code"
 		},
-		"tmpfs without options": tmpfs("/tmp", ""),
-		"tmpfs elsewhere":       tmpfs("/etc", docker.TmpfsOptions(1<<20)),
-		"tmpfs exec":            tmpfs("/tmp", "size=1048576,mode=1777,exec,nosuid,nodev"),
-		"tmpfs extra option":    tmpfs("/tmp", docker.TmpfsOptions(1<<20)+",exec"),
-		"tmpfs size twice":      tmpfs("/tmp", "size=1048576,size=99999999999,mode=1777,noexec,nosuid,nodev"),
-		"tmpfs over cap":        tmpfs("/tmp", docker.TmpfsOptions(256<<20+1)),
-		"tmpfs size zero":       tmpfs("/tmp", docker.TmpfsOptions(0)),
+		"writable gateway folder": dbMount(gatewayScans, scanID, false),
+		"whole gateway volume":    dbMount(gatewayScans, "", true),
+		"gateway folder escape":   dbMount(gatewayScans, scanID+"/..", true),
+		"gateway folder name":     dbMount(gatewayScans, "db-1800000000", true),
+		"tmpfs without options":   tmpfs("/tmp", ""),
+		"tmpfs elsewhere":         tmpfs("/etc", docker.TmpfsOptions(1<<20)),
+		"tmpfs exec":              tmpfs("/tmp", "size=1048576,mode=1777,exec,nosuid,nodev"),
+		"tmpfs extra option":      tmpfs("/tmp", docker.TmpfsOptions(1<<20)+",exec"),
+		"tmpfs size twice":        tmpfs("/tmp", "size=1048576,size=99999999999,mode=1777,noexec,nosuid,nodev"),
+		"tmpfs over cap":          tmpfs("/tmp", docker.TmpfsOptions(1<<30+1)),
+		"tmpfs size zero":         tmpfs("/tmp", docker.TmpfsOptions(0)),
 		"second tmpfs": func(_, h map[string]any) {
 			h["Tmpfs"] = map[string]string{"/tmp": docker.TmpfsOptions(1 << 20), "/run": docker.TmpfsOptions(1 << 20)}
 		},

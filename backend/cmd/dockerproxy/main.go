@@ -38,7 +38,7 @@ func main() {
 	defer stop()
 
 	proxy := dockerproxy.New(dockerproxy.Policy{
-		Images: cfg.Images, UploadsVolume: cfg.UploadsVolume, TrivyDBVolume: cfg.TrivyDBVolume,
+		Images: cfg.Images, UploadsVolume: cfg.UploadsVolume, TrivyDBVolume: cfg.TrivyDBVolume, GatewayScansVolume: cfg.GatewayScansVolume,
 		MaxMemory: cfg.MaxMemory, MaxNanoCPUs: cfg.MaxNanoCPUs, MaxPids: cfg.MaxPids, MaxLogBytes: cfg.MaxLogBytes,
 	}, "http://docker", dockerproxy.UnixClient(cfg.Socket), logger)
 
@@ -68,7 +68,8 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	logger.Info("docker proxy ready", "listen", cfg.Listen, "images", cfg.Images, "uploads_volume", cfg.UploadsVolume, "trivy_db_volume", cfg.TrivyDBVolume)
+	logger.Info("docker proxy ready", "listen", cfg.Listen, "images", cfg.Images, "uploads_volume", cfg.UploadsVolume, "trivy_db_volume", cfg.TrivyDBVolume,
+		"gateway_scans_volume", cfg.GatewayScansVolume)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("exiting", "error", err)
 		os.Exit(1)

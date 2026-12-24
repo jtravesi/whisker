@@ -11,6 +11,8 @@ x-uploads-volume: &uploads-volume whisker-e2e_uploads
 # Filled by `make e2e` with a small database: nothing is downloaded.
 x-trivy-db-volume: &trivy-db-volume whisker-e2e_trivy-db
 
+x-gateway-scans-volume: &gateway-scans-volume whisker-e2e_gateway-scans
+
 x-backend-env: &backend-env
   POSTGRES_HOST: postgres
   POSTGRES_DB: whisker
@@ -143,6 +145,7 @@ services:
       DOCKER_PROXY_IMAGES: whisker-backend:local,whisker-opengrep:local,whisker-trivy:local
       DOCKER_PROXY_UPLOADS_VOLUME: *uploads-volume
       DOCKER_PROXY_TRIVY_DB_VOLUME: *trivy-db-volume
+      DOCKER_PROXY_GATEWAY_SCANS_VOLUME: *gateway-scans-volume
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - stack-info:/run/whisker-stack
@@ -201,6 +204,7 @@ volumes:
   gateway-socket:
   gateway-control:
   gateway-scans:
+    name: *gateway-scans-volume
   stack-info:
   uploads:
     name: *uploads-volume

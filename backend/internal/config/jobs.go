@@ -178,10 +178,12 @@ type Proxy struct {
 	UploadsVolume string
 	// TrivyDBVolume holds the vulnerability databases (F-005).
 	TrivyDBVolume string
-	MaxMemory     int64
-	MaxNanoCPUs   int64
-	MaxPids       int64
-	MaxLogBytes   int64
+	// GatewayScansVolume has the socket of each dynamic scan (F-007).
+	GatewayScansVolume string
+	MaxMemory          int64
+	MaxNanoCPUs        int64
+	MaxPids            int64
+	MaxLogBytes        int64
 }
 
 // LoadProxy reads the DOCKER_PROXY_* variables.
@@ -191,14 +193,15 @@ func LoadProxy(getenv func(string) string) (Proxy, error) {
 	number := numberParser(get, &errs)
 
 	p := Proxy{
-		Listen:        get("DOCKER_PROXY_LISTEN", ":2375"),
-		Socket:        get("DOCKER_PROXY_SOCKET", "/var/run/docker.sock"),
-		UploadsVolume: get("DOCKER_PROXY_UPLOADS_VOLUME", "whisker_uploads"),
-		TrivyDBVolume: get("DOCKER_PROXY_TRIVY_DB_VOLUME", "whisker_trivy-db"),
-		MaxMemory:     int64(number("DOCKER_PROXY_MAX_MEMORY_MB", 8192, 64, 1024*1024)) * mib,
-		MaxNanoCPUs:   int64(number("DOCKER_PROXY_MAX_CPUS", 4, 1, 256)) * 1e9,
-		MaxPids:       int64(number("DOCKER_PROXY_MAX_PIDS", 1024, 16, 65536)),
-		MaxLogBytes:   int64(number("DOCKER_PROXY_MAX_LOG_MB", 512, 1, 4096)) * mib,
+		Listen:             get("DOCKER_PROXY_LISTEN", ":2375"),
+		Socket:             get("DOCKER_PROXY_SOCKET", "/var/run/docker.sock"),
+		UploadsVolume:      get("DOCKER_PROXY_UPLOADS_VOLUME", "whisker_uploads"),
+		TrivyDBVolume:      get("DOCKER_PROXY_TRIVY_DB_VOLUME", "whisker_trivy-db"),
+		GatewayScansVolume: get("DOCKER_PROXY_GATEWAY_SCANS_VOLUME", "whisker_gateway-scans"),
+		MaxMemory:          int64(number("DOCKER_PROXY_MAX_MEMORY_MB", 8192, 64, 1024*1024)) * mib,
+		MaxNanoCPUs:        int64(number("DOCKER_PROXY_MAX_CPUS", 4, 1, 256)) * 1e9,
+		MaxPids:            int64(number("DOCKER_PROXY_MAX_PIDS", 1024, 16, 65536)),
+		MaxLogBytes:        int64(number("DOCKER_PROXY_MAX_LOG_MB", 512, 1, 4096)) * mib,
 	}
 	if err := p.LogLevel.UnmarshalText([]byte(get("LOG_LEVEL", "info"))); err != nil {
 		errs = append(errs, errors.New("LOG_LEVEL must be one of debug, info, warn, error"))
@@ -227,6 +230,9 @@ func LoadProxy(getenv func(string) string) (Proxy, error) {
 	}
 	if !validVolumeName(p.TrivyDBVolume) || p.TrivyDBVolume == p.UploadsVolume {
 		errs = append(errs, errors.New("DOCKER_PROXY_TRIVY_DB_VOLUME must be a Docker volume name, other than the uploads volume"))
+	}
+	if v := p.GatewayScansVolume; !validVolumeName(v) || v == p.UploadsVolume || v == p.TrivyDBVolume {
+		errs = append(errs, errors.New("DOCKER_PROXY_GATEWAY_SCANS_VOLUME must be a Docker volume name, other than the uploads and vulnerability database volumes"))
 	}
 	if len(errs) > 0 {
 		return Proxy{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))

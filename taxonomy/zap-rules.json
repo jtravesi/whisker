@@ -1,0 +1,159 @@
+{
+  "source": "Scan rules of ZAP 2.17.1 with the add-ons of tools/zap/Dockerfile, Apache-2.0. Mapping and texts by the whisker project.",
+  "impacts": {
+    "takeover": {
+      "cvss_v3_1": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+      "cvss_v4_0": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    },
+    "takeover-conditional": {
+      "cvss_v3_1": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+      "cvss_v4_0": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    },
+    "data": {
+      "cvss_v3_1": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+      "cvss_v4_0": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+    },
+    "data-conditional": {
+      "cvss_v3_1": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+      "cvss_v4_0": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"
+    },
+    "intercept": {
+      "cvss_v3_1": "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "cvss_v4_0": "CVSS:4.0/AV:A/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+    },
+    "browser": {
+      "cvss_v3_1": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+      "cvss_v4_0": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N"
+    },
+    "action": {
+      "cvss_v3_1": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N",
+      "cvss_v4_0": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:N/VI:L/VA:N/SC:N/SI:N/SA:N"
+    },
+    "details": {
+      "cvss_v3_1": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+      "cvss_v4_0": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+    },
+    "hint": {
+      "cvss_v3_1": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+      "cvss_v4_0": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+    },
+    "hardening": {
+      "cvss_v3_1": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+      "cvss_v4_0": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:P/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+    }
+  },
+  "passive": [
+    {"id": 2, "cwe": 497, "impact": "hint", "title": "Private IP address in a response", "description": "A response contains an address of an internal network. It tells an attacker how the network behind the application is laid out. Remove it from the response, or replace it with a public name."},
+    {"id": 3, "cwe": 598, "impact": "hardening", "title": "Session ID in the URL", "description": "The session ID is part of a URL. URLs are kept in the browser history, in logs and in the Referer header, so other people can read it and take over the session. Send it in a cookie instead."},
+    {"id": 10003, "cwe": 1395, "impact": "browser", "title": "JavaScript library with known vulnerabilities", "description": "A page loads a version of a JavaScript library that has published vulnerabilities. What an attacker can do depends on which one it is and on how the page uses the library. Update it to a version without them."},
+    {"id": 10009, "cwe": 497, "impact": "hint", "title": "Software version in a page", "description": "A page, usually an error page, shows the name and version of the server's software. It helps an attacker to look for vulnerabilities of that version. Use error pages that do not show it."},
+    {"id": 10010, "cwe": 1004, "impact": "hardening", "title": "Cookie without HttpOnly", "description": "JavaScript can read this cookie because it does not have the HttpOnly attribute. If the page has a cross-site scripting flaw, an attacker can steal the cookie. Add HttpOnly to every cookie that JavaScript does not need, session cookies above all."},
+    {"id": 10011, "cwe": 614, "impact": "hardening", "title": "Cookie without Secure", "description": "The browser also sends this cookie over HTTP, without encryption, because it does not have the Secure attribute. Someone on the same network could read it. Add Secure to every cookie of a site that uses HTTPS."},
+    {"id": 10017, "cwe": 829, "impact": "hardening", "title": "Script loaded from another site", "description": "A page runs a script that another site serves. If that site is compromised, its script can do in this application whatever its users can. Serve the script from your own site, or add a Subresource Integrity attribute."},
+    {"id": 10019, "cwe": 693, "impact": "hardening", "title": "Missing Content-Type header", "description": "A response does not say what type of content it has, so the browser guesses. It may take data that a user uploaded for a page, and run it. Send a Content-Type header with every response."},
+    {"id": 10020, "cwe": 1021, "impact": "action", "title": "Page can be framed by other sites", "description": "Another site can show this page inside its own, invisible, and make people click on it without knowing (clickjacking). Send a Content-Security-Policy header with frame-ancestors, or X-Frame-Options with DENY or SAMEORIGIN."},
+    {"id": 10021, "cwe": 693, "impact": "hardening", "title": "Missing X-Content-Type-Options header", "description": "Old browsers may ignore the type of this response and guess another one from its content, which can turn data into a page that runs scripts. Send the header X-Content-Type-Options: nosniff with every response."},
+    {"id": 10023, "cwe": 209, "impact": "details", "title": "Debug error message", "description": "A response has an error message meant for developers. It may show paths, queries or the structure of the code. Turn off debugging in production, and show users a generic message."},
+    {"id": 10024, "cwe": 598, "impact": "hardening", "title": "Sensitive information in the URL", "description": "A URL seems to have sensitive information, such as an email address, a password or a token. URLs are kept in the browser history and in logs. Send this information in the body of a POST request."},
+    {"id": 10025, "cwe": 598, "impact": "hardening", "title": "Sensitive information in the Referer header", "description": "The Referer header of a request to another site has sensitive information, taken from the URL of the page. The other site can read it. Keep this information out of URLs, and send a Referrer-Policy header."},
+    {"id": 10028, "cwe": 601, "impact": "browser", "title": "Redirect chosen by the user", "description": "Part of the address of a redirect comes from a parameter of the request. An attacker can write a link to this site that ends in a malicious one. Redirect only to a list of known addresses, or to paths of this site."},
+    {"id": 10032, "cwe": 642, "impact": "details", "title": "Weakly protected ViewState", "description": "The ASP.NET ViewState of a page is not signed, comes from an old version, or has information that should not reach the browser. An attacker could read it, or change it if it is not signed. Turn on its signature (MAC) and encryption, and keep sensitive data out of it."},
+    {"id": 10033, "cwe": 548, "impact": "details", "title": "Directory listing", "description": "The server shows the list of files of a folder. It can reveal files that nobody should find, such as copies or configuration. Turn off directory listings in the server."},
+    {"id": 10034, "cwe": 1395, "impact": "data", "title": "OpenSSL version affected by Heartbleed", "description": "The server says that it uses a version of OpenSSL that is vulnerable to Heartbleed (CVE-2014-0160), which lets anyone read its memory, private keys included. The version may have the fix applied: check it. Update OpenSSL, then replace keys, certificates and passwords."},
+    {"id": 10035, "cwe": 319, "impact": "hardening", "title": "Missing or weak Strict-Transport-Security header", "description": "The site does not tell browsers to always use HTTPS, or does it in a way that has no effect. Someone on the same network could make a first visit go over HTTP and read it. Send Strict-Transport-Security with a max-age of at least a year in every HTTPS response."},
+    {"id": 10036, "cwe": 497, "impact": "hint", "title": "Software version in the Server header", "description": "The Server header shows the name and version of the web server. It helps an attacker to look for vulnerabilities of that version. Configure the server to leave the version out."},
+    {"id": 10037, "cwe": 497, "impact": "hint", "title": "Software in the X-Powered-By header", "description": "The X-Powered-By header shows which framework or language the application uses. It helps an attacker to look for its vulnerabilities. Remove the header."},
+    {"id": 10038, "cwe": 693, "impact": "hardening", "title": "Missing Content-Security-Policy header", "description": "The page does not tell the browser where its scripts and other content may come from. Such a policy limits what an attacker can do with a cross-site scripting flaw. Send a Content-Security-Policy header that only allows the origins the page needs."},
+    {"id": 10039, "cwe": 497, "impact": "hint", "title": "Internal server in the X-Backend-Server header", "description": "The X-Backend-Server header shows the name of a server behind the proxy. It tells an attacker how the network is laid out. Remove the header."},
+    {"id": 10040, "cwe": 319, "impact": "hardening", "title": "HTTPS page with HTTP content", "description": "A page served over HTTPS loads images, scripts or other content over HTTP. Someone on the same network can read or change that content, and with a script, the whole page. Load everything over HTTPS."},
+    {"id": 10041, "cwe": 319, "impact": "intercept", "title": "HTTP page with a form that sends to HTTPS", "description": "A page served over HTTP has a form that sends its data over HTTPS. Someone on the same network can change the page before it arrives and send the data elsewhere. Serve the page over HTTPS too."},
+    {"id": 10042, "cwe": 319, "impact": "intercept", "title": "Form sent without encryption", "description": "A page served over HTTPS has a form that sends its data over HTTP. Someone on the same network can read what the user writes. Send the form to an HTTPS address."},
+    {"id": 10044, "cwe": 201, "impact": "hint", "title": "Redirect with a large body", "description": "A redirect has much more content than it needs. The application may be sending a page that the user may not see, and the redirect only hides it. Stop processing the request after sending a redirect."},
+    {"id": 10052, "cwe": 200, "impact": "details", "title": "Server log in the X-ChromeLogger-Data header", "description": "The response has messages of the server's log in a header. They may show paths, queries or data of other users. Turn off this kind of logging in production."},
+    {"id": 10054, "cwe": 1275, "impact": "hardening", "title": "Cookie without SameSite", "description": "The cookie does not have the SameSite attribute, or it has the value None, so browsers may send it in requests that come from other sites. This makes cross-site request forgery easier. Set SameSite to Lax or Strict."},
+    {"id": 10055, "cwe": 693, "impact": "hardening", "title": "Weak Content-Security-Policy", "description": "The Content-Security-Policy header allows more than it should, for example any origin, inline scripts or eval, or leaves out directives that have no default. It then does little against cross-site scripting. Allow only the origins the page needs, and use nonces for inline scripts."},
+    {"id": 10056, "cwe": 215, "impact": "details", "title": "Symfony debug token in a response", "description": "The X-Debug-Token header shows that Symfony's profiler is on. Its pages have the configuration, the queries and the requests of other users. Turn off the profiler in production."},
+    {"id": 10061, "cwe": 497, "impact": "hint", "title": "Version in the X-AspNet-Version header", "description": "A header shows the version of ASP.NET. It helps an attacker to look for vulnerabilities of that version. Set enableVersionHeader to false."},
+    {"id": 10062, "cwe": 359, "impact": "data", "title": "Personal information in a response", "description": "A response seems to have a card number or other personal information in full. Check that the user may see it, and mask it if the whole value is not needed."},
+    {"id": 10098, "cwe": 942, "impact": "hardening", "title": "Any site can read this response", "description": "The Access-Control-Allow-Origin header lets every site read this response from the browser of a visitor. It matters when the content is not public, for example if the server is only reachable from an internal network. Allow only the origins that need it."},
+    {"id": 10105, "cwe": 523, "impact": "intercept", "title": "Credentials sent without encryption", "description": "The application uses Basic or Digest authentication over HTTP. Someone on the same network can read the password. Use HTTPS."},
+    {"id": 10115, "cwe": 829, "impact": "browser", "title": "Script from a known malicious domain", "description": "A page loads a script from a domain that has served malicious code, such as polyfill.io. It can do in this application whatever its users can. Remove the script, or serve a trusted copy from your own site."},
+    {"id": 10202, "cwe": 352, "impact": "action", "title": "Form without an anti-CSRF token", "description": "A form does not have a token against cross-site request forgery. Another site could send it in the name of a user who is signed in. If the form changes something, add a random token for each session and check it on the server."},
+    {"id": 20020, "cwe": 1395, "impact": "data", "title": "Server software with known vulnerabilities", "description": "The server says that it uses a version of some software that has published vulnerabilities. The version may have the fixes applied: check it. Update it to a version without them."},
+    {"id": 90001, "cwe": 642, "impact": "details", "title": "Unprotected JSF ViewState", "description": "The ViewState of a JavaServer Faces page is not signed or encrypted. An attacker can read it and change it, and with some versions run code on the server. Turn on its encryption, or keep the state on the server."},
+    {"id": 90002, "cwe": 502, "impact": "takeover-conditional", "title": "Serialised Java object in traffic", "description": "The application exchanges serialised Java objects with the browser. If it reads back what the browser sends, an attacker could run code on the server. Use a data format such as JSON, or accept only a list of classes."},
+    {"id": 90003, "cwe": 345, "impact": "hardening", "title": "External script without an integrity check", "description": "A page loads a script or style from another site without the integrity attribute, so the browser cannot tell whether it was changed. Add the hash of the file in the integrity attribute."},
+    {"id": 90022, "cwe": 209, "impact": "details", "title": "Application error shown to users", "description": "A response has an error message of the application or the database. It may show paths, queries or the structure of the code. Show users a generic message, and keep the details in the server's log."}
+  ],
+  "active": [
+    {"id": 0, "cwe": 548, "impact": "details", "title": "Directory listing", "description": "The server shows the list of files of a folder. It can reveal files that nobody should find, such as copies or configuration. Turn off directory listings in the server."},
+    {"id": 6, "cwe": 22, "impact": "data", "title": "Path traversal", "description": "A parameter is used as part of a file path, and it accepts values that lead to other folders. An attacker can read files of the server, such as its configuration or passwords. Choose the file from a list, or check that the final path is inside the expected folder."},
+    {"id": 10045, "cwe": 540, "impact": "data", "title": "Source code in WEB-INF can be downloaded", "description": "The server gives files of the WEB-INF folder of a Java application. They have its code and configuration, often with passwords. Block the access to this folder in the server, and change the passwords that were in it."},
+    {"id": 10047, "cwe": 319, "impact": "hardening", "title": "HTTPS content also served over HTTP", "description": "A page that is served over HTTPS can also be read over HTTP, without encryption. Someone on the same network could read or change it. Redirect HTTP to HTTPS, and send the Strict-Transport-Security header."},
+    {"id": 10048, "cwe": 78, "impact": "takeover", "title": "Remote code execution (Shellshock)", "description": "The server runs commands that arrive in a header, because it uses a version of Bash affected by Shellshock (CVE-2014-6271). An attacker can take control of it. Update Bash."},
+    {"id": 20017, "cwe": 540, "impact": "data", "title": "PHP source code disclosure (CVE-2012-1823)", "description": "PHP runs as CGI with a flaw that lets anyone read the source code of the pages. The same flaw can also run code on the server. Update PHP."},
+    {"id": 20018, "cwe": 78, "impact": "takeover", "title": "Remote code execution in PHP (CVE-2012-1823)", "description": "PHP runs as CGI with a flaw that lets anyone run code on the server with a request. An attacker can take control of it. Update PHP."},
+    {"id": 20019, "cwe": 601, "impact": "browser", "title": "Open redirect", "description": "A parameter chooses where the application redirects, and it accepts any site. An attacker can write a link to this site that ends in a malicious one. Redirect only to a list of known addresses, or to paths of this site."},
+    {"id": 40003, "cwe": 113, "impact": "browser", "title": "Header injection (CRLF)", "description": "A parameter reaches a response header with its line breaks. An attacker can add headers to the response, for example a cookie, or write a whole page. Remove line breaks from everything that goes into a header."},
+    {"id": 40008, "cwe": 472, "impact": "details", "title": "Error with an unexpected parameter", "description": "Removing or changing a parameter causes an error that shows details of the server. The application trusts that the value is always as it wrote it. Check every parameter on the server, and show a generic error."},
+    {"id": 40009, "cwe": 97, "impact": "takeover", "title": "Server-side include injection", "description": "A parameter ends in a page where the server runs include directives. An attacker can read files or run commands on the server. Turn off server-side includes, or escape the value before writing it."},
+    {"id": 40012, "cwe": 79, "impact": "browser", "title": "Reflected cross-site scripting (XSS)", "description": "A parameter is written in the page without escaping it. An attacker can prepare a link that runs a script in the browser of whoever opens it, and act in their name. Escape the value for the place where it is written, and add a Content-Security-Policy."},
+    {"id": 40014, "cwe": 79, "impact": "browser", "title": "Stored cross-site scripting (XSS)", "description": "The application keeps a value and later writes it in a page without escaping it. The attacker's script runs in the browser of everyone who sees that page, and acts in their name. Escape the value for the place where it is written, and add a Content-Security-Policy."},
+    {"id": 40018, "cwe": 89, "impact": "takeover", "title": "SQL injection", "description": "A parameter changes the SQL query that the application sends to its database. An attacker can read or change its data. Use parameterised queries, and never build a query by joining strings."},
+    {"id": 40019, "cwe": 89, "impact": "takeover", "title": "SQL injection (MySQL, time-based)", "description": "A parameter changes the SQL query that the application sends to MySQL: the answer takes as long as the parameter says. An attacker can read or change its data. Use parameterised queries, and never build a query by joining strings."},
+    {"id": 40020, "cwe": 89, "impact": "takeover", "title": "SQL injection (HSQLDB, time-based)", "description": "A parameter changes the SQL query that the application sends to HSQLDB: the answer takes as long as the parameter says. An attacker can read or change its data. Use parameterised queries, and never build a query by joining strings."},
+    {"id": 40021, "cwe": 89, "impact": "takeover", "title": "SQL injection (Oracle, time-based)", "description": "A parameter changes the SQL query that the application sends to Oracle: the answer takes longer when the parameter says so. An attacker can read or change its data. Use parameterised queries, and never build a query by joining strings."},
+    {"id": 40022, "cwe": 89, "impact": "takeover", "title": "SQL injection (PostgreSQL, time-based)", "description": "A parameter changes the SQL query that the application sends to PostgreSQL: the answer takes as long as the parameter says. An attacker can read or change its data. Use parameterised queries, and never build a query by joining strings."},
+    {"id": 40026, "cwe": 79, "impact": "browser", "title": "Cross-site scripting in the page's JavaScript (DOM XSS)", "description": "A script of the page writes a value from the URL into the page without escaping it. An attacker can prepare a link that runs a script in the browser of whoever opens it. Write the value as text, for example with textContent, never with innerHTML."},
+    {"id": 40027, "cwe": 89, "impact": "takeover", "title": "SQL injection (SQL Server, time-based)", "description": "A parameter changes the SQL query that the application sends to SQL Server: the answer takes as long as the parameter says. An attacker can read or change its data. Use parameterised queries, and never build a query by joining strings."},
+    {"id": 40028, "cwe": 215, "impact": "data", "title": "ELMAH error log open to anyone", "description": "Anyone can open the error log of ELMAH. It has the requests of other users, with their cookies, which are enough to take over their sessions. Allow it only to administrators."},
+    {"id": 40029, "cwe": 215, "impact": "data", "title": "ASP.NET trace open to anyone", "description": "Anyone can open trace.axd, which shows the last requests with their cookies, headers and variables. Turn off tracing in production."},
+    {"id": 40032, "cwe": 538, "impact": "details", "title": ".htaccess file can be downloaded", "description": "The server gives its .htaccess file, which shows its access rules. Block the access to files that start with .ht."},
+    {"id": 40034, "cwe": 538, "impact": "data", "title": ".env file can be downloaded", "description": "The server gives its .env file, which usually has passwords and keys. Take the file out of the public folder, and change every secret that was in it."},
+    {"id": 40035, "cwe": 538, "impact": "details", "title": "Sensitive file can be downloaded", "description": "The server gives a file that should not be public, such as the data of a version control system, a configuration file or a status page. Take it out of the public folder, or block the access to it."},
+    {"id": 40042, "cwe": 215, "impact": "data", "title": "Spring Actuator open to anyone", "description": "Anyone can use the endpoints of Spring Actuator, which show how the application works and may include its configuration and memory. Publish only the ones you need, and ask for authentication."},
+    {"id": 40045, "cwe": 94, "impact": "takeover", "title": "Remote code execution in Spring (Spring4Shell)", "description": "The application uses a version of the Spring Framework affected by Spring4Shell (CVE-2022-22965). An attacker can run code on the server with a request. Update the Spring Framework."},
+    {"id": 40048, "cwe": 502, "impact": "takeover", "title": "Remote code execution in React Server Components (React2Shell)", "description": "The application uses a version of React Server Components affected by React2Shell (CVE-2025-55182). An attacker can run code on the server with a request. Update React and the framework that includes it."},
+    {"id": 90017, "cwe": 91, "impact": "data", "title": "XSLT injection", "description": "A parameter becomes part of an XSLT transformation. An attacker can read files of the server and, with some processors, run code. Do not build transformations with data from users."},
+    {"id": 90019, "cwe": 94, "impact": "takeover", "title": "Code injection", "description": "The server runs the value of a parameter as code. An attacker can take control of it. Do not use eval or similar functions with data from users."},
+    {"id": 90020, "cwe": 78, "impact": "takeover", "title": "Command injection", "description": "A parameter becomes part of a command that the server runs. An attacker can run any other command and take control of it. Call programs with a list of arguments, without a shell."},
+    {"id": 90021, "cwe": 643, "impact": "data", "title": "XPath injection", "description": "A parameter changes an XPath query. An attacker can read other parts of the XML document. Use queries with variables, and never build them by joining strings."},
+    {"id": 90023, "cwe": 611, "impact": "data", "title": "XML external entities (XXE)", "description": "The server reads external entities in the XML that it receives. An attacker can read files of the server or reach its internal network. Turn off external entities and DTDs in the XML parser."},
+    {"id": 90024, "cwe": 327, "impact": "data-conditional", "title": "Padding oracle", "description": "The server answers in a different way when the padding of an encrypted value is wrong. With many requests, an attacker can decrypt the value or make another one. Use authenticated encryption, such as AES-GCM, and one same error for every failure."},
+    {"id": 90035, "cwe": 94, "impact": "takeover", "title": "Template injection (SSTI)", "description": "The server evaluates the value of a parameter as part of a template. An attacker can read its data and often run code. Pass values to templates as variables, and never build a template with data from users."},
+    {"id": 90036, "cwe": 94, "impact": "takeover", "title": "Template injection (blind SSTI)", "description": "The server evaluates the value of a parameter as part of a template, although the page does not show the result. An attacker can read its data and often run code. Pass values to templates as variables, and never build a template with data from users."},
+    {"id": 90037, "cwe": 78, "impact": "takeover", "title": "Command injection (time-based)", "description": "A parameter becomes part of a command that the server runs: the answer takes as long as the parameter says. An attacker can run any other command and take control of it. Call programs with a list of arguments, without a shell."}
+  ],
+  "helpers": [
+    {"id": 40016, "name": "Cross Site Scripting (Persistent) - Prime", "reason": "Prepares 40014, which reports the flaw"},
+    {"id": 40017, "name": "Cross Site Scripting (Persistent) - Spider", "reason": "Prepares 40014, which reports the flaw"}
+  ],
+  "left_out": [
+    {"id": 7, "name": "Remote File Inclusion", "reason": "external-server"},
+    {"id": 40043, "name": "Log4Shell", "reason": "external-server"},
+    {"id": 30001, "name": "Buffer Overflow", "reason": "denial-of-service"},
+    {"id": 30002, "name": "Format String Error", "reason": "denial-of-service"},
+    {"id": 40044, "name": "Exponential Entity Expansion (Billion Laughs Attack)", "reason": "denial-of-service"},
+    {"id": 10106, "name": "HTTP Only Site", "reason": "outside-scope"},
+    {"id": 20015, "name": "Heartbleed OpenSSL Vulnerability", "reason": "outside-scope"},
+    {"id": 90034, "name": "Cloud Metadata Potentially Exposed", "reason": "outside-scope"},
+    {"id": 10015, "name": "Re-examine Cache-control Directives", "reason": "informative"},
+    {"id": 10027, "name": "Information Disclosure - Suspicious Comments", "reason": "informative"},
+    {"id": 10029, "name": "Cookie Poisoning", "reason": "informative"},
+    {"id": 10030, "name": "User Controllable Charset", "reason": "informative"},
+    {"id": 10031, "name": "User Controllable HTML Element Attribute (Potential XSS)", "reason": "informative"},
+    {"id": 10043, "name": "User Controllable JavaScript Event (XSS)", "reason": "informative"},
+    {"id": 10050, "name": "Retrieved from Cache", "reason": "informative"},
+    {"id": 10057, "name": "Username Hash Found", "reason": "informative"},
+    {"id": 10058, "name": "GET for POST", "reason": "informative"},
+    {"id": 10096, "name": "Timestamp Disclosure", "reason": "informative"},
+    {"id": 10097, "name": "Hash Disclosure", "reason": "informative"},
+    {"id": 10104, "name": "User Agent Fuzzer", "reason": "informative"},
+    {"id": 10108, "name": "Reverse Tabnabbing", "reason": "informative"},
+    {"id": 10109, "name": "Modern Web Application", "reason": "informative"},
+    {"id": 10116, "name": "ZAP is Out of Date", "reason": "informative"},
+    {"id": 50003, "name": "Stats Passive Scan Rule", "reason": "informative"},
+    {"id": 90011, "name": "Charset Mismatch", "reason": "informative"},
+    {"id": 90033, "name": "Loosely Scoped Cookie", "reason": "informative"}
+  ]
+}
