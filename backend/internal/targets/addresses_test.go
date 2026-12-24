@@ -26,7 +26,7 @@ type fakeDNS struct {
 
 func (f *fakeDNS) Resolve(_ context.Context, hosts []string) (gateway.Answer, error) {
 	f.calls++
-	ans := gateway.Answer{Addresses: map[string][]netip.Addr{}, Networks: []netip.Prefix{netip.MustParsePrefix("172.20.0.0/16")}}
+	ans := gateway.Answer{Addresses: map[string][]netip.Addr{}, Networks: []netip.Prefix{netip.MustParsePrefix("172.20.0.0/16")}, Ports: []uint16{8090}}
 	for _, h := range hosts {
 		addrs, ok := f.names[h]
 		if !ok {
@@ -75,7 +75,7 @@ func checks(tg Target) string {
 
 func (f *fixture) lists(t *testing.T) PrivateAddresses {
 	t.Helper()
-	l, err := f.svc.PrivateAddresses(f.ctx, f.admin, 0)
+	l, err := f.svc.PrivateAddresses(f.ctx, f.admin, nil, 0)
 	if err != nil || int(l.PendingTotal) != len(l.Pending) || int(l.ApprovedTotal) != len(l.Approved) {
 		t.Fatalf("lists = %+v, %v", l, err)
 	}
@@ -128,7 +128,7 @@ func TestPrivateAddressLifecycle(t *testing.T) {
 	if l = f.lists(t); len(l.Pending) != 0 || len(l.Approved) != 1 {
 		t.Fatalf("lists = %+v", l)
 	}
-	if l, err = f.svc.PrivateAddresses(f.ctx, f.admin, 1); err != nil || len(l.Approved) != 0 || l.ApprovedTotal != 1 {
+	if l, err = f.svc.PrivateAddresses(f.ctx, f.admin, nil, 1); err != nil || len(l.Approved) != 0 || l.ApprovedTotal != 1 {
 		t.Fatalf("next page = %+v, %v", l, err)
 	}
 	if _, err = f.svc.Revoke(f.ctx, f.admin, a.ID, meta); err != nil {
@@ -239,7 +239,7 @@ func TestPrivateAddressAccess(t *testing.T) {
 		t.Errorf("the target shows its private address: %s", b)
 	}
 	for _, p := range []auth.Principal{f.manager, f.viewer, f.outsider} {
-		_, err := f.svc.PrivateAddresses(f.ctx, p, 0)
+		_, err := f.svc.PrivateAddresses(f.ctx, p, nil, 0)
 		wantErr(t, p.Username+" lists", err, projects.ErrForbidden)
 		_, err = f.svc.Approve(f.ctx, p, id, meta)
 		wantErr(t, p.Username+" approves", err, projects.ErrForbidden)
@@ -284,6 +284,86 @@ func TestPrivateAddressAccess(t *testing.T) {
 	wantErr(t, "approve in an archived project", err, projects.ErrArchived)
 	if _, err := f.svc.Revoke(f.ctx, f.admin, id, meta); err != nil {
 		t.Errorf("revoke in an archived project: %v", err)
+	}
+}
+
+// localhost is the computer where whisker runs: private, whatever the
+// lookup says. Its own port there, and other loopback addresses, are not.
+func TestThisComputer(t *testing.T) {
+	f := newFixture(t)
+	in := input()
+	in.StartURL = "http://localhost:3000/"
+	in.Scope.Hosts = nil
+	for _, h := range []string{"localhost", "app.localhost", "127.0.0.1", "::1"} {
+		in.Scope.Hosts = append(in.Scope.Hosts, scope.Host{Name: h, Port: 3000})
+	}
+	tg := f.add(t, in)
+	if got := checks(tg); got != "private:pending private:pending private:pending private:pending" {
+		t.Fatalf("checks = %s", got)
+	}
+	l := f.lists(t)
+	for _, a := range l.Pending {
+		if !a.ThisComputer() {
+			t.Errorf("%s is not this computer: %s", a.Host.Name, a.Address)
+		}
+	}
+	if _, err := f.svc.Approve(f.ctx, f.admin, l.Pending[0].ID, meta); err != nil {
+		t.Fatal(err)
+	}
+	// Saved again, the approval stays and nothing new is asked.
+	if tg = f.save(t, tg); len(f.lists(t).Pending) != 3 || len(f.lists(t).Approved) != 1 {
+		t.Errorf("saved again: %s, %+v", checks(tg), f.lists(t))
+	}
+
+	in.Name = "refused"
+	*f.dns = fakeDNS{names: map[string][]string{"trick.example.com": {"127.0.0.1"}, "127.0.0.2": {"127.0.0.2"}, "0.0.0.0": {"0.0.0.0"}}}
+	in.Scope.Hosts = []scope.Host{
+		{Name: "localhost", Port: 3000}, {Name: "localhost", Port: 8090}, {Name: "127.0.0.1", Port: 8090}, {Name: "::1", Port: 8090},
+		{Name: "trick.example.com", Port: 3000}, {Name: "127.0.0.2", Port: 3000}, {Name: "0.0.0.0", Port: 3000},
+	}
+	_, err := f.svc.Add(f.ctx, f.manager, f.project, in, meta)
+	var bad *InvalidError
+	if !errors.As(err, &bad) {
+		t.Fatalf("refused = %v", err)
+	}
+	var got []string
+	for _, e := range bad.Fields {
+		got = append(got, fmt.Sprintf("%d:%s", *e.Index, e.Reason))
+	}
+	if s := strings.Join(got, " "); s != "1:whisker_itself 2:whisker_itself 3:whisker_itself 4:address_not_allowed 5:address_not_allowed 6:address_not_allowed" {
+		t.Errorf("refused = %s", s)
+	}
+}
+
+func TestPrivateAddressesOfATarget(t *testing.T) {
+	f := newFixture(t)
+	in, dns := portalInput("10.20.4.15")
+	*f.dns = *dns
+	first := f.add(t, in)
+	in.Name = "second"
+	second := f.add(t, in)
+	if _, err := f.svc.Approve(f.ctx, f.admin, f.lists(t).Pending[0].ID, meta); err != nil {
+		t.Fatal(err)
+	}
+	var pending, approved int64
+	for _, tg := range []Target{first, second} {
+		l, err := f.svc.PrivateAddresses(f.ctx, f.admin, &tg.ID, 0)
+		if err != nil || len(l.Pending)+len(l.Approved) != 1 {
+			t.Fatalf("%s = %+v, %v", tg.Name, l, err)
+		}
+		for _, a := range append(l.Pending, l.Approved...) {
+			if a.TargetID != tg.ID {
+				t.Errorf("%s has an address of %s", tg.Name, a.TargetName)
+			}
+		}
+		pending, approved = pending+l.PendingTotal, approved+l.ApprovedTotal
+	}
+	if pending != 1 || approved != 1 {
+		t.Errorf("totals = %d pending, %d approved", pending, approved)
+	}
+	none := uuid.New()
+	if l, err := f.svc.PrivateAddresses(f.ctx, f.admin, &none, 0); err != nil || len(l.Pending)+len(l.Approved) != 0 {
+		t.Errorf("unknown target = %+v, %v", l, err)
 	}
 }
 

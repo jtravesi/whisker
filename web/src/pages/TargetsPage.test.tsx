@@ -204,6 +204,19 @@ describe("TargetPage", () => {
     expect(screen.getByText("Ticket 1")).toBeTruthy();
   });
 
+  it("says that a host is the computer where whisker runs", async () => {
+    setup(path, project(), [
+      target({
+        hosts: [
+          host("localhost", 3000, { status: "private", approval: "pending", this_computer: true }),
+        ],
+      }),
+    ]);
+    expect(
+      await screen.findByText("localhost:3000 is the computer where whisker runs."),
+    ).toBeTruthy();
+  });
+
   it("says what was found about the hosts", async () => {
     setup(path, project(), [
       target({

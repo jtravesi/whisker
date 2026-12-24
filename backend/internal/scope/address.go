@@ -1,6 +1,9 @@
 package scope
 
-import "net/netip"
+import (
+	"net/netip"
+	"strings"
+)
 
 // Class says whether scans may reach an address (SEC-02).
 type Class int
@@ -49,6 +52,18 @@ var (
 	nat64  = netip.MustParsePrefix("64:ff9b::/96")
 	sixTo4 = netip.MustParsePrefix("2002::/16")
 )
+
+// ThisComputerAddress stands for the computer where whisker runs, whatever
+// address it has. No other host can have it: loopback is Never.
+var ThisComputerAddress = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+
+// ThisComputer says whether a host, as ParseHost returns it, means the
+// computer where whisker runs. In a container it would be the container
+// itself, so whoever connects must go to the computer instead. Other names
+// that lead to a loopback address are not this computer, and stay Never.
+func ThisComputer(name string) bool {
+	return name == "localhost" || strings.HasSuffix(name, ".localhost") || name == "127.0.0.1" || name == "::1"
+}
 
 func in(a netip.Addr, ps []netip.Prefix) bool {
 	for _, p := range ps {

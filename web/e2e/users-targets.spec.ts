@@ -63,19 +63,19 @@ test("a Manager adds a target, and some addresses can never be used", async () =
   await page.getByLabel("Name", { exact: true }).fill("portal");
   await page.getByLabel("Start URL", { exact: true }).fill(`http://${HOST}:8080/`);
   await expect(page.getByLabel("Host", { exact: true }).first()).toHaveValue(HOST);
-  // Loopback, metadata, and a service of whisker's own by its name.
-  for (const host of ["127.0.0.1", "169.254.169.254", "scope-gateway"]) {
+  // Loopback that is not this computer, metadata, and a service of whisker's own by its name.
+  for (const host of ["127.0.0.2", "169.254.169.254", "scope-gateway"]) {
     await page.getByRole("button", { name: "Add host" }).click();
     await page.getByLabel("Host", { exact: true }).last().fill(host);
   }
   await page.getByRole("button", { name: "Save target" }).click();
-  await expect(page.getByText("127.0.0.1:8080 can never be scanned.")).toBeVisible();
+  await expect(page.getByText("127.0.0.2:8080 can never be scanned.")).toBeVisible();
   await expect(page.getByText("169.254.169.254:8080 can never be scanned.")).toBeVisible();
   await expect(page.getByText(/^scope-gateway:8080 has an address/)).toBeVisible();
   await expect(page.getByText("Fix 3 fields before saving.")).toBeVisible();
   await shots(page, "target-form-errors");
 
-  for (const host of ["127.0.0.1", "169.254.169.254", "scope-gateway"])
+  for (const host of ["127.0.0.2", "169.254.169.254", "scope-gateway"])
     await page.getByRole("button", { name: `Remove host ${host}` }).click();
   await page.getByRole("button", { name: "Add excluded path" }).click();
   await page.getByLabel("Excluded path", { exact: true }).fill("/logout");
@@ -158,4 +158,57 @@ test("only admins open Private addresses, and a Manager deletes a target", async
   await taniaPage.getByRole("menuitem", { name: "Delete…" }).click();
   await taniaPage.getByRole("button", { name: "Delete target" }).click();
   await expect(taniaPage.getByText("No targets yet")).toBeVisible();
+});
+
+// localhost is the computer where whisker runs, not one of its containers.
+test("an admin approves this computer when saving, and a Manager waits", async () => {
+  const add = async (page: Page, name: string, url: string, ...more: string[]) => {
+    await page.goto("/projects/intranet/targets/new");
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    await page.getByLabel("Start URL", { exact: true }).fill(url);
+    for (const host of more) {
+      await page.getByRole("button", { name: "Add host" }).click();
+      await page.getByLabel("Host", { exact: true }).last().fill(host);
+    }
+    await page.getByRole("button", { name: "Save target" }).click();
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  };
+  const dialog = adminPage.getByRole("dialog");
+
+  await add(adminPage, "local", "http://localhost:3000/", HOST);
+  await expect(dialog.getByText("Approve 2 private addresses?")).toBeVisible();
+  await expect(dialog.getByText("This computer", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(ADDRESS)).toBeVisible();
+  await shots(adminPage, "target-approve-on-save");
+  // Cancel leaves them waiting, and the page does not ask again.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(
+    adminPage.getByText("localhost:3000 is the computer where whisker runs."),
+  ).toBeVisible();
+  await shots(adminPage, "target-page-this-computer");
+  await adminPage.reload();
+  await expect(adminPage.getByText("Private address · waiting for an admin")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  // Saving it again asks again.
+  await adminPage.getByRole("button", { name: "Edit" }).click();
+  await adminPage.getByRole("button", { name: "Save target" }).click();
+  await dialog.getByRole("button", { name: "Approve addresses" }).click();
+  await expect(adminPage.getByText("Private address · approved")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+
+  await add(taniaPage, "dev", "http://127.0.0.1:4000/");
+  await expect(taniaPage.getByText("Private address · waiting for an admin")).toBeVisible();
+  await expect(taniaPage.getByRole("dialog")).toHaveCount(0);
+
+  await adminPage.goto("/users/private-addresses");
+  await expect(
+    adminPage.getByRole("button", { name: "Approve this computer (127.0.0.1:4000)" }),
+  ).toBeVisible();
+  await shots(adminPage, "private-addresses-this-computer");
+  await adminPage.goto("/users/audit");
+  await expect(
+    adminPage.getByText(
+      "Private address approved in intranet: local, this computer (localhost:3000)",
+    ),
+  ).toBeVisible();
 });

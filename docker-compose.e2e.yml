@@ -79,9 +79,11 @@ services:
       - "portal.internal.example.com:10.20.4.15"
     volumes:
       - gateway-socket:/run/whisker-gateway
+      - stack-info:/run/whisker-stack:ro
     networks: [targets]
     depends_on:
       migrate: {condition: service_completed_successfully}
+      docker-proxy: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "/usr/local/bin/scopegateway", "healthcheck"]
       interval: 2s
@@ -138,6 +140,7 @@ services:
       DOCKER_PROXY_TRIVY_DB_VOLUME: *trivy-db-volume
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - stack-info:/run/whisker-stack
     networks: [docker]
     healthcheck:
       test: ["CMD", "/usr/local/bin/dockerproxy", "healthcheck"]
@@ -191,6 +194,7 @@ networks:
 
 volumes:
   gateway-socket:
+  stack-info:
   uploads:
     name: *uploads-volume
   # Created by `make e2e`, which also removes it.

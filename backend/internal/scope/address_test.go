@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+func TestThisComputer(t *testing.T) {
+	for _, s := range []string{"localhost", "LocalHost.", "app.localhost", "127.0.0.1", "::1", "[::1]", "::ffff:127.0.0.1", "0:0:0:0:0:0:0:1"} {
+		if h, err := ParseHost(s, 80); err != nil || !ThisComputer(h.Name) {
+			t.Errorf("%s = %+v, %v", s, h, err)
+		}
+	}
+	for _, s := range []string{"127.0.0.2", "0.0.0.0", "::", "localhost.example.com", "notlocalhost", "host.docker.internal", "192.168.1.10"} {
+		if h, err := ParseHost(s, 80); err != nil || ThisComputer(h.Name) {
+			t.Errorf("%s = %+v, %v", s, h, err)
+		}
+	}
+}
+
 func TestClassify(t *testing.T) {
 	own := prefixes("172.20.0.0/16", "fd12:3456::/64")
 	for class, addrs := range map[Class][]string{

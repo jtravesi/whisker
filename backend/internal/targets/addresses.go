@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -63,6 +64,12 @@ func (s *Service) lookUp(ctx context.Context, hosts []scope.Host) (map[string]lo
 	out := make(map[string]lookup, len(names))
 	never := map[string]bool{}
 	for _, n := range names {
+		if scope.ThisComputer(n) {
+			// Private, although its address is a loopback one: scans go to
+			// the computer, not to it.
+			out[n] = lookup{resolved: true, private: []netip.Addr{scope.ThisComputerAddress}}
+			continue
+		}
 		l := lookup{resolved: len(ans.Addresses[n]) > 0, private: []netip.Addr{}}
 		for _, a := range ans.Addresses[n] {
 			switch scope.Classify(a, ans.Networks) {
@@ -77,7 +84,12 @@ func (s *Service) lookUp(ctx context.Context, hosts []scope.Host) (map[string]lo
 	}
 	var bad InvalidError
 	for i, h := range hosts {
-		if never[h.Name] {
+		switch {
+		case scope.ThisComputer(h.Name):
+			if slices.Contains(ans.Ports, uint16(h.Port)) { //nolint:gosec // G115: bounded by normalise
+				bad.addAt(FieldHosts, i, ReasonWhisker)
+			}
+		case never[h.Name]:
 			bad.addAt(FieldHosts, i, ReasonAddress)
 		}
 	}
@@ -175,6 +187,10 @@ type PrivateAddress struct {
 	Reason    string
 }
 
+// ThisComputer says that the address stands for the computer where whisker
+// runs.
+func (a PrivateAddress) ThisComputer() bool { return a.Address == scope.ThisComputerAddress }
+
 // PrivateAddresses are the two lists of the admins' screen.
 type PrivateAddresses struct {
 	Pending, Approved           []PrivateAddress
@@ -196,21 +212,21 @@ func privateAddress(r sqlc.GetPrivateAddressRow) PrivateAddress {
 }
 
 // PrivateAddresses returns what waits for an admin and what is approved, in
-// every project. The offset applies to both lists.
-func (s *Service) PrivateAddresses(ctx context.Context, p auth.Principal, offset int32) (PrivateAddresses, error) {
+// every project, or only for one target. The offset applies to both lists.
+func (s *Service) PrivateAddresses(ctx context.Context, p auth.Principal, target *uuid.UUID, offset int32) (PrivateAddresses, error) {
 	if !p.IsAdmin() {
 		return PrivateAddresses{}, projects.ErrForbidden
 	}
 	var out PrivateAddresses
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := sqlc.New(tx)
-		n, err := q.CountPrivateAddresses(ctx)
+		n, err := q.CountPrivateAddresses(ctx, target)
 		if err != nil {
 			return err
 		}
 		out.PendingTotal, out.ApprovedTotal = n.Pending, n.Approved
 		for st, list := range map[Approval]*[]PrivateAddress{ApprovalPending: &out.Pending, ApprovalApproved: &out.Approved} {
-			rows, err := q.ListPrivateAddresses(ctx, sqlc.ListPrivateAddressesParams{Status: string(st), Lim: MaxPrivateAddresses, Off: offset})
+			rows, err := q.ListPrivateAddresses(ctx, sqlc.ListPrivateAddressesParams{Status: string(st), TargetID: target, Lim: MaxPrivateAddresses, Off: offset})
 			if err != nil {
 				return err
 			}

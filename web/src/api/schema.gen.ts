@@ -1314,6 +1314,8 @@ export interface components {
         TargetHostState: {
             host: string;
             port: number;
+            /** @description `localhost`, `*.localhost`, `127.0.0.1` or `::1`: the computer where whisker runs, not one of its containers. Always private. */
+            this_computer: boolean;
             /**
              * @description `unchecked`: saved before whisker checked addresses; save the target again. `unresolved`: the name has no address now.
              * @enum {string}
@@ -1363,6 +1365,8 @@ export interface components {
             host: string;
             port: number;
             address: string;
+            /** @description The approval is for the computer where whisker runs, whatever its address is */
+            this_computer: boolean;
             /** @enum {string} */
             status: "pending" | "approved" | "refused" | "revoked";
             requested_by: components["schemas"]["UserRef"];
@@ -1400,10 +1404,10 @@ export interface components {
             /** @description Position in the list, from 0, for the fields that are lists */
             index?: number;
             /**
-             * @description `out_of_range`: too long, too many or outside the limits. `out_of_scope`: the start URL is not inside the target's own scope. `address_not_allowed`: the host has an address that nobody can approve, such as a loopback one.
+             * @description `out_of_range`: too long, too many or outside the limits. `out_of_scope`: the start URL is not inside the target's own scope. `address_not_allowed`: the host has an address that nobody can approve, such as a cloud metadata one. `whisker_itself`: this computer, and the port where whisker is published.
              * @enum {string}
              */
-            reason: "invalid" | "duplicate" | "out_of_range" | "out_of_scope" | "address_not_allowed";
+            reason: "invalid" | "duplicate" | "out_of_range" | "out_of_scope" | "address_not_allowed" | "whisker_itself";
         };
         TargetError: {
             error: string;
@@ -3104,6 +3108,8 @@ export interface operations {
             query?: {
                 /** @description Skips this many of each list */
                 offset?: number;
+                /** @description Only those of this target */
+                target_id?: string;
             };
             header?: never;
             path?: never;

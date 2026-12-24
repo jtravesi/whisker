@@ -3,7 +3,7 @@
 
 import type { components } from "../../api/schema.gen.ts";
 import { STATUS_LABELS, TEXT_FIELDS, TEXT_LABELS } from "../findings/format.ts";
-import { hostText } from "../targets/format.ts";
+import { hostText, THIS_COMPUTER } from "../targets/format.ts";
 
 export type User = components["schemas"]["User"];
 export type AuditEvent = components["schemas"]["AuditEvent"];
@@ -143,7 +143,7 @@ export function actionLabel(
     const { target_name: target, address, host, port } = e.details;
     const where = typeof target === "string" ? `${base} in ${project}: ${target}` : base;
     return typeof address === "string" && typeof host === "string" && typeof port === "number"
-      ? `${where}, ${address} (${hostText({ host, port })})`
+      ? `${where}, ${address === THIS_COMPUTER ? "this computer" : address} (${hostText({ host, port })})`
       : where;
   }
   if (e.action === "vulnerability_status_changed") {

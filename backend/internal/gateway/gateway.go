@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/stack"
 )
 
 // Socket is where the gateway answers the api, in the shared volume.
@@ -48,6 +49,14 @@ type Answer struct {
 	Addresses map[string][]netip.Addr `json:"addresses"`
 	// Networks whisker's services are connected to.
 	Networks []netip.Prefix `json:"networks"`
+	// Ports where whisker is published on the computer it runs on.
+	Ports []uint16 `json:"ports"`
+}
+
+// Own is what belongs to whisker, which no scan may reach.
+type Own struct {
+	Networks []netip.Prefix
+	Ports    []uint16
 }
 
 type request struct {
@@ -58,7 +67,7 @@ type request struct {
 type Lookup func(ctx context.Context, network, name string) ([]netip.Addr, error)
 
 // Handler answers the api's questions.
-func Handler(lookup Lookup, networks func() ([]netip.Prefix, error), logger *slog.Logger) http.Handler {
+func Handler(lookup Lookup, own func() (Own, error), logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("POST /resolve", func(w http.ResponseWriter, r *http.Request) {
@@ -67,10 +76,10 @@ func Handler(lookup Lookup, networks func() ([]netip.Prefix, error), logger *slo
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		own, err := networks()
+		mine, err := own()
 		if err != nil {
 			// Without them, an address of whisker's own could pass.
-			logger.Error("read own networks", "error", err)
+			logger.Error("read whisker's own networks", "error", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
@@ -87,7 +96,7 @@ func Handler(lookup Lookup, networks func() ([]netip.Prefix, error), logger *slo
 			http.Error(w, "lookup failed", http.StatusBadGateway)
 			return
 		}
-		ans := Answer{Addresses: make(map[string][]netip.Addr, len(req.Hosts)), Networks: own}
+		ans := Answer{Addresses: make(map[string][]netip.Addr, len(req.Hosts)), Networks: mine.Networks, Ports: mine.Ports}
 		for i, h := range req.Hosts {
 			ans.Addresses[h] = found[i]
 		}
@@ -104,8 +113,8 @@ func resolve(ctx context.Context, lookup Lookup, host string, logger *slog.Logge
 		return []netip.Addr{a}, nil
 	}
 	// Reserved for loopback, whatever a DNS server says (RFC 6761).
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1})}, nil
+	if scope.ThisComputer(host) {
+		return []netip.Addr{scope.ThisComputerAddress}, nil
 	}
 	// The final dot keeps the search domains of the machine out of it. A
 	// name without dots needs them.
@@ -147,6 +156,22 @@ func noAddresses(err error) bool {
 	var dns *net.DNSError
 	var addr *net.AddrError
 	return errors.As(err, &dns) && dns.IsNotFound || errors.As(err, &addr)
+}
+
+// StackOwn returns what belongs to whisker: the networks this process is
+// connected to, and what docker-proxy wrote in the file.
+func StackOwn(file string) func() (Own, error) {
+	return func() (Own, error) {
+		networks, err := OwnNetworks()
+		if err != nil {
+			return Own{}, err
+		}
+		info, err := stack.Read(file, time.Now())
+		if err != nil {
+			return Own{}, err
+		}
+		return Own{Networks: append(networks, info.Networks...), Ports: info.Ports}, nil
+	}
 }
 
 // OwnNetworks returns the networks this process is connected to.
@@ -226,8 +251,8 @@ func (c *Client) Health(ctx context.Context) error {
 	return nil
 }
 
-// Resolve returns the addresses of the hosts, and the networks of whisker
-// that the gateway and this process are connected to.
+// Resolve returns the addresses of the hosts, and the networks and published
+// ports of whisker.
 func (c *Client) Resolve(ctx context.Context, hosts []string) (Answer, error) {
 	own, err := c.networks()
 	if err != nil {

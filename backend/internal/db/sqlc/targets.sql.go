@@ -20,6 +20,7 @@ FROM target_addresses a
 JOIN targets t ON t.id = a.target_id
 JOIN projects p ON p.id = t.project_id
 WHERE a.status IN ('pending', 'approved')
+  AND ($1::uuid IS NULL OR a.target_id = $1::uuid)
 `
 
 type CountPrivateAddressesRow struct {
@@ -27,8 +28,8 @@ type CountPrivateAddressesRow struct {
 	Approved int64
 }
 
-func (q *Queries) CountPrivateAddresses(ctx context.Context) (CountPrivateAddressesRow, error) {
-	row := q.db.QueryRow(ctx, countPrivateAddresses)
+func (q *Queries) CountPrivateAddresses(ctx context.Context, targetID *uuid.UUID) (CountPrivateAddressesRow, error) {
+	row := q.db.QueryRow(ctx, countPrivateAddresses, targetID)
 	var i CountPrivateAddressesRow
 	err := row.Scan(&i.Pending, &i.Approved)
 	return i, err
@@ -349,14 +350,16 @@ JOIN projects p ON p.id = t.project_id
 JOIN users r ON r.id = a.requested_by
 LEFT JOIN users d ON d.id = a.decided_by
 WHERE a.status = $1 AND (a.status <> 'pending' OR p.archived_at IS NULL)
+  AND ($2::uuid IS NULL OR a.target_id = $2::uuid)
 ORDER BY coalesce(a.decided_at, a.requested_at) DESC, a.id
-LIMIT $3 OFFSET $2
+LIMIT $4 OFFSET $3
 `
 
 type ListPrivateAddressesParams struct {
-	Status string
-	Off    int32
-	Lim    int32
+	Status   string
+	TargetID *uuid.UUID
+	Off      int32
+	Lim      int32
 }
 
 type ListPrivateAddressesRow struct {
@@ -370,8 +373,14 @@ type ListPrivateAddressesRow struct {
 
 // The two lists of the admins' screen, newest first. Requests of archived
 // projects are left out: nothing can be decided about them.
+// Of one target, or of all of them when target_id is null.
 func (q *Queries) ListPrivateAddresses(ctx context.Context, arg ListPrivateAddressesParams) ([]ListPrivateAddressesRow, error) {
-	rows, err := q.db.Query(ctx, listPrivateAddresses, arg.Status, arg.Off, arg.Lim)
+	rows, err := q.db.Query(ctx, listPrivateAddresses,
+		arg.Status,
+		arg.TargetID,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -49,6 +49,19 @@ export function hostText({ host, port }: Host): string {
   return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
+/**
+ * How the API writes the address of the computer where whisker runs, which
+ * no other host can have.
+ */
+export const THIS_COMPUTER = "127.0.0.1";
+
+/** The address of a host, for admins. */
+export const addressText = (a: PrivateAddress) => (a.this_computer ? "This computer" : a.address);
+
+/** The same, inside a sentence. This computer needs its port: each has its own approval. */
+export const addressName = (a: PrivateAddress) =>
+  a.this_computer ? `this computer (${hostText(a)})` : a.address;
+
 /** An address written as such, not a name. */
 export const isAddress = (host: string) => host.includes(":") || /^[\d.]+$/.test(host);
 
@@ -134,6 +147,8 @@ export function fieldErrorText({ field, reason }: FieldError, value: string): st
           return isAddress(value.replace(/:\d+$/, ""))
             ? `${value} can never be scanned.`
             : `${value} has an address that can never be scanned.`;
+        case "whisker_itself":
+          return `${value} is whisker itself, which can never be scanned.`;
         case "out_of_range":
           return `A target has 1 to ${MAX_HOSTS} hosts.`;
         default:

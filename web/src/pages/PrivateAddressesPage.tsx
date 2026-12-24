@@ -5,7 +5,12 @@ import { Button, Notice, SrOnly } from "../components/ui.tsx";
 import p from "../features/projects/projects.module.css";
 import { formatDateTime } from "../features/scans/format.ts";
 import { ADDRESSES_PAGE, usePrivateAddresses } from "../features/targets/api.ts";
-import { hostText, type PrivateAddress } from "../features/targets/format.ts";
+import {
+  addressName,
+  addressText,
+  hostText,
+  type PrivateAddress,
+} from "../features/targets/format.ts";
 import { Card, Person } from "../features/targets/parts.tsx";
 import { DecisionDialog, type Decision } from "../features/targets/TargetDialogs.tsx";
 import s from "../features/targets/targets.module.css";
@@ -29,8 +34,8 @@ export function PrivateAddressesPage() {
       <AdminHeader />
       <p className={s.intro}>
         Black box scans cannot reach private addresses until an admin approves them, one address at
-        a time. Loopback, cloud metadata and whisker's own addresses can never be approved, so they
-        never appear here.
+        a time. Cloud metadata and whisker's own addresses can never be approved, so they never
+        appear here.
       </p>
       {(pending.isError || approved.isError) && (
         <Notice tone="error" icon="alert">
@@ -74,7 +79,7 @@ export function PrivateAddressesPage() {
                   <bdi>{hostText(x)}</bdi>
                 </span>
               </td>
-              <td className={s.code}>{x.address}</td>
+              <td className={x.this_computer ? undefined : s.code}>{addressText(x)}</td>
               <td>
                 <Person user={x.requested_by} />
               </td>
@@ -84,14 +89,14 @@ export function PrivateAddressesPage() {
                   <Button
                     variant="secondary"
                     className={s.smallButton}
-                    aria-label={`Refuse ${x.address}`}
+                    aria-label={`Refuse ${addressName(x)}`}
                     onClick={() => decide("refuse", x)}
                   >
                     Refuse
                   </Button>
                   <Button
                     className={s.smallButton}
-                    aria-label={`Approve ${x.address}`}
+                    aria-label={`Approve ${addressName(x)}`}
                     onClick={() => decide("approve", x)}
                   >
                     Approve
@@ -128,7 +133,7 @@ export function PrivateAddressesPage() {
           }
           row={(x) => (
             <>
-              <td className={s.code}>{x.address}</td>
+              <td className={x.this_computer ? undefined : s.code}>{addressText(x)}</td>
               <td className={s.code}>{hostText(x)}</td>
               <td>
                 {x.project.name} · {x.target.name}
@@ -140,7 +145,7 @@ export function PrivateAddressesPage() {
                   <Button
                     variant="secondary"
                     className={s.smallButton}
-                    aria-label={`Revoke ${x.address}`}
+                    aria-label={`Revoke ${addressName(x)}`}
                     onClick={() => decide("revoke", x)}
                   >
                     Revoke
