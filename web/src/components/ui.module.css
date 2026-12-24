@@ -151,6 +151,10 @@
   background: var(--color-violet-bg);
   color: var(--color-violet-fg);
 }
+.chipWarning {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-fg);
+}
 .chipDanger {
   background: var(--color-danger-bg);
   color: var(--color-danger-fg);

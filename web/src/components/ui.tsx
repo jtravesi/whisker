@@ -121,7 +121,7 @@ export function Chip({
   icon,
   children,
 }: {
-  tone: "neutral" | "success" | "accent" | "violet" | "danger";
+  tone: "neutral" | "success" | "accent" | "violet" | "warning" | "danger";
   icon?: IconName;
   children: ReactNode;
 }) {
@@ -130,6 +130,7 @@ export function Chip({
     success: s.chipSuccess,
     accent: s.chipAccent,
     violet: s.chipViolet,
+    warning: s.chipWarning,
     danger: s.chipDanger,
   }[tone];
   return (

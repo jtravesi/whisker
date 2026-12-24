@@ -305,6 +305,15 @@ States the specs need that are not drawn, to be built from the drawn patterns:
 - The scope changed while someone was authorising it: the dialog shows the current scope and asks for the confirmation again.
 - The target in the lists of scans: its name under the mode.
 
+Built in the targets part of 0.3, from the drawn patterns:
+- Last scan, Recent scans and New scan with this target, and the sentences about launching and cancelling scans, wait for black box scans.
+- The target's page for Managers has the row's Edit and ••• menu in its header, and Record authorisation in the Authorisation card. Previous records opens in place.
+- The hosts' states are notices under the title: waiting for an admin, refused with its reason, revoked, not resolved, and saved before addresses were checked. Ask again is below them.
+- An address that can never be scanned is refused next to its host, without saying which kind it is.
+- Someone else changed the target while it was being edited: a notice above Save keeps what was written and offers the current version.
+- With more than 200 private addresses, each list gets the pager of the other lists.
+- People are shown by their username, which is what the API gives.
+
 The user in the sidebar is always an admin in these boards; the role that matters is the one in the project header. The light sources use the off-palette values of iteration 1b; the existing tokens are kept.
 
 ## How to use the sources

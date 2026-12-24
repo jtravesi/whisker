@@ -1,42 +1,26 @@
-import { expect, test, type APIResponse, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-import { admin, createUser, firstSignIn, newPage, signIn, watchCsp } from "./helpers.ts";
+import { admin, createUser, firstSignIn, newPage, shot, signIn, watchCsp } from "./helpers.ts";
 
-// Targets have no screens yet, so this goes through the API with the real
-// scope-gateway. The name portal.internal.example.com only exists in its
-// container (docker-compose.e2e.yml). Runs last, with its own project.
+// Targets and private addresses with the real scope-gateway. The name
+// portal.internal.example.com only exists in its container
+// (docker-compose.e2e.yml). Runs last, with its own project.
 test.describe.configure({ mode: "serial", timeout: 120_000 });
 watchCsp();
+
+const ADDRESS = "10.20.4.15";
+const HOST = "portal.internal.example.com";
 
 let adminPage: Page;
 let taniaPage: Page;
 
-type Target = { id: string; version: number; hosts: { status: string; approval?: string }[] };
-type Address = { id: string; address: string; host: string; port: number };
-
-async function send(
-  page: Page,
-  method: string,
-  path: string,
-  data?: unknown,
-): Promise<APIResponse> {
-  const me = (await (await page.request.get("/api/v1/auth/me")).json()) as { csrf_token: string };
-  return page.request.fetch(`/api/v1${path}`, {
-    method,
-    headers: { "X-CSRF-Token": me.csrf_token },
-    data,
-  });
+/** A screenshot in each theme. */
+async function shots(page: Page, name: string) {
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await shot(page, `${name}-${theme}`);
+  }
 }
-
-const target = (name: string, host: string, port: number) => ({
-  name,
-  start_url: `http://${host}:${port}/`,
-  hosts: [{ host, port }],
-  allowed_paths: [],
-  excluded_paths: ["/logout"],
-  max_requests_per_second: 10,
-  accept_invalid_certificates: false,
-});
 
 test.beforeAll(async ({ browser }) => {
   adminPage = await newPage(browser);
@@ -44,47 +28,121 @@ test.beforeAll(async ({ browser }) => {
   await signIn(adminPage, admin.username, admin.password, admin.app);
   await expect(adminPage).toHaveURL(/\/dashboard$/);
   await firstSignIn(taniaPage, "tania", await createUser(adminPage, "tania", "Tania Gil"));
+  const me = (await (await taniaPage.request.get("/api/v1/auth/me")).json()) as {
+    csrf_token: string;
+  };
+  const res = await taniaPage.request.post("/api/v1/projects", {
+    headers: { "X-CSRF-Token": me.csrf_token },
+    data: { name: "intranet" },
+  });
+  expect(res.status(), await res.text()).toBe(201);
 });
 
-test("a private address waits for an admin, and some can never be used", async () => {
-  const created = await send(taniaPage, "POST", "/projects", { name: "intranet" });
-  expect(created.status(), await created.text()).toBe(201);
-  const project = `/projects/${((await created.json()) as { id: string }).id}`;
+test("a Manager adds a target, and some addresses can never be used", async () => {
+  const page = taniaPage;
+  // Nothing the API answers to a Manager has the private address.
+  const leaks: string[] = [];
+  page.on("response", async (r) => {
+    if (r.url().includes("/api/") && (await r.text().catch(() => "")).includes(ADDRESS))
+      leaks.push(r.url());
+  });
 
-  const res = await send(
-    taniaPage,
-    "POST",
-    `${project}/targets`,
-    target("portal", "portal.internal.example.com", 8080),
-  );
-  expect(res.status(), await res.text()).toBe(201);
-  // The Manager learns that it is private, not which address it has.
-  expect(await res.text()).not.toContain("10.20.4.15");
-  const portal = (await res.json()) as Target;
-  expect(portal.hosts).toMatchObject([{ status: "private", approval: "pending" }]);
-
+  await page.goto("/projects/intranet/targets");
+  await expect(page.getByText("No targets yet")).toBeVisible();
+  await shots(page, "targets-empty");
+  await page.getByRole("button", { name: "Add target" }).first().click();
+  await page.getByLabel("Name", { exact: true }).fill("portal");
+  await page.getByLabel("Start URL", { exact: true }).fill(`http://${HOST}:8080/`);
+  await expect(page.getByLabel("Host", { exact: true }).first()).toHaveValue(HOST);
   // Loopback, metadata, and a service of whisker's own by its name.
-  for (const host of ["127.0.0.1", "169.254.169.254", "localhost", "scope-gateway"]) {
-    const refused = await send(taniaPage, "POST", `${project}/targets`, target(host, host, 80));
-    expect(refused.status(), host).toBe(400);
-    expect(await refused.json()).toMatchObject({
-      fields: [{ field: "hosts", index: 0, reason: "address_not_allowed" }],
-    });
+  for (const host of ["127.0.0.1", "169.254.169.254", "scope-gateway"]) {
+    await page.getByRole("button", { name: "Add host" }).click();
+    await page.getByLabel("Host", { exact: true }).last().fill(host);
   }
+  await page.getByRole("button", { name: "Save target" }).click();
+  await expect(page.getByText("127.0.0.1:8080 can never be scanned.")).toBeVisible();
+  await expect(page.getByText("169.254.169.254:8080 can never be scanned.")).toBeVisible();
+  await expect(page.getByText(/^scope-gateway:8080 has an address/)).toBeVisible();
+  await expect(page.getByText("Fix 3 fields before saving.")).toBeVisible();
+  await shots(page, "target-form-errors");
 
-  expect((await send(taniaPage, "GET", "/private-addresses")).status()).toBe(403);
-  const list = (await (await send(adminPage, "GET", "/private-addresses")).json()) as {
-    pending: Address[];
-  };
-  expect(list.pending).toMatchObject([
-    { address: "10.20.4.15", host: "portal.internal.example.com", port: 8080 },
-  ]);
-  const approve = `/private-addresses/${list.pending[0]?.id}/approve`;
-  expect((await send(taniaPage, "POST", approve)).status()).toBe(403);
-  expect((await send(adminPage, "POST", approve)).status()).toBe(200);
+  for (const host of ["127.0.0.1", "169.254.169.254", "scope-gateway"])
+    await page.getByRole("button", { name: `Remove host ${host}` }).click();
+  await page.getByRole("button", { name: "Add excluded path" }).click();
+  await page.getByLabel("Excluded path", { exact: true }).fill("/logout");
+  await page.getByRole("button", { name: "Save target" }).click();
 
-  const after = await send(taniaPage, "GET", `${project}/targets/${portal.id}`);
-  expect(((await after.json()) as Target).hosts).toMatchObject([
-    { status: "private", approval: "approved" },
-  ]);
+  await expect(page.getByRole("heading", { name: "portal" })).toBeVisible();
+  await expect(page.getByText("Private address · waiting for an admin")).toBeVisible();
+  await expect(page.getByText(`${HOST}:8080 resolves to a private address.`)).toBeVisible();
+  await shots(page, "target-page-pending");
+  expect(leaks).toEqual([]);
+});
+
+test("recording the authorisation, and a wider scope that ends it", async () => {
+  const page = taniaPage;
+  await page.getByRole("button", { name: "Record authorisation" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByLabel("Reference · optional").fill("Contract 2027-014");
+  await shots(page, "target-authorise");
+  await dialog.getByRole("button", { name: "Record authorisation" }).click();
+  await expect(page.getByText("Authorisation recorded for portal.")).toBeVisible();
+  await expect(page.getByText("Contract 2027-014")).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Remove excluded path /logout" }).click();
+  await expect(page.getByText("This change widens the scope")).toBeVisible();
+  await shots(page, "target-form-widened");
+  await page.getByRole("button", { name: "Save target" }).click();
+  await expect(dialog.getByText("Removed excluded path /logout")).toBeVisible();
+  await shots(page, "target-widen-dialog");
+  await dialog.getByRole("button", { name: "Save and end authorisation" }).click();
+  await expect(page.getByText("Scope changed · record again").first()).toBeVisible();
+  await expect(page.getByText(/removed excluded path \/logout/)).toBeVisible();
+  await shots(page, "target-page-ended");
+});
+
+test("an admin approves the address and revokes it, and the Manager asks again", async () => {
+  await adminPage.goto("/dashboard");
+  await adminPage.getByRole("link", { name: /Review in Users/ }).click();
+  const pending = adminPage.getByRole("table", { name: "Waiting for approval" });
+  const approved = adminPage.getByRole("table", { name: "Approved addresses" });
+  await expect(pending.getByText(ADDRESS)).toBeVisible();
+  await shots(adminPage, "private-addresses");
+  await pending.getByRole("button", { name: `Approve ${ADDRESS}` }).click();
+  await shots(adminPage, "private-address-approve");
+  await adminPage.getByRole("button", { name: "Approve address" }).click();
+  await expect(approved.getByText(ADDRESS)).toBeVisible();
+  await expect(adminPage.getByText("No requests")).toBeVisible();
+
+  await taniaPage.goto("/projects/intranet/targets");
+  await expect(taniaPage.getByText("Private address · approved")).toBeVisible();
+  await shots(taniaPage, "targets-list");
+
+  await approved.getByRole("button", { name: `Revoke ${ADDRESS}` }).click();
+  await adminPage.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
+  await expect(adminPage.getByText("No approved addresses")).toBeVisible();
+
+  await taniaPage.getByRole("link", { name: "portal", exact: true }).click();
+  await expect(taniaPage.getByText(/An admin revoked the approval/)).toBeVisible();
+  await expect(taniaPage.getByText(ADDRESS)).toHaveCount(0);
+  await taniaPage.getByRole("button", { name: "Ask again" }).click();
+  await expect(taniaPage.getByText("Private address · waiting for an admin")).toBeVisible();
+
+  await adminPage.goto("/users/audit");
+  await expect(
+    adminPage.getByText(`Private address revoked in intranet: portal, ${ADDRESS} (${HOST}:8080)`),
+  ).toBeVisible();
+});
+
+test("only admins open Private addresses, and a Manager deletes a target", async () => {
+  await taniaPage.goto("/users/private-addresses");
+  await expect(taniaPage).toHaveURL(/\/dashboard$/);
+  expect((await taniaPage.request.get("/api/v1/private-addresses")).status()).toBe(403);
+  await taniaPage.goto("/projects/intranet/targets");
+  await taniaPage.getByRole("button", { name: "More actions for portal" }).click();
+  await taniaPage.getByRole("menuitem", { name: "Delete…" }).click();
+  await taniaPage.getByRole("button", { name: "Delete target" }).click();
+  await expect(taniaPage.getByText("No targets yet")).toBeVisible();
 });

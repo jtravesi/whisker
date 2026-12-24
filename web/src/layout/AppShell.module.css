@@ -43,6 +43,10 @@
 .nav a[aria-current="page"] svg {
   color: var(--color-accent);
 }
+.navCount {
+  margin-left: auto;
+  display: flex;
+}
 .bottomGroup {
   margin-top: auto;
   display: flex;
