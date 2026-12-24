@@ -753,7 +753,9 @@ paths:
     post:
       operationId: addTarget
       summary: Add a target to an active project
-      description: A project has up to 50 targets.
+      description: >
+        A project has up to 50 targets. Saving a target, here or when editing it, looks up
+        its hosts and asks the admins to approve their private addresses.
       security:
         - sessionCookie: ["project:manager"]
       requestBody:
@@ -779,6 +781,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/TargetConflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/projects/{projectId}/targets/{targetId}:
     parameters:
@@ -834,6 +838,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/TargetConflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
     delete:
       operationId: deleteTarget
       summary: Delete a target of an active project and its authorisations
@@ -902,6 +908,126 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/TargetConflict"
+
+  /api/v1/projects/{projectId}/targets/{targetId}/address-requests:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/TargetId"
+    post:
+      operationId: requestTargetAddresses
+      summary: Ask the admins again for the private addresses they refused or revoked
+      security:
+        - sessionCookie: ["project:manager"]
+      responses:
+        "200":
+          description: The target after the change
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/TargetConflict"
+
+  /api/v1/private-addresses:
+    get:
+      operationId: listPrivateAddresses
+      summary: List the private addresses waiting for approval and the approved ones
+      security:
+        - sessionCookie: [admin]
+      parameters:
+        - name: offset
+          in: query
+          description: Skips this many of each list
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100000
+            default: 0
+      responses:
+        "200":
+          description: A page of both lists, newest first, at most 200 of each
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrivateAddressList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/private-addresses/{addressId}/approve:
+    parameters:
+      - $ref: "#/components/parameters/AddressId"
+    post:
+      operationId: approvePrivateAddress
+      summary: Let scans of the target reach a private address
+      security:
+        - sessionCookie: [admin]
+      responses:
+        "200":
+          $ref: "#/components/responses/PrivateAddressResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/private-addresses/{addressId}/refuse:
+    parameters:
+      - $ref: "#/components/parameters/AddressId"
+    post:
+      operationId: refusePrivateAddress
+      summary: Refuse a private address
+      security:
+        - sessionCookie: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefuseAddressRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/PrivateAddressResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/private-addresses/{addressId}/revoke:
+    parameters:
+      - $ref: "#/components/parameters/AddressId"
+    post:
+      operationId: revokePrivateAddress
+      summary: Take back an approval
+      security:
+        - sessionCookie: [admin]
+      responses:
+        "200":
+          $ref: "#/components/responses/PrivateAddressResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
 
   /api/v1/projects/{projectId}/uploads:
     parameters:
@@ -2241,6 +2367,30 @@ components:
           items:
             $ref: "#/components/schemas/TargetAuthorisation"
 
+    TargetHostState:
+      type: object
+      description: A host of the target, and what was found when the target was last saved
+      required: [host, port, status]
+      properties:
+        host:
+          type: string
+        port:
+          type: integer
+        status:
+          type: string
+          enum: [unchecked, unresolved, public, private]
+          description: >
+            `unchecked`: saved before whisker checked addresses; save the target again.
+            `unresolved`: the name has no address now.
+        approval:
+          type: string
+          enum: [pending, approved, refused, revoked]
+          description: >
+            For private hosts. With several addresses, the one furthest from approved. The
+            addresses are only shown to admins, in the private addresses.
+        refusal_reason:
+          type: string
+
     Target:
       type: object
       required: [id, name, start_url, hosts, allowed_paths, excluded_paths, max_requests_per_second, accept_invalid_certificates, version, authorisation_state, created_by, created_at, updated_at]
@@ -2258,10 +2408,8 @@ components:
           description: http or https, inside the target's own scope
         hosts:
           type: array
-          maxItems: 200
-          description: 1 to 20
           items:
-            $ref: "#/components/schemas/TargetHost"
+            $ref: "#/components/schemas/TargetHostState"
         allowed_paths:
           type: array
           maxItems: 200
@@ -2299,6 +2447,78 @@ components:
           type: string
           format: date-time
 
+    PrivateAddress:
+      type: object
+      required: [id, project, target, host, port, address, status, requested_by, requested_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        project:
+          $ref: "#/components/schemas/ProjectRef"
+        target:
+          $ref: "#/components/schemas/TargetRef"
+        host:
+          type: string
+        port:
+          type: integer
+        address:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, refused, revoked]
+        requested_by:
+          $ref: "#/components/schemas/UserRef"
+        requested_at:
+          type: string
+          format: date-time
+        decided_by:
+          $ref: "#/components/schemas/UserRef"
+        decided_at:
+          type: string
+          format: date-time
+        refusal_reason:
+          type: string
+
+    TargetRef:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    PrivateAddressList:
+      type: object
+      required: [pending, pending_total, approved, approved_total]
+      properties:
+        pending:
+          type: array
+          description: Without those of archived projects
+          items:
+            $ref: "#/components/schemas/PrivateAddress"
+        pending_total:
+          type: integer
+          format: int64
+        approved:
+          type: array
+          items:
+            $ref: "#/components/schemas/PrivateAddress"
+        approved_total:
+          type: integer
+          format: int64
+
+    RefuseAddressRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          maxLength: 1000
+          description: At most 200 characters. The people of the project see it.
+
     TargetList:
       type: object
       required: [targets]
@@ -2320,10 +2540,11 @@ components:
           description: Position in the list, from 0, for the fields that are lists
         reason:
           type: string
-          enum: [invalid, duplicate, out_of_range, out_of_scope]
+          enum: [invalid, duplicate, out_of_range, out_of_scope, address_not_allowed]
           description: >
             `out_of_range`: too long, too many or outside the limits. `out_of_scope`: the
-            start URL is not inside the target's own scope.
+            start URL is not inside the target's own scope. `address_not_allowed`: the
+            host has an address that nobody can approve, such as a loopback one.
 
     TargetError:
       type: object
@@ -3468,6 +3689,13 @@ components:
       schema:
         type: string
         format: uuid
+    AddressId:
+      name: addressId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     UploadId:
       name: uploadId
       in: path
@@ -3516,6 +3744,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/User"
+    PrivateAddressResponse:
+      description: The private address after the change
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PrivateAddress"
     InvalidTarget:
       description: Invalid request. Code `invalid_target` when it says which fields are wrong.
       content:
@@ -3526,7 +3760,8 @@ components:
       description: >
         The change conflicts with the current state. Codes: `archived`, `name_taken`,
         `target_limit` (the project has no room for another target), `target_changed`
-        (someone else edited it) and `scope_widened`.
+        (someone else edited it), `scope_widened` and `nothing_to_request` (no address was
+        refused or revoked).
       content:
         application/json:
           schema:
@@ -3544,7 +3779,8 @@ components:
         `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload
         was rejected or its code deleted), `upload_used` (another scan uses the upload),
         `tool_unavailable`, `scan_finished`, `status_changed`, `texts_changed`,
-        `vector_changed`, `cvss_version_changed`.
+        `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is
+        no longer waiting, or no longer approved).
       content:
         application/json:
           schema:
@@ -3589,7 +3825,8 @@ components:
     ServiceUnavailable:
       description: >
         Temporarily unable to process the request; retry later. Code `storage_full` when
-        there is no room for an upload.
+        there is no room for an upload, and `resolver_unavailable` when the hosts of a
+        target cannot be looked up.
       content:
         application/json:
           schema:

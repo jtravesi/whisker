@@ -26,10 +26,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api && \
     go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker && \
     go build -trimpath -ldflags="-s -w" -o /out/dockerproxy ./cmd/dockerproxy && \
-    mkdir -p /out/uploads /out/code /out/trivy-db
+    go build -trimpath -ldflags="-s -w" -o /out/scopegateway ./cmd/scopegateway && \
+    mkdir -p /out/uploads /out/code /out/trivy-db /out/gateway
 
 FROM ${RUNTIME_IMAGE} AS runtime
-COPY --from=build /out/api /out/worker /out/dockerproxy /usr/local/bin/
+COPY --from=build /out/api /out/worker /out/dockerproxy /out/scopegateway /usr/local/bin/
 # Upload storage (F-003). A new named volume mounted here takes this owner
 # and mode: distroless has no shell to fix them afterwards.
 COPY --from=build --chown=65532:65532 --chmod=0700 /out/uploads /var/lib/whisker/uploads
@@ -40,6 +41,8 @@ COPY --from=build --chown=65532:65532 --chmod=0755 /out/code /var/lib/whisker/co
 # as in the Trivy image: whichever container mounts the new volume first
 # sets it.
 COPY --from=build --chown=65532:65532 --chmod=0755 /out/trivy-db /var/lib/whisker/trivy-db
+# The scope-gateway's socket, in a volume shared with the api (F-002).
+COPY --from=build --chown=65532:65532 --chmod=0700 /out/gateway /run/whisker-gateway
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/api"]

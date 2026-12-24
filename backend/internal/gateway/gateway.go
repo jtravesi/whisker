@@ -1,0 +1,259 @@
+// Package gateway is the scope-gateway: the only whisker service with a way
+// out to the targets of dynamic scans (SEC-01, SEC-02). For now it only
+// answers which addresses a name has; the proxy that enforces the scope of a
+// scan comes with ZAP.
+//
+// It listens on a Unix socket in a volume that it shares with the api. No
+// network reaches it, so scanned applications and tool containers cannot.
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jtravesi/whisker/backend/internal/scope"
+)
+
+// Socket is where the gateway answers the api, in the shared volume.
+const Socket = "/run/whisker-gateway/resolve.sock"
+
+const (
+	lookupTimeout = 5 * time.Second
+	clientTimeout = 10 * time.Second
+	// A name with more addresses counts as not resolved: leaving some out
+	// would hide them.
+	maxAddresses = 64
+	maxRequest   = 64 << 10
+	maxResponse  = 1 << 20
+)
+
+// ErrUnavailable: the gateway did not answer, or could not look up a name.
+// Nothing is known about the names.
+var ErrUnavailable = errors.New("scope-gateway is not available")
+
+// Answer is what the gateway knows about some hosts.
+type Answer struct {
+	// Addresses of each host. One that does not resolve has none.
+	Addresses map[string][]netip.Addr `json:"addresses"`
+	// Networks whisker's services are connected to.
+	Networks []netip.Prefix `json:"networks"`
+}
+
+type request struct {
+	Hosts []string `json:"hosts"`
+}
+
+// Lookup returns the addresses of a name, like net.Resolver.LookupNetIP.
+type Lookup func(ctx context.Context, network, name string) ([]netip.Addr, error)
+
+// Handler answers the api's questions.
+func Handler(lookup Lookup, networks func() ([]netip.Prefix, error), logger *slog.Logger) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("POST /resolve", func(w http.ResponseWriter, r *http.Request) {
+		var req request
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest)).Decode(&req); err != nil || len(req.Hosts) > scope.MaxHosts {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		own, err := networks()
+		if err != nil {
+			// Without them, an address of whisker's own could pass.
+			logger.Error("read own networks", "error", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		found, errs := make([][]netip.Addr, len(req.Hosts)), make([]error, len(req.Hosts))
+		var wg sync.WaitGroup
+		for i, h := range req.Hosts {
+			wg.Go(func() { found[i], errs[i] = resolve(r.Context(), lookup, h, logger) })
+		}
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			// Taking it for a name that does not exist would hide where it
+			// leads.
+			logger.Warn("lookup failed", "error", err)
+			http.Error(w, "lookup failed", http.StatusBadGateway)
+			return
+		}
+		ans := Answer{Addresses: make(map[string][]netip.Addr, len(req.Hosts)), Networks: own}
+		for i, h := range req.Hosts {
+			ans.Addresses[h] = found[i]
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(ans)
+	})
+	return mux
+}
+
+// resolve returns the addresses of a host as whisker stores it, or none if
+// the name has none. An error means that nothing is known about it.
+func resolve(ctx context.Context, lookup Lookup, host string, logger *slog.Logger) ([]netip.Addr, error) {
+	if a, err := netip.ParseAddr(host); err == nil {
+		return []netip.Addr{a}, nil
+	}
+	// Reserved for loopback, whatever a DNS server says (RFC 6761).
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1})}, nil
+	}
+	// The final dot keeps the search domains of the machine out of it. A
+	// name without dots needs them.
+	name := host
+	if strings.Contains(name, ".") {
+		name += "."
+	}
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	// One family at a time: asked for both, the resolver hides that one of
+	// them failed.
+	var found []netip.Addr
+	for _, family := range []string{"ip4", "ip6"} {
+		as, err := lookup(ctx, family, name)
+		if err != nil && !noAddresses(err) {
+			return nil, err
+		}
+		found = append(found, as...)
+	}
+	if len(found) > maxAddresses {
+		logger.Warn("too many addresses", "count", len(found))
+		return nil, nil
+	}
+	seen := make(map[netip.Addr]bool, len(found))
+	out := make([]netip.Addr, 0, len(found))
+	for _, a := range found {
+		if a = a.Unmap(); !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// noAddresses says whether a lookup failed because the name does not exist
+// or has no addresses of that family. The second error is for names in the
+// hosts file.
+func noAddresses(err error) bool {
+	var dns *net.DNSError
+	var addr *net.AddrError
+	return errors.As(err, &dns) && dns.IsNotFound || errors.As(err, &addr)
+}
+
+// OwnNetworks returns the networks this process is connected to.
+func OwnNetworks() ([]netip.Prefix, error) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]netip.Prefix, 0, len(addrs))
+	for _, a := range addrs {
+		p, err := netip.ParsePrefix(a.String())
+		if err != nil {
+			return nil, fmt.Errorf("interface address: %w", err)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
+}
+
+// Listen opens the socket, replacing the one a stopped gateway left.
+func Listen(ctx context.Context, path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var lc net.ListenConfig
+	l, err := lc.Listen(ctx, "unix", path)
+	if err != nil {
+		return nil, err
+	}
+	// Only whisker's own user, which the api runs as too.
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+// Client asks a gateway.
+type Client struct {
+	http     *http.Client
+	networks func() ([]netip.Prefix, error)
+}
+
+// NewClient returns a client of the gateway on a socket.
+func NewClient(socket string) *Client {
+	var d net.Dialer
+	return &Client{
+		http: &http.Client{Timeout: clientTimeout, Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return d.DialContext(ctx, "unix", socket) },
+		}},
+		networks: OwnNetworks,
+	}
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://scope-gateway"+path, body)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return resp, nil
+}
+
+// Health checks that the gateway answers.
+func (c *Client) Health(ctx context.Context) error {
+	resp, err := c.do(ctx, http.MethodGet, "/health", nil)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
+	}
+	return nil
+}
+
+// Resolve returns the addresses of the hosts, and the networks of whisker
+// that the gateway and this process are connected to.
+func (c *Client) Resolve(ctx context.Context, hosts []string) (Answer, error) {
+	own, err := c.networks()
+	if err != nil {
+		return Answer{}, fmt.Errorf("read own networks: %w", err)
+	}
+	b, err := json.Marshal(request{Hosts: hosts})
+	if err != nil {
+		return Answer{}, err
+	}
+	resp, err := c.do(ctx, http.MethodPost, "/resolve", strings.NewReader(string(b)))
+	if err != nil {
+		return Answer{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var ans Answer
+	if resp.StatusCode != http.StatusOK {
+		return Answer{}, fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponse)).Decode(&ans); err != nil {
+		return Answer{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	for _, h := range hosts {
+		if _, ok := ans.Addresses[h]; !ok {
+			return Answer{}, fmt.Errorf("%w: incomplete answer", ErrUnavailable)
+		}
+	}
+	ans.Networks = append(ans.Networks, own...)
+	return ans, nil
+}

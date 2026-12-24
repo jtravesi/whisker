@@ -7,10 +7,32 @@ package sqlc
 
 import (
 	"context"
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+const countPrivateAddresses = `-- name: CountPrivateAddresses :one
+SELECT count(*) FILTER (WHERE a.status = 'pending' AND p.archived_at IS NULL) AS pending,
+       count(*) FILTER (WHERE a.status = 'approved') AS approved
+FROM target_addresses a
+JOIN targets t ON t.id = a.target_id
+JOIN projects p ON p.id = t.project_id
+WHERE a.status IN ('pending', 'approved')
+`
+
+type CountPrivateAddressesRow struct {
+	Pending  int64
+	Approved int64
+}
+
+func (q *Queries) CountPrivateAddresses(ctx context.Context) (CountPrivateAddressesRow, error) {
+	row := q.db.QueryRow(ctx, countPrivateAddresses)
+	var i CountPrivateAddressesRow
+	err := row.Scan(&i.Pending, &i.Approved)
+	return i, err
+}
 
 const countTargets = `-- name: CountTargets :one
 SELECT count(*) FROM targets WHERE project_id = $1
@@ -87,6 +109,31 @@ func (q *Queries) CreateTargetAuthorisation(ctx context.Context, arg CreateTarge
 	return err
 }
 
+const decidePrivateAddress = `-- name: DecidePrivateAddress :exec
+UPDATE target_addresses
+SET status = $1, reason = $2, decided_by = $3, decided_at = $4::timestamptz
+WHERE id = $5
+`
+
+type DecidePrivateAddressParams struct {
+	Status    string
+	Reason    string
+	DecidedBy *uuid.UUID
+	Now       time.Time
+	ID        uuid.UUID
+}
+
+func (q *Queries) DecidePrivateAddress(ctx context.Context, arg DecidePrivateAddressParams) error {
+	_, err := q.db.Exec(ctx, decidePrivateAddress,
+		arg.Status,
+		arg.Reason,
+		arg.DecidedBy,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
 const deleteTarget = `-- name: DeleteTarget :exec
 DELETE FROM targets WHERE project_id = $1 AND id = $2
 `
@@ -116,6 +163,23 @@ func (q *Queries) DeleteTargetHost(ctx context.Context, arg DeleteTargetHostPara
 	return err
 }
 
+const dropStaleAddressRequests = `-- name: DropStaleAddressRequests :exec
+DELETE FROM target_addresses
+WHERE target_id = $1 AND host = $2 AND port = $3 AND status = 'pending' AND NOT current
+`
+
+type DropStaleAddressRequestsParams struct {
+	TargetID uuid.UUID
+	Host     string
+	Port     int32
+}
+
+// A request for an address the host no longer has asks for nothing.
+func (q *Queries) DropStaleAddressRequests(ctx context.Context, arg DropStaleAddressRequestsParams) error {
+	_, err := q.db.Exec(ctx, dropStaleAddressRequests, arg.TargetID, arg.Host, arg.Port)
+	return err
+}
+
 const endTargetAuthorisation = `-- name: EndTargetAuthorisation :exec
 UPDATE target_authorisations
 SET ended_by = $1, ended_at = $2::timestamptz, widened = $3
@@ -137,6 +201,51 @@ func (q *Queries) EndTargetAuthorisation(ctx context.Context, arg EndTargetAutho
 		arg.ID,
 	)
 	return err
+}
+
+const getPrivateAddress = `-- name: GetPrivateAddress :one
+SELECT a.id, a.target_id, a.host, a.port, a.address, a.current, a.status, a.requested_by, a.requested_at, a.decided_by, a.decided_at, a.reason, t.name AS target_name, p.id AS project_id, p.name AS project_name,
+       r.username AS requested_by_username, d.username AS decided_by_username
+FROM target_addresses a
+JOIN targets t ON t.id = a.target_id
+JOIN projects p ON p.id = t.project_id
+JOIN users r ON r.id = a.requested_by
+LEFT JOIN users d ON d.id = a.decided_by
+WHERE a.id = $1
+`
+
+type GetPrivateAddressRow struct {
+	TargetAddress       TargetAddress
+	TargetName          string
+	ProjectID           uuid.UUID
+	ProjectName         string
+	RequestedByUsername string
+	DecidedByUsername   *string
+}
+
+func (q *Queries) GetPrivateAddress(ctx context.Context, id uuid.UUID) (GetPrivateAddressRow, error) {
+	row := q.db.QueryRow(ctx, getPrivateAddress, id)
+	var i GetPrivateAddressRow
+	err := row.Scan(
+		&i.TargetAddress.ID,
+		&i.TargetAddress.TargetID,
+		&i.TargetAddress.Host,
+		&i.TargetAddress.Port,
+		&i.TargetAddress.Address,
+		&i.TargetAddress.Current,
+		&i.TargetAddress.Status,
+		&i.TargetAddress.RequestedBy,
+		&i.TargetAddress.RequestedAt,
+		&i.TargetAddress.DecidedBy,
+		&i.TargetAddress.DecidedAt,
+		&i.TargetAddress.Reason,
+		&i.TargetName,
+		&i.ProjectID,
+		&i.ProjectName,
+		&i.RequestedByUsername,
+		&i.DecidedByUsername,
+	)
+	return i, err
 }
 
 const latestTargetAuthorisations = `-- name: LatestTargetAuthorisations :many
@@ -177,6 +286,117 @@ func (q *Queries) LatestTargetAuthorisations(ctx context.Context, targetIds []uu
 			&i.TargetAuthorisation.Widened,
 			&i.RecordedByUsername,
 			&i.EndedByUsername,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCurrentTargetAddresses = `-- name: ListCurrentTargetAddresses :many
+SELECT target_id, host, port, address, status, reason FROM target_addresses
+WHERE target_id = ANY($1::uuid[]) AND current
+ORDER BY target_id, host, port, address
+`
+
+type ListCurrentTargetAddressesRow struct {
+	TargetID uuid.UUID
+	Host     string
+	Port     int32
+	Address  netip.Addr
+	Status   string
+	Reason   string
+}
+
+// The private addresses the hosts of these targets have now.
+func (q *Queries) ListCurrentTargetAddresses(ctx context.Context, targetIds []uuid.UUID) ([]ListCurrentTargetAddressesRow, error) {
+	rows, err := q.db.Query(ctx, listCurrentTargetAddresses, targetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCurrentTargetAddressesRow
+	for rows.Next() {
+		var i ListCurrentTargetAddressesRow
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.Host,
+			&i.Port,
+			&i.Address,
+			&i.Status,
+			&i.Reason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPrivateAddresses = `-- name: ListPrivateAddresses :many
+SELECT a.id, a.target_id, a.host, a.port, a.address, a.current, a.status, a.requested_by, a.requested_at, a.decided_by, a.decided_at, a.reason, t.name AS target_name, p.id AS project_id, p.name AS project_name,
+       r.username AS requested_by_username, d.username AS decided_by_username
+FROM target_addresses a
+JOIN targets t ON t.id = a.target_id
+JOIN projects p ON p.id = t.project_id
+JOIN users r ON r.id = a.requested_by
+LEFT JOIN users d ON d.id = a.decided_by
+WHERE a.status = $1 AND (a.status <> 'pending' OR p.archived_at IS NULL)
+ORDER BY coalesce(a.decided_at, a.requested_at) DESC, a.id
+LIMIT $3 OFFSET $2
+`
+
+type ListPrivateAddressesParams struct {
+	Status string
+	Off    int32
+	Lim    int32
+}
+
+type ListPrivateAddressesRow struct {
+	TargetAddress       TargetAddress
+	TargetName          string
+	ProjectID           uuid.UUID
+	ProjectName         string
+	RequestedByUsername string
+	DecidedByUsername   *string
+}
+
+// The two lists of the admins' screen, newest first. Requests of archived
+// projects are left out: nothing can be decided about them.
+func (q *Queries) ListPrivateAddresses(ctx context.Context, arg ListPrivateAddressesParams) ([]ListPrivateAddressesRow, error) {
+	rows, err := q.db.Query(ctx, listPrivateAddresses, arg.Status, arg.Off, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPrivateAddressesRow
+	for rows.Next() {
+		var i ListPrivateAddressesRow
+		if err := rows.Scan(
+			&i.TargetAddress.ID,
+			&i.TargetAddress.TargetID,
+			&i.TargetAddress.Host,
+			&i.TargetAddress.Port,
+			&i.TargetAddress.Address,
+			&i.TargetAddress.Current,
+			&i.TargetAddress.Status,
+			&i.TargetAddress.RequestedBy,
+			&i.TargetAddress.RequestedAt,
+			&i.TargetAddress.DecidedBy,
+			&i.TargetAddress.DecidedAt,
+			&i.TargetAddress.Reason,
+			&i.TargetName,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.RequestedByUsername,
+			&i.DecidedByUsername,
 		); err != nil {
 			return nil, err
 		}
@@ -245,7 +465,7 @@ func (q *Queries) ListTargetAuthorisations(ctx context.Context, arg ListTargetAu
 }
 
 const listTargetHosts = `-- name: ListTargetHosts :many
-SELECT target_id, host, port, position FROM target_hosts
+SELECT target_id, host, port, position, checked_at, resolved FROM target_hosts
 WHERE target_id = ANY($1::uuid[])
 ORDER BY target_id, position
 `
@@ -264,6 +484,8 @@ func (q *Queries) ListTargetHosts(ctx context.Context, targetIds []uuid.UUID) ([
 			&i.Host,
 			&i.Port,
 			&i.Position,
+			&i.CheckedAt,
+			&i.Resolved,
 		); err != nil {
 			return nil, err
 		}
@@ -332,10 +554,34 @@ func (q *Queries) ListTargets(ctx context.Context, arg ListTargetsParams) ([]Lis
 	return items, nil
 }
 
+const markTargetAddresses = `-- name: MarkTargetAddresses :exec
+UPDATE target_addresses SET current = (address = ANY($1::inet[]))
+WHERE target_id = $2 AND host = $3 AND port = $4
+`
+
+type MarkTargetAddressesParams struct {
+	Addresses []netip.Addr
+	TargetID  uuid.UUID
+	Host      string
+	Port      int32
+}
+
+// Marks which of a host's private addresses the last check found.
+func (q *Queries) MarkTargetAddresses(ctx context.Context, arg MarkTargetAddressesParams) error {
+	_, err := q.db.Exec(ctx, markTargetAddresses,
+		arg.Addresses,
+		arg.TargetID,
+		arg.Host,
+		arg.Port,
+	)
+	return err
+}
+
 const putTargetHost = `-- name: PutTargetHost :exec
-INSERT INTO target_hosts (target_id, host, port, position)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (target_id, host, port) DO UPDATE SET position = excluded.position
+INSERT INTO target_hosts (target_id, host, port, position, checked_at, resolved)
+VALUES ($1, $2, $3, $4, $5::timestamptz, $6)
+ON CONFLICT (target_id, host, port) DO UPDATE
+SET position = excluded.position, checked_at = excluded.checked_at, resolved = excluded.resolved
 `
 
 type PutTargetHostParams struct {
@@ -343,17 +589,107 @@ type PutTargetHostParams struct {
 	Host     string
 	Port     int32
 	Position int32
+	Now      time.Time
+	Resolved bool
 }
 
-// Keeps the row of a host that was there already.
+// Keeps the row of a host that was there already, with its addresses.
 func (q *Queries) PutTargetHost(ctx context.Context, arg PutTargetHostParams) error {
 	_, err := q.db.Exec(ctx, putTargetHost,
 		arg.TargetID,
 		arg.Host,
 		arg.Port,
 		arg.Position,
+		arg.Now,
+		arg.Resolved,
 	)
 	return err
+}
+
+const requestAddressesAgain = `-- name: RequestAddressesAgain :many
+UPDATE target_addresses
+SET status = 'pending', requested_by = $1, requested_at = $2::timestamptz,
+    decided_by = NULL, decided_at = NULL, reason = ''
+WHERE target_id = $3 AND current AND status IN ('refused', 'revoked')
+RETURNING host, port, address
+`
+
+type RequestAddressesAgainParams struct {
+	RequestedBy uuid.UUID
+	Now         time.Time
+	TargetID    uuid.UUID
+}
+
+type RequestAddressesAgainRow struct {
+	Host    string
+	Port    int32
+	Address netip.Addr
+}
+
+// Asks again for what was refused or revoked.
+func (q *Queries) RequestAddressesAgain(ctx context.Context, arg RequestAddressesAgainParams) ([]RequestAddressesAgainRow, error) {
+	rows, err := q.db.Query(ctx, requestAddressesAgain, arg.RequestedBy, arg.Now, arg.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RequestAddressesAgainRow
+	for rows.Next() {
+		var i RequestAddressesAgainRow
+		if err := rows.Scan(&i.Host, &i.Port, &i.Address); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requestNewAddresses = `-- name: RequestNewAddresses :many
+INSERT INTO target_addresses (target_id, host, port, address, requested_by, requested_at)
+SELECT $1::uuid, $2::text, $3::int, a, $4::uuid, $5::timestamptz
+FROM unnest($6::inet[]) AS a
+ON CONFLICT (target_id, host, port, address) DO NOTHING
+RETURNING address
+`
+
+type RequestNewAddressesParams struct {
+	TargetID    uuid.UUID
+	Host        string
+	Port        int32
+	RequestedBy uuid.UUID
+	Now         time.Time
+	Addresses   []netip.Addr
+}
+
+// Asks for the addresses that have no row yet, and returns those.
+func (q *Queries) RequestNewAddresses(ctx context.Context, arg RequestNewAddressesParams) ([]netip.Addr, error) {
+	rows, err := q.db.Query(ctx, requestNewAddresses,
+		arg.TargetID,
+		arg.Host,
+		arg.Port,
+		arg.RequestedBy,
+		arg.Now,
+		arg.Addresses,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []netip.Addr
+	for rows.Next() {
+		var address netip.Addr
+		if err := rows.Scan(&address); err != nil {
+			return nil, err
+		}
+		items = append(items, address)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateTarget = `-- name: UpdateTarget :exec

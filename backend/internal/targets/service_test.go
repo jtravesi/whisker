@@ -23,6 +23,7 @@ var meta = auth.RequestMeta{RequestID: "req-1"}
 
 type fixture struct {
 	svc                                       *Service
+	dns                                       *fakeDNS
 	projects                                  *projects.Service
 	q                                         *sqlc.Queries
 	ctx                                       context.Context
@@ -33,7 +34,8 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	pool := dbtest.NewMigrated(t)
-	f := &fixture{svc: NewService(pool), projects: projects.NewService(pool), q: sqlc.New(pool), ctx: context.Background()}
+	dns := &fakeDNS{}
+	f := &fixture{svc: NewService(pool, dns), dns: dns, projects: projects.NewService(pool), q: sqlc.New(pool), ctx: context.Background()}
 	at := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	f.svc.now = func() time.Time { return at }
 	user := func(name string, role auth.Role) auth.Principal {

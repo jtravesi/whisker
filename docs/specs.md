@@ -152,8 +152,8 @@ An open source **aggregator of security tools** for web applications. It runs SA
 **Private addresses (SEC-02)**
 - A host is private when it is, or its name resolves to, an address that is not public: private and shared ranges, and IPv6 unique local addresses. If it has several addresses, all count.
 - Saving a target with a private host asks the admins to approve it. Only an admin can approve or refuse it. An approval is for one host and port with one address, in one target: another target, another port, or the same name with another private address, needs its own. A refusal can carry a reason of up to 200 characters, shown on the target.
-- Loopback, link-local, multicast and unspecified addresses, cloud metadata services and whisker's own networks can never be approved, however the address is written (for example, IPv4 inside IPv6). A target with one is refused.
-- A host that does not resolve can be saved, with a warning. Every host is checked again when a scan starts and on every connection (F-007).
+- Loopback, link-local, multicast, reserved and unspecified addresses, cloud metadata services and whisker's own networks can never be approved, however the address is written (for example, IPv4 inside IPv6). A target with one is refused.
+- A host that does not resolve can be saved, with a warning. If whisker cannot look up names, nothing is saved and the person can try again. Every host is checked again when a scan starts and on every connection (F-007).
 - A Manager sees that a host is private and whether it is approved. Only admins see the address a name resolves to, so targets cannot be used to map the internal network.
 - Admins see the pending and approved addresses of all projects on one screen. They can revoke an approval, which cancels the queued and running scans of that target. After a refusal or a revocation, a Manager can ask again.
 

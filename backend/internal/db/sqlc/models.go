@@ -163,6 +163,21 @@ type Target struct {
 	UpdatedAt                 time.Time
 }
 
+type TargetAddress struct {
+	ID          uuid.UUID
+	TargetID    uuid.UUID
+	Host        string
+	Port        int32
+	Address     netip.Addr
+	Current     bool
+	Status      string
+	RequestedBy uuid.UUID
+	RequestedAt time.Time
+	DecidedBy   *uuid.UUID
+	DecidedAt   *time.Time
+	Reason      string
+}
+
 type TargetAuthorisation struct {
 	ID         uuid.UUID
 	TargetID   uuid.UUID
@@ -177,10 +192,12 @@ type TargetAuthorisation struct {
 }
 
 type TargetHost struct {
-	TargetID uuid.UUID
-	Host     string
-	Port     int32
-	Position int32
+	TargetID  uuid.UUID
+	Host      string
+	Port      int32
+	Position  int32
+	CheckedAt *time.Time
+	Resolved  bool
 }
 
 type User struct {
