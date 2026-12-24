@@ -2,7 +2,7 @@ import { gzipSync } from "node:zlib";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { admin, createUser, firstSignIn, newPage, shot, signIn, watchCsp } from "./helpers.ts";
+import { createUser, firstSignIn, newPage, openAsAdmin, shot, watchCsp } from "./helpers.ts";
 
 // Runs after users-projects.spec.ts (alphabetical order, one worker, one
 // stack). Sara uploads code to a new project and runs a real scan with the
@@ -82,8 +82,7 @@ const NEXT_SOURCE = tarGz({
 
 test.beforeAll(async ({ browser }) => {
   const adminPage = await newPage(browser);
-  await signIn(adminPage, admin.username, admin.password, admin.app);
-  await expect(adminPage).toHaveURL(/\/dashboard$/);
+  await openAsAdmin(adminPage);
   sara = await newPage(browser);
   await firstSignIn(sara, "sara", await createUser(adminPage, "sara", "Sara Molina"));
   vera = await newPage(browser);

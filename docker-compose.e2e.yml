@@ -52,6 +52,9 @@ services:
       BOOTSTRAP_ADMIN_USERNAME: admin
       BOOTSTRAP_ADMIN_PASSWORD: ${E2E_ADMIN_PASSWORD:?run through make e2e}
       SECRETS_ENCRYPTION_KEY: ${E2E_SECRETS_KEY:?run through make e2e}
+      # The browser, which says the address of each person (newPage in
+      # web/e2e/helpers.ts), as an operator's reverse proxy would.
+      TRUSTED_PROXIES: 127.0.0.1/32
     volumes:
       - uploads:/var/lib/whisker/uploads
       - gateway-socket:/run/whisker-gateway:ro

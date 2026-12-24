@@ -50,7 +50,7 @@ Defined in v0.1 (backend in Go, frontend in React + TypeScript). Everything runs
 - `make gen`: regenerate code from `docs/api/openapi.yaml`, SQL queries and migrations (commit the result)
 - `make check`: lint, type check, tests and generated-code freshness, inside containers
 - `make secret-key`: print a new `SECRETS_ENCRYPTION_KEY` for `.env`
-- `make e2e`: browser end-to-end tests (Playwright) on a throwaway stack; run before every UI PR
+- `make e2e`: browser end-to-end tests (Playwright) on a throwaway stack. Run it once for each PR that changes the UI, the API or the Docker files, on the final code after the reviews. Tests that are not about signing in reuse the admin's session (`openAsAdmin`)
 - `make test-targets`: start the local vulnerable apps used by integration tests
 
 ## Non-negotiable rules

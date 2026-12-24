@@ -1,13 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
-  admin,
   createUser,
   expectWhole,
   firstSignIn,
   newPage,
+  openAsAdmin,
   shot,
-  signIn,
   watchCsp,
 } from "./helpers.ts";
 
@@ -34,8 +33,7 @@ async function shots(page: Page, name: string) {
 test.beforeAll(async ({ browser }) => {
   adminPage = await newPage(browser);
   taniaPage = await newPage(browser);
-  await signIn(adminPage, admin.username, admin.password, admin.app);
-  await expect(adminPage).toHaveURL(/\/dashboard$/);
+  await openAsAdmin(adminPage);
   await firstSignIn(taniaPage, "tania", await createUser(adminPage, "tania", "Tania Gil"));
   const me = (await (await taniaPage.request.get("/api/v1/auth/me")).json()) as {
     csrf_token: string;
