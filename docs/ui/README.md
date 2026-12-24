@@ -302,6 +302,8 @@ States the specs need that are not drawn, to be built from the drawn patterns:
 - A host name that does not resolve: a warning on the target's page.
 - The scan failure "Certificate not valid", like "Target unreachable".
 - Deleting a target that a queued or running scan uses: the dialog says that it cannot be deleted yet.
+- An admin saves a target with addresses waiting for approval: the Approve dialog of Private addresses opens after saving, with all of them. Cancel leaves them waiting.
+- A host that is this computer (`localhost`): "This computer" where the address would go.
 - The scope changed while someone was authorising it: the dialog shows the current scope and asks for the confirmation again.
 - The target in the lists of scans: its name under the mode.
 
