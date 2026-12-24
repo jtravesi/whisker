@@ -179,6 +179,8 @@ services:
       DOCKER_PROXY_TRIVY_DB_VOLUME: *trivy-db-volume
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      # The stack's networks and ports, for the scope-gateway.
+      - stack-info:/run/whisker-stack
     networks: [docker]
     healthcheck:
       test: ["CMD", "/usr/local/bin/dockerproxy", "healthcheck"]
@@ -203,10 +205,15 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - gateway-socket:/run/whisker-gateway
+      # Which networks and ports are whisker's own: docker-proxy writes it.
+      - stack-info:/run/whisker-stack:ro
     networks: [targets]
     depends_on:
       # Only so that the image, which migrate builds, exists.
       migrate: {condition: service_completed_successfully}
+      # Started, not healthy: the api waits for this service, and has to work
+      # without Docker too. Until the file above exists, no target is saved.
+      docker-proxy: {condition: service_started}
     healthcheck:
       test: ["CMD", "/usr/local/bin/scopegateway", "healthcheck"]
       interval: 10s
@@ -296,6 +303,7 @@ networks:
 volumes:
   pgdata:
   gateway-socket:
+  stack-info:
   trivy-db:
     name: *trivy-db-volume
   uploads:

@@ -61,6 +61,26 @@ describe("PrivateAddressesPage", () => {
     expect(screen.getByRole("link", { name: /Private addresses.*\(1 pending\)/ })).toBeTruthy();
   });
 
+  it("says which one is the computer where whisker runs", async () => {
+    const here = address({
+      host: "localhost",
+      port: 3000,
+      address: "127.0.0.1",
+      this_computer: true,
+    });
+    const { user } = setup({ pending: [here], approved: [] });
+    expect(await screen.findByText("This computer")).toBeTruthy();
+    expect(screen.queryByText("127.0.0.1")).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Approve this computer (localhost:3000)" }),
+    );
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Approve this computer (localhost:3000)?" }),
+    );
+    expect(dialog.getByText(/what listens on this port of it/)).toBeTruthy();
+    expect(dialog.queryByText(/later resolves/)).toBeNull();
+  });
+
   it("explains the empty lists and shows no count", async () => {
     setup({ pending: [], approved: [] });
     expect(await screen.findByText("No requests")).toBeTruthy();

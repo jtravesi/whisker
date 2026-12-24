@@ -1,7 +1,8 @@
 // Command dockerproxy is whisker's gate to the Docker daemon (SEC-12). It
 // runs in its own container with the Docker socket, on an internal network
 // that only the worker joins, and forwards the few Engine API calls the
-// job runner needs after checking them (internal/dockerproxy).
+// job runner needs after checking them (internal/dockerproxy). It also tells
+// the scope-gateway which networks and ports are whisker's (internal/stack).
 //
 // `dockerproxy healthcheck` pings the local proxy (container healthcheck).
 package main
@@ -19,6 +20,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/config"
 	"github.com/jtravesi/whisker/backend/internal/dockerproxy"
 	"github.com/jtravesi/whisker/backend/internal/logging"
+	"github.com/jtravesi/whisker/backend/internal/stack"
 )
 
 func main() {
@@ -39,6 +41,17 @@ func main() {
 		Images: cfg.Images, UploadsVolume: cfg.UploadsVolume, TrivyDBVolume: cfg.TrivyDBVolume,
 		MaxMemory: cfg.MaxMemory, MaxNanoCPUs: cfg.MaxNanoCPUs, MaxPids: cfg.MaxPids, MaxLogBytes: cfg.MaxLogBytes,
 	}, "http://docker", dockerproxy.UnixClient(cfg.Socket), logger)
+
+	// For the scope-gateway. Before listening, so that it is there once this
+	// service is healthy; if it fails, no target can be saved until it works.
+	self, err := os.Hostname()
+	if err == nil {
+		err = proxy.WriteStack(ctx, self, stack.File)
+	}
+	if err != nil {
+		logger.Error("the networks of the stack could not be written", "error", err)
+	}
+	go proxy.KeepStack(ctx, self, stack.File)
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,

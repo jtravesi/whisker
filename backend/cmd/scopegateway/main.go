@@ -21,6 +21,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/config"
 	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/logging"
+	"github.com/jtravesi/whisker/backend/internal/stack"
 )
 
 func main() {
@@ -55,7 +56,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	srv := &http.Server{
 		// The pure Go resolver, so that every name is resolved the same way.
-		Handler:           gateway.Handler((&net.Resolver{PreferGo: true}).LookupNetIP, gateway.OwnNetworks, logger),
+		Handler:           gateway.Handler((&net.Resolver{PreferGo: true}).LookupNetIP, gateway.StackOwn(stack.File), logger),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,

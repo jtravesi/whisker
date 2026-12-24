@@ -1,12 +1,18 @@
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 
 import { api } from "../api/client.ts";
 import { Button, Notice } from "../components/ui.tsx";
 import { canManage, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import { formatDateTime } from "../features/scans/format.ts";
-import { useAuthorisations, useRefreshTargets, useTarget } from "../features/targets/api.ts";
+import {
+  justSaved,
+  useAuthorisations,
+  useRefreshTargets,
+  useTarget,
+  useWaitingAddresses,
+} from "../features/targets/api.ts";
 import {
   changesText,
   hostText,
@@ -27,7 +33,11 @@ import {
   ScopeView,
   TargetActions,
 } from "../features/targets/parts.tsx";
-import { AuthoriseDialog, DeleteTargetDialog } from "../features/targets/TargetDialogs.tsx";
+import {
+  ApproveDialog,
+  AuthoriseDialog,
+  DeleteTargetDialog,
+} from "../features/targets/TargetDialogs.tsx";
 import s from "../features/targets/targets.module.css";
 
 /** A target with its scope and its authorisation (design: Targets, target page). */
@@ -36,6 +46,7 @@ export function TargetPage() {
   const { targetId = "" } = useParams();
   const target = useTarget(project.id, targetId);
   const navigate = useNavigate();
+  const location = useLocation();
   const [dialog, setDialog] = useState<"authorise" | "delete" | null>(null);
   const [recorded, setRecorded] = useState(false);
   const manager = canManage(project, me);
@@ -98,6 +109,7 @@ export function TargetPage() {
           {...(editable ? { onAuthorise: authorise } : {})}
         />
       </div>
+      {justSaved(location.state) && me.global_role === "admin" && <ApproveOnSave targetId={t.id} />}
       {dialog === "authorise" && (
         <AuthoriseDialog
           projectId={project.id}
@@ -123,6 +135,21 @@ export function TargetPage() {
 
 /** Says it of a host: "a.example:443 resolves to", "10.0.0.1:443 is". */
 const leadsTo = (h: HostState) => `${hostText(h)} ${isAddress(h.host) ? "is" : "resolves to"}`;
+
+/** Offers an admin who has just saved the target to approve what waits (SEC-02). */
+function ApproveOnSave({ targetId }: { targetId: string }) {
+  const navigate = useNavigate();
+  const waiting = useWaitingAddresses(targetId);
+  const [first, ...others] = waiting.data ?? [];
+  if (!first) return null;
+  return (
+    <ApproveDialog
+      addresses={[first, ...others]}
+      // Going back to this page or loading it again does not ask again.
+      onClose={() => void navigate(".", { replace: true, state: null })}
+    />
+  );
+}
 
 /** What was found about the hosts when the target was saved (SEC-02). */
 function HostNotices({
@@ -182,8 +209,13 @@ function HostNotices({
       ))}
       {pending.map((h) => (
         <Notice key={hostText(h)} tone="warning" icon="lock">
-          <strong>{leadsTo(h)} a private address.</strong> An admin of whisker must approve it
-          before any scan reaches it. Admins see the request in Users › Private addresses.
+          <strong>
+            {h.this_computer
+              ? `${hostText(h)} is the computer where whisker runs.`
+              : `${leadsTo(h)} a private address.`}
+          </strong>{" "}
+          An admin of whisker must approve it before any scan reaches it. Admins see the request in
+          Users › Private addresses.
         </Notice>
       ))}
       {denied.map((h) => (

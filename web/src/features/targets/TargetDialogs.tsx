@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useState, type FormEvent, type ReactNode } from "react";
 
 import { api } from "../../api/client.ts";
 import { Dialog } from "../../components/Dialog.tsx";
@@ -9,6 +9,8 @@ import p from "../projects/projects.module.css";
 import { formatDateTime } from "../scans/format.ts";
 import { getTarget, useRefreshTargets } from "./api.ts";
 import {
+  addressName,
+  addressText,
   fieldErrorText,
   scopeOf,
   targetErrorText,
@@ -29,6 +31,7 @@ function Buttons({
   icon,
   danger = false,
   disabled,
+  busy = false,
   onClose,
   onConfirm,
 }: {
@@ -36,13 +39,15 @@ function Buttons({
   icon?: IconName;
   danger?: boolean;
   disabled: boolean;
+  /** While it is being saved: closing would not stop it. */
+  busy?: boolean;
   onClose: () => void;
   /** Without it, the button submits the form it is in. */
   onConfirm?: () => void;
 }) {
   return (
     <div className={p.buttons}>
-      <Button variant="secondary" onClick={onClose}>
+      <Button variant="secondary" disabled={busy} onClick={onClose}>
         Cancel
       </Button>
       <Button
@@ -191,6 +196,7 @@ export function AuthoriseDialog({
           confirm="Record authorisation"
           icon="shield"
           disabled={!confirmed || busy}
+          busy={busy}
           onClose={onClose}
         />
       </form>
@@ -232,6 +238,7 @@ export function WidenDialog({
       <Buttons
         confirm="Save and end authorisation"
         disabled={busy}
+        busy={busy}
         onClose={onClose}
         onConfirm={onConfirm}
       />
@@ -263,6 +270,7 @@ export function DeleteTargetDialog({
         icon="trash"
         danger
         disabled={busy}
+        busy={busy}
         onClose={onClose}
         onConfirm={() =>
           void run(() =>
@@ -277,6 +285,112 @@ export function DeleteTargetDialog({
 }
 
 export type Decision = "approve" | "refuse" | "revoke";
+
+/**
+ * Approves private addresses, admins only (SEC-02): one from the list, or
+ * all that a target waits for when an admin saves it.
+ */
+export function ApproveDialog({
+  addresses,
+  onClose,
+}: {
+  addresses: [PrivateAddress, ...PrivateAddress[]];
+  onClose: () => void;
+}) {
+  const refresh = useRefreshTargets();
+  // What the person confirms: only what was approved leaves it.
+  const [left, setLeft] = useState(addresses);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [first, ...others] = left;
+  const many = others.length > 0;
+  const here = left.filter((a) => a.this_computer).length;
+  const askedBy = [
+    ...new Set(left.map((a) => `${a.requested_by.username} · ${formatDateTime(a.requested_at)}`)),
+  ];
+
+  async function approve() {
+    setBusy(true);
+    setError("");
+    const failed: PrivateAddress[] = [];
+    let why = "";
+    for (const a of left) {
+      try {
+        const { error: err, response } = await api.POST(
+          "/api/v1/private-addresses/{addressId}/approve",
+          { params: { path: { addressId: a.id } } },
+        );
+        if (response.ok) continue;
+        why = targetErrorText(err, NOT_SAVED);
+      } catch {
+        why = NOT_SAVED;
+      }
+      failed.push(a);
+    }
+    const [again, ...rest] = failed;
+    if (again) {
+      setLeft([again, ...rest]);
+      setError(why);
+    } else onClose();
+    await refresh();
+    setBusy(false);
+  }
+
+  return (
+    <Dialog
+      open
+      title={many ? `Approve ${left.length} private addresses?` : `Approve ${addressName(first)}?`}
+      width={500}
+      busy={busy}
+      onClose={onClose}
+    >
+      <ErrorNotice>{error}</ErrorNotice>
+      <div className={s.facts}>
+        {left.map((a) => (
+          <Fragment key={a.id}>
+            <Fact label="Address">
+              {a.this_computer ? addressText(a) : <span className={s.code}>{a.address}</span>}
+            </Fact>
+            <Fact label="Host">
+              <HostName of={a} />
+            </Fact>
+          </Fragment>
+        ))}
+        <Fact label="Project · target">
+          {first.project.name} · {first.target.name}
+        </Fact>
+        <Fact label="Asked by">
+          {askedBy.map((who) => (
+            <div key={who}>{who}</div>
+          ))}
+        </Fact>
+      </div>
+      {here < left.length && (
+        <p className={p.dialogText}>
+          {many
+            ? "Only these addresses are approved. If a"
+            : "Only this address is approved. If the"}{" "}
+          host later resolves to another private address, scans block it until that one is approved
+          too.
+        </p>
+      )}
+      {here > 0 && (
+        <p className={p.dialogText}>
+          This computer is the one where whisker runs. Scans of this target will reach what listens
+          on {here > 1 ? "these ports" : "this port"} of it.
+        </p>
+      )}
+      <Buttons
+        confirm={many ? "Approve addresses" : "Approve address"}
+        icon="check"
+        disabled={busy}
+        busy={busy}
+        onClose={onClose}
+        onConfirm={() => void approve()}
+      />
+    </Dialog>
+  );
+}
 
 /** Approve, refuse or revoke a private address, admins only (SEC-02). */
 export function DecisionDialog({
@@ -303,46 +417,27 @@ export function DecisionDialog({
     <Dialog open title={title} width={width} busy={busy} onClose={onClose}>
       <ErrorNotice>{error}</ErrorNotice>
       {body}
-      <Buttons {...buttons} disabled={busy} onClose={onClose} onConfirm={() => void run(call)} />
+      <Buttons
+        {...buttons}
+        disabled={busy}
+        busy={busy}
+        onClose={onClose}
+        onConfirm={() => void run(call)}
+      />
     </Dialog>
   );
 
   switch (decision) {
     case "approve":
-      return dialog(
-        `Approve ${a.address}?`,
-        500,
-        <>
-          <div className={s.facts}>
-            <Fact label="Address">
-              <span className={s.code}>{a.address}</span>
-            </Fact>
-            <Fact label="Host">
-              <HostName of={a} />
-            </Fact>
-            <Fact label="Project · target">
-              {a.project.name} · {a.target.name}
-            </Fact>
-            <Fact label="Asked by">
-              {a.requested_by.username} · {formatDateTime(a.requested_at)}
-            </Fact>
-          </div>
-          <p className={p.dialogText}>
-            Only this address is approved. If the host later resolves to another private address,
-            scans block it until that one is approved too.
-          </p>
-        </>,
-        { confirm: "Approve address", icon: "check" },
-        () => api.POST("/api/v1/private-addresses/{addressId}/approve", { params }),
-      );
+      return <ApproveDialog addresses={[a]} onClose={onClose} />;
     case "refuse":
       return dialog(
-        `Refuse ${a.address}?`,
+        `Refuse ${addressName(a)}?`,
         460,
         <>
           <p className={p.dialogText}>
-            Scans of {target} stay blocked for {a.address}. The people of the project see “Refused”
-            on the target.
+            Scans of {target} stay blocked for {addressName(a)}. The people of the project see
+            “Refused” on the target.
           </p>
           <label className={p.field}>
             Reason · optional, shown on the target
@@ -365,11 +460,11 @@ export function DecisionDialog({
       );
     case "revoke":
       return dialog(
-        `Revoke ${a.address}?`,
+        `Revoke ${addressName(a)}?`,
         460,
         <p className={p.dialogText}>
-          From now on scans cannot reach this address. Target {target} shows “Revoked”, and a
-          Manager can ask for it again.
+          From now on scans cannot reach {a.this_computer ? addressName(a) : "this address"}. Target{" "}
+          {target} shows “Revoked”, and a Manager can ask for it again.
         </p>,
         { confirm: "Revoke", icon: "ban", danger: true },
         () => api.POST("/api/v1/private-addresses/{addressId}/revoke", { params }),

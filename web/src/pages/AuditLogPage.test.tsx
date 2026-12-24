@@ -66,6 +66,13 @@ describe("audit labels", () => {
         project,
       }),
     ).toBe("Private address approved in acme-webshop: portal, 10.20.4.15 (portal.example:8080)");
+    expect(
+      actionLabel({
+        action: "private_address_requested",
+        details: { ...details, host: "localhost", port: 3000, address: "127.0.0.1" },
+        project,
+      }),
+    ).toBe("Private address requested in acme-webshop: portal, this computer (localhost:3000)");
   });
 
   it("labels triage events", () => {

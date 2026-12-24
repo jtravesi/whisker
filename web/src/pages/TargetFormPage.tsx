@@ -6,7 +6,7 @@ import { Icon } from "../components/icons.tsx";
 import { Button, cx, Field, Notice, ui } from "../components/ui.tsx";
 import { canManage, errorCode, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
-import { getTarget, useRefreshTargets, useTarget } from "../features/targets/api.ts";
+import { getTarget, SAVED, useRefreshTargets, useTarget } from "../features/targets/api.ts";
 import {
   changesText,
   fieldErrorText,
@@ -208,7 +208,7 @@ function TargetForm({
           });
       if (data) {
         await refresh();
-        if (shown.current) await navigate(`${list}/${data.id}`);
+        if (shown.current) await navigate(`${list}/${data.id}`, { state: SAVED });
         return;
       }
       setWidening(null);

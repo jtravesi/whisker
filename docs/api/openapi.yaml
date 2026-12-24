@@ -949,6 +949,12 @@ paths:
             minimum: 0
             maximum: 100000
             default: 0
+        - name: target_id
+          in: query
+          description: Only those of this target
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: A page of both lists, newest first, at most 200 of each
@@ -2370,12 +2376,17 @@ components:
     TargetHostState:
       type: object
       description: A host of the target, and what was found when the target was last saved
-      required: [host, port, status]
+      required: [host, port, this_computer, status]
       properties:
         host:
           type: string
         port:
           type: integer
+        this_computer:
+          type: boolean
+          description: >
+            `localhost`, `*.localhost`, `127.0.0.1` or `::1`: the computer where whisker runs,
+            not one of its containers. Always private.
         status:
           type: string
           enum: [unchecked, unresolved, public, private]
@@ -2449,7 +2460,7 @@ components:
 
     PrivateAddress:
       type: object
-      required: [id, project, target, host, port, address, status, requested_by, requested_at]
+      required: [id, project, target, host, port, address, this_computer, status, requested_by, requested_at]
       properties:
         id:
           type: string
@@ -2464,6 +2475,9 @@ components:
           type: integer
         address:
           type: string
+        this_computer:
+          type: boolean
+          description: The approval is for the computer where whisker runs, whatever its address is
         status:
           type: string
           enum: [pending, approved, refused, revoked]
@@ -2540,11 +2554,12 @@ components:
           description: Position in the list, from 0, for the fields that are lists
         reason:
           type: string
-          enum: [invalid, duplicate, out_of_range, out_of_scope, address_not_allowed]
+          enum: [invalid, duplicate, out_of_range, out_of_scope, address_not_allowed, whisker_itself]
           description: >
             `out_of_range`: too long, too many or outside the limits. `out_of_scope`: the
             start URL is not inside the target's own scope. `address_not_allowed`: the
-            host has an address that nobody can approve, such as a loopback one.
+            host has an address that nobody can approve, such as a cloud metadata one.
+            `whisker_itself`: this computer, and the port where whisker is published.
 
     TargetError:
       type: object

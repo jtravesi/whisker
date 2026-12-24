@@ -93,7 +93,12 @@ func cannedAddress(status targets.Approval) targets.PrivateAddress {
 	}
 }
 
-func (f *fakeTargets) PrivateAddresses(context.Context, auth.Principal, int32) (targets.PrivateAddresses, error) {
+func (f *fakeTargets) PrivateAddresses(_ context.Context, _ auth.Principal, target *uuid.UUID, _ int32) (targets.PrivateAddresses, error) {
+	if target != nil {
+		a := cannedAddress(targets.ApprovalPending)
+		a.TargetID, a.Host.Name, a.Address = *target, "localhost", scope.ThisComputerAddress
+		return targets.PrivateAddresses{Pending: []targets.PrivateAddress{a}, PendingTotal: 1}, f.err
+	}
 	return targets.PrivateAddresses{Pending: []targets.PrivateAddress{cannedAddress(targets.ApprovalPending)}, PendingTotal: 1}, f.err
 }
 
@@ -114,10 +119,12 @@ func (f *fakeTargets) Revoke(context.Context, auth.Principal, uuid.UUID, auth.Re
 // Only admins read and decide about private addresses (SEC-02).
 func TestPrivateAddressesAreForAdmins(t *testing.T) {
 	w := newProjectWorld(t)
-	id := "/api/v1/private-addresses/" + uuid.NewString()
+	id, target := "/api/v1/private-addresses/"+uuid.NewString(), uuid.NewString()
 	for _, c := range []struct{ method, path, body, want string }{
 		{http.MethodGet, "/api/v1/private-addresses", "", `"address":"10.20.4.15"`},
 		{http.MethodGet, "/api/v1/private-addresses?offset=200", "", `"pending_total":1`},
+		{http.MethodGet, "/api/v1/private-addresses?target_id=" + target, "", `"this_computer":true`},
+		{http.MethodGet, "/api/v1/private-addresses?target_id=" + target, "", `"target":{"id":"` + target},
 		{http.MethodPost, id + "/approve", "", `"status":"approved"`},
 		{http.MethodPost, id + "/refuse", `{"reason":"Production"}`, `"refusal_reason":"Production"`},
 		{http.MethodPost, id + "/refuse", `{}`, `"status":"refused"`},
@@ -149,7 +156,7 @@ func TestTargetHostStates(t *testing.T) {
 	tg.Checks = []targets.HostCheck{{Status: targets.HostPrivate, Approval: targets.ApprovalRefused, Reason: "Production"}}
 	w.fg.target = &tg
 	rec := serve(w.h, http.MethodGet, "/api/v1/projects/"+w.project.String()+"/targets/"+tg.ID.String(), "", w.as("manager")...)
-	if !strings.Contains(rec.Body.String(), `"hosts":[{"approval":"refused","host":"staging.example.com","port":443,"refusal_reason":"Production","status":"private"}]`) {
+	if !strings.Contains(rec.Body.String(), `"hosts":[{"approval":"refused","host":"staging.example.com","port":443,"refusal_reason":"Production","status":"private","this_computer":false}]`) {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }

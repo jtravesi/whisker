@@ -6,7 +6,7 @@ export const TARGET_ID = "7a1c2b1e-0000-4000-8000-0000000000b1";
 export const jane = { id: "6f1c2b1e-0000-4000-8000-000000000201", username: "jdoe" };
 
 export function host(name: string, port = 443, extra: Partial<HostState> = {}): HostState {
-  return { host: name, port, status: "public", ...extra };
+  return { host: name, port, status: "public", this_computer: false, ...extra };
 }
 
 export function privateHost(approval: NonNullable<HostState["approval"]>, refusal_reason = "") {
@@ -61,6 +61,7 @@ export function address(overrides: Partial<PrivateAddress> = {}): PrivateAddress
     host: "portal.internal.example.com",
     port: 8080,
     address: "10.20.4.15",
+    this_computer: false,
     status: "pending",
     requested_by: jane,
     requested_at: "2026-12-04T09:12:00Z",

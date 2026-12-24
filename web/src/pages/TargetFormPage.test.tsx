@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setSession } from "../api/client.ts";
 import type { Project } from "../features/projects/format.ts";
 import type { Target } from "../features/targets/format.ts";
-import { fakeApi } from "../test/fakeApi.ts";
+import { adminUser, fakeApi } from "../test/fakeApi.ts";
 import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
-import { authorisation, target, TARGET_ID } from "../test/targets.ts";
+import { address, authorisation, privateHost, target, TARGET_ID } from "../test/targets.ts";
 
 stubDialogs();
 
@@ -264,5 +264,118 @@ describe("Edit target", () => {
     expect(name().value).toBe("mine");
     await user.click(load);
     await waitFor(() => expect(name().value).toBe("renamed"));
+  });
+});
+
+describe("Approving on save", () => {
+  const LIST = "/api/v1/private-addresses";
+  const saved = target({ hosts: [privateHost("pending")] });
+  const portal = address();
+  const here = address({
+    id: "d2",
+    host: "localhost",
+    port: 3000,
+    address: "127.0.0.1",
+    requested_by: { id: "u2", username: "mlopez" },
+    this_computer: true,
+  });
+
+  function saveAs(me: typeof adminUser, extra: Parameters<typeof fakeApi>[0] = {}) {
+    let pending = [portal, here];
+    const approve = (id: string) => () => {
+      pending = pending.filter((a) => a.id !== id);
+      return { status: 200, body: portal };
+    };
+    return setup(
+      `${TARGET_ID}/edit`,
+      {
+        "GET /api/v1/auth/me": () => ({ status: 200, body: me }),
+        [`GET ${LIST}`]: () => ({
+          status: 200,
+          body: { pending, pending_total: pending.length, approved: [], approved_total: 0 },
+        }),
+        [`PUT ${one}`]: () => ({ status: 200, body: saved }),
+        [`POST ${LIST}/${portal.id}/approve`]: approve(portal.id),
+        [`POST ${LIST}/${here.id}/approve`]: approve(here.id),
+        ...extra,
+      },
+      saved,
+    );
+  }
+  const approvals = (api: ReturnType<typeof fakeApi>) =>
+    api.calls.filter((c) => c.method === "POST").map((c) => c.path);
+
+  it("offers an admin all that waits in this target", async () => {
+    const { api, router, user } = saveAs(adminUser);
+    await user.click(await screen.findByRole("button", { name: "Save target" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Approve 2 private addresses?" }),
+    );
+    for (const text of ["10.20.4.15", "This computer", /^jdoe · /, /^mlopez · /])
+      expect(dialog.getByText(text)).toBeTruthy();
+    expect(
+      api.calls.some((c) => c.path === LIST && c.search.includes(`target_id=${TARGET_ID}`)),
+    ).toBe(true);
+    await user.click(dialog.getByRole("button", { name: "Approve addresses" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(approvals(api)).toEqual([`${LIST}/${portal.id}/approve`, `${LIST}/${here.id}/approve`]);
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("leaves them waiting when the admin cancels", async () => {
+    const { api, router, user } = saveAs(adminUser);
+    await user.click(await screen.findByRole("button", { name: "Save target" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(approvals(api)).toEqual([]);
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("keeps the one that could not be approved", async () => {
+    const { api, user } = saveAs(adminUser, {
+      [`POST ${LIST}/${portal.id}/approve`]: () => ({ status: 500, body: { error: "internal" } }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Save target" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Approve addresses" }),
+    );
+    const dialog = within(await screen.findByRole("dialog", { name: "Approve 10.20.4.15?" }));
+    expect(dialog.getByText(/could not be saved/)).toBeTruthy();
+    expect(dialog.queryByText("This computer")).toBeNull();
+    expect(approvals(api)).toHaveLength(2);
+  });
+
+  it("cannot be cancelled while it approves", async () => {
+    let answer: (r: { status: number; body: unknown }) => void = () => undefined;
+    const { api, user } = saveAs(adminUser, {
+      [`POST ${LIST}/${portal.id}/approve`]: () => new Promise((resolve) => (answer = resolve)),
+    });
+    await user.click(await screen.findByRole("button", { name: "Save target" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Approve addresses" }));
+    expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled).toBe(true);
+    answer({ status: 200, body: portal });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(approvals(api)).toHaveLength(2);
+  });
+
+  it("offers nothing to a Manager", async () => {
+    const { api, router, user } = saveAs(regularUser);
+    await user.click(await screen.findByRole("button", { name: "Save target" }));
+    await waitFor(() => expect(router.state.location.pathname).not.toContain("edit"));
+    expect(await screen.findByText(/An admin of whisker must approve it/)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.calls.some((c) => c.path === LIST)).toBe(false);
+  });
+
+  it("says that a port of this computer is whisker itself", async () => {
+    const { user } = saveAs(adminUser, {
+      [`PUT ${one}`]: () =>
+        invalid("invalid_target", [{ field: "hosts", index: 0, reason: "whisker_itself" }]),
+    });
+    await user.click(await screen.findByRole("button", { name: "Save target" }));
+    expect(await screen.findByText(/is whisker itself, which can never be scanned/)).toBeTruthy();
   });
 });

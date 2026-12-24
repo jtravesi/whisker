@@ -75,6 +75,8 @@ const (
 	ReasonOutOfScope Reason = "out_of_scope"
 	// ReasonAddress: the host has an address nobody can approve.
 	ReasonAddress Reason = "address_not_allowed"
+	// ReasonWhisker: this computer, and a port where whisker is published.
+	ReasonWhisker Reason = "whisker_itself"
 )
 
 // FieldError is one thing wrong with what the person wrote.

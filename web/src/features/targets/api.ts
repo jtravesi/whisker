@@ -5,9 +5,15 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 
 import { api } from "../../api/client.ts";
 import type { components } from "../../api/schema.gen.ts";
-import type { Authorisation, Target } from "./format.ts";
+import type { Authorisation, PrivateAddress, Target } from "./format.ts";
 
 export type PrivateAddressList = components["schemas"]["PrivateAddressList"];
+
+/** The state of the navigation from the form to the target it saved. */
+export const SAVED = { saved: true };
+
+export const justSaved = (state: unknown) =>
+  typeof state === "object" && state !== null && "saved" in state;
 
 const TARGETS_KEY = ["targets"] as const;
 const ADDRESSES_KEY = ["private-addresses"] as const;
@@ -79,6 +85,22 @@ export function usePrivateAddresses(page = 0, enabled = true) {
     },
     enabled,
     placeholderData: keepPreviousData,
+  });
+}
+
+/** The addresses of a target that wait for an admin, admins only. */
+export function useWaitingAddresses(targetId: string) {
+  return useQuery({
+    queryKey: [...ADDRESSES_KEY, "target", targetId],
+    queryFn: async (): Promise<PrivateAddress[]> => {
+      const { data, response } = await api.GET("/api/v1/private-addresses", {
+        params: { query: { target_id: targetId } },
+      });
+      if (!data) throw new Error(`GET /private-addresses failed: ${response.status}`);
+      return data.pending;
+    },
+    // Never those of an earlier visit: the dialog would leave the new ones out.
+    gcTime: 0,
   });
 }
 

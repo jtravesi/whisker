@@ -110,6 +110,7 @@ ORDER BY target_id, host, port, address;
 
 -- The two lists of the admins' screen, newest first. Requests of archived
 -- projects are left out: nothing can be decided about them.
+-- Of one target, or of all of them when target_id is null.
 -- name: ListPrivateAddresses :many
 SELECT sqlc.embed(a), t.name AS target_name, p.id AS project_id, p.name AS project_name,
        r.username AS requested_by_username, d.username AS decided_by_username
@@ -119,6 +120,7 @@ JOIN projects p ON p.id = t.project_id
 JOIN users r ON r.id = a.requested_by
 LEFT JOIN users d ON d.id = a.decided_by
 WHERE a.status = @status AND (a.status <> 'pending' OR p.archived_at IS NULL)
+  AND (sqlc.narg(target_id)::uuid IS NULL OR a.target_id = sqlc.narg(target_id)::uuid)
 ORDER BY coalesce(a.decided_at, a.requested_at) DESC, a.id
 LIMIT @lim OFFSET @off;
 
@@ -128,7 +130,8 @@ SELECT count(*) FILTER (WHERE a.status = 'pending' AND p.archived_at IS NULL) AS
 FROM target_addresses a
 JOIN targets t ON t.id = a.target_id
 JOIN projects p ON p.id = t.project_id
-WHERE a.status IN ('pending', 'approved');
+WHERE a.status IN ('pending', 'approved')
+  AND (sqlc.narg(target_id)::uuid IS NULL OR a.target_id = sqlc.narg(target_id)::uuid);
 
 -- name: GetPrivateAddress :one
 SELECT sqlc.embed(a), t.name AS target_name, p.id AS project_id, p.name AS project_name,

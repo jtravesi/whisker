@@ -26,7 +26,7 @@ type TargetService interface {
 	Authorisations(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) ([]targets.Authorisation, error)
 	RequestAddresses(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, meta auth.RequestMeta) (targets.Target, error)
 	// For admins only.
-	PrivateAddresses(ctx context.Context, p auth.Principal, offset int32) (targets.PrivateAddresses, error)
+	PrivateAddresses(ctx context.Context, p auth.Principal, target *uuid.UUID, offset int32) (targets.PrivateAddresses, error)
 	Approve(ctx context.Context, p auth.Principal, id uuid.UUID, meta auth.RequestMeta) (targets.PrivateAddress, error)
 	Refuse(ctx context.Context, p auth.Principal, id uuid.UUID, reason string, meta auth.RequestMeta) (targets.PrivateAddress, error)
 	Revoke(ctx context.Context, p auth.Principal, id uuid.UUID, meta auth.RequestMeta) (targets.PrivateAddress, error)
@@ -169,7 +169,7 @@ func toTargetAuthorisation(a targets.Authorisation) TargetAuthorisation {
 func toHostStates(t targets.Target) []TargetHostState {
 	out := make([]TargetHostState, 0, len(t.Scope.Hosts))
 	for i, h := range t.Scope.Hosts {
-		st := TargetHostState{Host: h.Name, Port: h.Port, Status: Unchecked}
+		st := TargetHostState{Host: h.Name, Port: h.Port, ThisComputer: scope.ThisComputer(h.Name), Status: Unchecked}
 		if i < len(t.Checks) {
 			c := t.Checks[i]
 			st.Status = TargetHostStateStatus(c.Status)
@@ -373,7 +373,7 @@ func (s *Server) RequestTargetAddresses(ctx context.Context, req RequestTargetAd
 func toPrivateAddress(a targets.PrivateAddress) PrivateAddress {
 	out := PrivateAddress{
 		Id: a.ID, Project: ProjectRef{Id: a.ProjectID, Name: a.ProjectName}, Target: TargetRef{Id: a.TargetID, Name: a.TargetName},
-		Host: a.Host.Name, Port: a.Host.Port, Address: a.Address.String(), Status: PrivateAddressStatus(a.Status),
+		Host: a.Host.Name, Port: a.Host.Port, Address: a.Address.String(), ThisComputer: a.ThisComputer(), Status: PrivateAddressStatus(a.Status),
 		RequestedBy: UserRef{Id: a.RequestedBy.ID, Username: a.RequestedBy.Username}, RequestedAt: a.RequestedAt, DecidedAt: a.DecidedAt,
 	}
 	if a.DecidedBy != nil {
@@ -395,7 +395,7 @@ func (s *Server) ListPrivateAddresses(ctx context.Context, req ListPrivateAddres
 	if o := req.Params.Offset; o != nil {
 		offset = int32(*o) //nolint:gosec // bounded by the spec (100000)
 	}
-	l, err := s.targets.PrivateAddresses(ctx, p, offset)
+	l, err := s.targets.PrivateAddresses(ctx, p, req.Params.TargetId, offset)
 	if r, ok := targetError(err); ok {
 		return r, nil
 	}

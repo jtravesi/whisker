@@ -315,6 +315,8 @@ Built in the targets part of 0.3, from the drawn patterns:
 - Someone else changed the target while it was being edited: a notice above Save keeps what was written and offers the current version.
 - With more than 200 private addresses, each list gets the pager of the other lists.
 - People are shown by their username, which is what the API gives.
+- This computer (`localhost`): "This computer" as the address, and "is the computer where whisker runs" in the target's notice. Its port where whisker is published is refused next to the host.
+- An admin saves a target with addresses waiting: the Approve dialog opens on the target's page. With several, it lists each address and its host, and approves them all. If one fails, it stays open with that one.
 
 The user in the sidebar is always an admin in these boards; the role that matters is the one in the project header. The light sources use the off-palette values of iteration 1b; the existing tokens are kept.
 

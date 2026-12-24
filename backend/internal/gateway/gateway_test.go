@@ -12,7 +12,16 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/jtravesi/whisker/backend/internal/stack"
 )
+
+func fakeOwn(ss ...string) func() (Own, error) {
+	return func() (Own, error) {
+		networks, err := fakeNetworks(ss...)()
+		return Own{Networks: networks, Ports: []uint16{8080}}, err
+	}
+}
 
 func fakeNetworks(ss ...string) func() ([]netip.Prefix, error) {
 	return func() ([]netip.Prefix, error) {
@@ -25,14 +34,14 @@ func fakeNetworks(ss ...string) func() ([]netip.Prefix, error) {
 }
 
 // serve runs a gateway on a socket and returns a client of it.
-func serve(t *testing.T, lookup Lookup, networks func() ([]netip.Prefix, error)) (*Client, string) {
+func serve(t *testing.T, lookup Lookup, own func() (Own, error)) (*Client, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "s.sock")
 	l, err := Listen(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: Handler(lookup, networks, slog.New(slog.DiscardHandler)), ReadHeaderTimeout: time.Second}
+	srv := &http.Server{Handler: Handler(lookup, own, slog.New(slog.DiscardHandler)), ReadHeaderTimeout: time.Second}
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	c := NewClient(path)
@@ -58,7 +67,7 @@ func TestResolve(t *testing.T) {
 			return make([]netip.Addr, maxAddresses+1), nil
 		}
 		return nil, &net.DNSError{IsNotFound: true}
-	}, fakeNetworks("172.20.0.0/16"))
+	}, fakeOwn("172.20.0.0/16"))
 	if err := c.Health(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +93,8 @@ func TestResolve(t *testing.T) {
 	if len(asked) != 8 {
 		t.Errorf("%d lookups, want 8: addresses and localhost need none", len(asked))
 	}
-	if len(ans.Networks) != 2 {
-		t.Errorf("networks = %v, want the gateway's and the client's", ans.Networks)
+	if len(ans.Networks) != 2 || !slices.Equal(ans.Ports, []uint16{8080}) {
+		t.Errorf("networks = %v, ports = %v, want the gateway's and the client's", ans.Networks, ans.Ports)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("socket mode = %v, %v", info.Mode(), err)
@@ -101,7 +110,7 @@ func TestResolveUnavailable(t *testing.T) {
 		t.Errorf("no gateway: %v", err)
 	}
 	// Not knowing its own networks, the gateway refuses to answer.
-	c, _ = serve(t, nil, func() ([]netip.Prefix, error) { return nil, errors.New("no interfaces") })
+	c, _ = serve(t, nil, func() (Own, error) { return Own{}, errors.New("no networks") })
 	if _, err := c.Resolve(t.Context(), []string{"192.0.2.1"}); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("no networks: %v", err)
 	}
@@ -116,7 +125,7 @@ func TestResolveFailedLookup(t *testing.T) {
 				return nil, &net.DNSError{Err: "server misbehaving", IsTemporary: true}
 			}
 			return []netip.Addr{netip.MustParseAddr("1.1.1.1")}, nil
-		}, fakeNetworks())
+		}, fakeOwn())
 		if ans, err := c.Resolve(t.Context(), []string{"a.example", "192.0.2.1"}); !errors.Is(err, ErrUnavailable) {
 			t.Errorf("%s failed: %v, %v", broken, ans, err)
 		}
@@ -133,6 +142,23 @@ func TestListenReplacesTheSocketLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = l.Close()
+}
+
+// Its own networks, and those of the rest of the stack. Without the file of
+// docker-proxy there is no answer.
+func TestStackOwn(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "stack.json")
+	if own, err := StackOwn(file)(); err == nil {
+		t.Errorf("without the file: %+v", own)
+	}
+	info := stack.Info{Networks: []netip.Prefix{netip.MustParsePrefix("172.30.0.0/16")}, Ports: []uint16{8090}, WrittenAt: time.Now()}
+	if err := stack.Write(file, info); err != nil {
+		t.Fatal(err)
+	}
+	own, err := StackOwn(file)()
+	if err != nil || !slices.Equal(own.Ports, info.Ports) || !slices.Contains(own.Networks, info.Networks[0]) || len(own.Networks) < 2 {
+		t.Errorf("own = %+v, %v", own, err)
+	}
 }
 
 func TestOwnNetworks(t *testing.T) {
