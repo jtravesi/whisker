@@ -8,7 +8,7 @@ Baseline: **OWASP ASVS 5.0 level 2**. Requirement IDs (`SEC-xx`) are referenced 
 | ID | Requirement |
 |---|---|
 | SEC-01 | Every DAST scan runs against the explicit scope of its target (hosts, ports, paths). Requests outside scope are blocked by the scope-gateway and logged |
-| SEC-02 | Private addresses are blocked unless an admin approves each one for its target. Loopback, link-local, cloud metadata and whisker's own addresses are always blocked. Addresses are checked on every connection |
+| SEC-02 | Private addresses are blocked unless an admin approves each one for its target. Loopback, link-local, cloud metadata and whisker's own addresses are always blocked. `localhost`, `127.0.0.1` and `::1`, written as such, mean the computer where whisker runs, never a container of whisker, and need the same approval. Addresses are checked on every connection |
 | SEC-03 | An authorisation acknowledgement (who, when, scope) is recorded before the first dynamic scan of a target, and again after its scope is widened |
 | SEC-04 | Targeted tools run with allow-listed options only (e.g. no `--os-shell` or bulk `--dump` in sqlmap). No denial of service, no destructive payloads |
 | SEC-05 | Automated tests never target anything outside the local vulnerable apps in `tests/targets/` |

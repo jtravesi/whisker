@@ -152,10 +152,19 @@ An open source **aggregator of security tools** for web applications. It runs SA
 **Private addresses (SEC-02)**
 - A host is private when it is, or its name resolves to, an address that is not public: private and shared ranges, and IPv6 unique local addresses. If it has several addresses, all count.
 - Saving a target with a private host asks the admins to approve it. Only an admin can approve or refuse it. An approval is for one host and port with one address, in one target: another target, another port, or the same name with another private address, needs its own. A refusal can carry a reason of up to 200 characters, shown on the target.
-- Loopback, link-local, multicast, reserved and unspecified addresses, cloud metadata services and whisker's own networks can never be approved, however the address is written (for example, IPv4 inside IPv6). A target with one is refused.
+- Loopback, link-local, multicast, reserved and unspecified addresses, cloud metadata services and whisker's own networks can never be approved, however the address is written (for example, IPv4 inside IPv6). A target with one is refused. The only exception is this computer, below.
 - A host that does not resolve can be saved, with a warning. If whisker cannot look up names, nothing is saved and the person can try again. Every host is checked again when a scan starts and on every connection (F-007).
 - A Manager sees that a host is private and whether it is approved. Only admins see the address a name resolves to, so targets cannot be used to map the internal network.
 - Admins see the pending and approved addresses of all projects on one screen. They can revoke an approval, which cancels the queued and running scans of that target. After a refusal or a revocation, a Manager can ask again.
+- When an admin saves a target and some of its addresses are waiting for approval, whisker shows them and offers to approve them there, after a confirmation. If the admin does not confirm, they stay waiting. The audit log records the request and the approval as usual.
+
+**This computer: `localhost` (SEC-02)**
+- `localhost`, names ending in `.localhost`, `127.0.0.1` and `::1`, written as such, mean the computer where whisker runs, never whisker's own containers. The screens call it "this computer".
+- It is private: an admin approves it like any other private address, for one host and port in one target. The approval is for this computer, whatever its address is.
+- The port where whisker itself is published on this computer can never be approved. A target with it is refused.
+- Any other name that resolves to a loopback address, and any other loopback address, is still refused.
+- Scans connect to the address that Docker gives to the computer, and the application receives the host as it was written.
+- An application that only listens on `127.0.0.1` may not be reachable from containers. If a scan cannot connect to this computer, the error says so, and that the application must listen on other addresses too.
 
 **Audit log (SEC-60, SEC-61)**
 - Audited events: target added, edited (names of the changed fields) and deleted; authorisation recorded, and ended by a wider scope; private address requested, approved, refused and revoked.
