@@ -35,7 +35,7 @@ WITH visible AS (
           SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
       AND (p.id = $3::uuid OR ($3::uuid IS NULL AND p.archived_at IS NULL))
 ), scored AS MATERIALIZED (
-    SELECT v.status, v.tool, f.owasp, v.status IN ('open', 'confirmed') AS is_open,
+    SELECT v.status, v.tool, v.category, f.owasp, v.status IN ('open', 'confirmed') AS is_open,
         COALESCE(a.score, CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_score ELSE v.cvss40_score END) AS score
     FROM visible p
     JOIN vulnerabilities v ON v.project_id = p.id
@@ -46,6 +46,8 @@ WITH visible AS (
     UNION ALL
     SELECT 'severity', CASE WHEN score >= 9.0 THEN 'critical' WHEN score >= 7.0 THEN 'high' WHEN score >= 4.0 THEN 'medium'
         WHEN score > 0 THEN 'low' ELSE 'none' END FROM scored WHERE is_open
+    UNION ALL
+    SELECT 'mode', CASE WHEN category = 'dast' THEN 'black_box' ELSE 'sast' END FROM scored WHERE is_open
     UNION ALL
     SELECT 'tool', tool FROM scored WHERE is_open
     UNION ALL
@@ -205,7 +207,7 @@ func (q *Queries) FixVulnerabilities(ctx context.Context, arg FixVulnerabilities
 
 const getVulnerability = `-- name: GetVulnerability :one
 SELECT v.id, v.status, v.created_at, v.texts_version, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
-    v.fingerprint, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint
+    v.fingerprint, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint, f.http_method, f.url, f.param
 FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN $1::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
 JOIN scans a ON a.id = v.first_scan_id
@@ -277,6 +279,9 @@ func (q *Queries) GetVulnerability(ctx context.Context, arg GetVulnerabilityPara
 		&i.Finding.Ecosystem,
 		&i.Finding.SecretType,
 		&i.Finding.Fingerprint,
+		&i.Finding.HttpMethod,
+		&i.Finding.Url,
+		&i.Finding.Param,
 	)
 	return i, err
 }
@@ -337,9 +342,59 @@ func (q *Queries) ListLastFindings(ctx context.Context, ids []uuid.UUID) ([]List
 	return items, nil
 }
 
+const listMissingTargetVulnerabilities = `-- name: ListMissingTargetVulnerabilities :many
+SELECT v.id, f.rule_id, e.urls
+FROM vulnerabilities v
+JOIN findings f ON f.id = v.cvss40_finding_id
+JOIN finding_evidence e ON e.finding_id = f.id
+WHERE v.project_id = $1 AND v.tool = $2 AND v.target_id = $3::uuid
+  AND v.status IN ('open', 'confirmed') AND v.last_scan_id <> $4
+ORDER BY v.id
+`
+
+type ListMissingTargetVulnerabilitiesParams struct {
+	ProjectID uuid.UUID
+	Tool      string
+	TargetID  uuid.UUID
+	ScanID    uuid.UUID
+}
+
+type ListMissingTargetVulnerabilitiesRow struct {
+	ID     uuid.UUID
+	RuleID string
+	Urls   []string
+}
+
+// The same for the target of a scan, with the rule and the affected URLs of
+// the last time each one was found.
+func (q *Queries) ListMissingTargetVulnerabilities(ctx context.Context, arg ListMissingTargetVulnerabilitiesParams) ([]ListMissingTargetVulnerabilitiesRow, error) {
+	rows, err := q.db.Query(ctx, listMissingTargetVulnerabilities,
+		arg.ProjectID,
+		arg.Tool,
+		arg.TargetID,
+		arg.ScanID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMissingTargetVulnerabilitiesRow
+	for rows.Next() {
+		var i ListMissingTargetVulnerabilitiesRow
+		if err := rows.Scan(&i.ID, &i.RuleID, &i.Urls); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMissingVulnerabilities = `-- name: ListMissingVulnerabilities :many
-SELECT id, file_path FROM vulnerabilities
-WHERE project_id = $1 AND tool = $2 AND status IN ('open', 'confirmed') AND last_scan_id <> $3
+SELECT id, file_path::text AS file_path FROM vulnerabilities
+WHERE project_id = $1 AND tool = $2 AND target_id IS NULL AND status IN ('open', 'confirmed') AND last_scan_id <> $3
 `
 
 type ListMissingVulnerabilitiesParams struct {
@@ -376,7 +431,7 @@ func (q *Queries) ListMissingVulnerabilities(ctx context.Context, arg ListMissin
 }
 
 const listOccurrences = `-- name: ListOccurrences :many
-SELECT s.number AS scan_number, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint
+SELECT s.number AS scan_number, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint, f.http_method, f.url, f.param
 FROM (
     SELECT DISTINCT ON (x.scan_id) x.id FROM findings x
     WHERE x.project_id = $1 AND x.fingerprint = $2
@@ -444,6 +499,9 @@ func (q *Queries) ListOccurrences(ctx context.Context, arg ListOccurrencesParams
 			&i.Finding.Ecosystem,
 			&i.Finding.SecretType,
 			&i.Finding.Fingerprint,
+			&i.Finding.HttpMethod,
+			&i.Finding.Url,
+			&i.Finding.Param,
 		); err != nil {
 			return nil, err
 		}
@@ -457,7 +515,7 @@ func (q *Queries) ListOccurrences(ctx context.Context, arg ListOccurrencesParams
 
 const listVulnerabilities = `-- name: ListVulnerabilities :many
 SELECT v.id, v.status, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
-    v.project_id, p.name AS project_name, p.cvss_version, t.body AS edited_title, d.body AS edited_description, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint
+    v.project_id, p.name AS project_name, p.cvss_version, t.body AS edited_title, d.body AS edited_description, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint, f.http_method, f.url, f.param
 FROM vulnerabilities v
 LEFT JOIN vulnerability_texts t ON t.vulnerability_id = v.id AND t.field = 'title'
 LEFT JOIN vulnerability_texts d ON d.vulnerability_id = v.id AND d.field = 'description'
@@ -539,6 +597,9 @@ func (q *Queries) ListVulnerabilities(ctx context.Context, ids []uuid.UUID) ([]L
 			&i.Finding.Ecosystem,
 			&i.Finding.SecretType,
 			&i.Finding.Fingerprint,
+			&i.Finding.HttpMethod,
+			&i.Finding.Url,
+			&i.Finding.Param,
 		); err != nil {
 			return nil, err
 		}
@@ -591,18 +652,21 @@ func (q *Queries) ListVulnerabilityCWEs(ctx context.Context, arg ListVulnerabili
 }
 
 const lockToolVulnerabilities = `-- name: LockToolVulnerabilities :exec
-SELECT id FROM vulnerabilities WHERE project_id = $1 AND tool = $2 ORDER BY id FOR UPDATE
+SELECT id FROM vulnerabilities
+WHERE project_id = $1 AND tool = $2 AND target_id IS NOT DISTINCT FROM $3::uuid
+ORDER BY id FOR UPDATE
 `
 
 type LockToolVulnerabilitiesParams struct {
 	ProjectID uuid.UUID
 	Tool      string
+	TargetID  *uuid.UUID
 }
 
 // Holds the tool's vulnerabilities until the end of the transaction, so that
 // triage (F-012) waits and the next statements see what it saved.
 func (q *Queries) LockToolVulnerabilities(ctx context.Context, arg LockToolVulnerabilitiesParams) error {
-	_, err := q.db.Exec(ctx, lockToolVulnerabilities, arg.ProjectID, arg.Tool)
+	_, err := q.db.Exec(ctx, lockToolVulnerabilities, arg.ProjectID, arg.Tool, arg.TargetID)
 	return err
 }
 
@@ -611,13 +675,15 @@ const newerScanDone = `-- name: NewerScanDone :one
 SELECT EXISTS (
     SELECT 1 FROM scans n
     JOIN scan_jobs j ON j.scan_id = n.id
-    WHERE n.project_id = $1 AND j.tool = $2 AND j.status = 'done'
-      AND n.number > (SELECT s.number FROM scans s WHERE s.id = $3)
+    WHERE n.project_id = $1 AND n.target_id IS NOT DISTINCT FROM $2::uuid
+      AND j.tool = $3 AND (j.status = 'done' OR j.partial)
+      AND n.number > (SELECT s.number FROM scans s WHERE s.id = $4)
 )::bool
 `
 
 type NewerScanDoneParams struct {
 	ProjectID uuid.UUID
+	TargetID  *uuid.UUID
 	Tool      string
 	ScanID    uuid.UUID
 }
@@ -625,10 +691,17 @@ type NewerScanDoneParams struct {
 // F-011: grouping a finished job's findings into the project's
 // vulnerabilities, in its outcome's transaction. A tool's jobs in one
 // project run in scan order (FindScanJob), so a job is always newer than
-// what its tool's vulnerabilities already hold.
-// Whether the tool already finished in a newer scan of the project.
+// what its tool's vulnerabilities already hold. For scans of targets, all
+// that is said about the project is about the target: target_id is null for
+// the others.
+// Whether the tool already gave results in a newer scan of the project.
 func (q *Queries) NewerScanDone(ctx context.Context, arg NewerScanDoneParams) (bool, error) {
-	row := q.db.QueryRow(ctx, newerScanDone, arg.ProjectID, arg.Tool, arg.ScanID)
+	row := q.db.QueryRow(ctx, newerScanDone,
+		arg.ProjectID,
+		arg.TargetID,
+		arg.Tool,
+		arg.ScanID,
+	)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -637,22 +710,23 @@ func (q *Queries) NewerScanDone(ctx context.Context, arg NewerScanDoneParams) (b
 const newestComparableScans = `-- name: NewestComparableScans :many
 
 SELECT s.id FROM (
-    SELECT DISTINCT ON (n.project_id) n.id, n.project_id, n.number FROM scans n
+    SELECT DISTINCT ON (n.project_id, n.target_id) n.id, n.project_id, n.target_id, n.number FROM scans n
     WHERE n.status IN ('done', 'failed', 'cancelled')
       AND ($1::uuid[] IS NULL OR n.project_id = ANY($1::uuid[]))
-    ORDER BY n.project_id, n.number DESC
+    ORDER BY n.project_id, n.target_id, n.number DESC
 ) s
 WHERE EXISTS (SELECT 1 FROM scans o JOIN scan_jobs j ON j.scan_id = o.id
-              WHERE o.project_id = s.project_id AND o.number < s.number AND j.status = 'done')
+              WHERE o.project_id = s.project_id AND o.target_id IS NOT DISTINCT FROM s.target_id
+                AND o.number < s.number AND (j.status = 'done' OR j.partial))
 `
 
 // Reads for the API (F-011). Each vulnerability comes with its lead: the
 // finding of its last scan with the highest original score in the displayed
 // CVSS version.
-// The scan of each project whose new vulnerabilities are marked: the newest
-// finished one, unless no tool had finished in an older one. Without
-// project_ids, of every project: SearchVulnerabilities then keeps those the
-// caller may see.
+// The scans whose new vulnerabilities are marked: the newest finished one of
+// the code of each project, and of each of its targets, unless no tool had
+// given results in an older one of the same. Without project_ids, of every
+// project: SearchVulnerabilities then keeps those the caller may see.
 func (q *Queries) NewestComparableScans(ctx context.Context, projectIds []uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, newestComparableScans, projectIds)
 	if err != nil {
@@ -733,7 +807,7 @@ WITH visible AS (
           SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
       AND (p.id = $3::uuid OR ($3::uuid IS NULL AND p.archived_at IS NULL))
 ), scored AS (
-    SELECT v.id, v.project_id, v.fingerprint, v.fingerprint_version, v.category, v.tool, v.file_path, v.status, v.first_scan_id, v.last_scan_id, v.cvss31_score, v.cvss31_finding_id, v.cvss40_score, v.cvss40_finding_id, v.created_at, v.updated_at, v.texts_version, p.name AS project_name, p.cvss_version,
+    SELECT v.id, v.project_id, v.fingerprint, v.fingerprint_version, v.category, v.tool, v.file_path, v.status, v.first_scan_id, v.last_scan_id, v.cvss31_score, v.cvss31_finding_id, v.cvss40_score, v.cvss40_finding_id, v.created_at, v.updated_at, v.texts_version, v.target_id, p.name AS project_name, p.cvss_version,
         COALESCE(a.score, CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_score ELSE v.cvss40_score END) AS score,
         CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END AS lead_id
     FROM visible p
@@ -743,7 +817,7 @@ WITH visible AS (
     SELECT v.id, v.project_id, v.project_name, v.cvss_version, v.score,
         CASE WHEN v.score >= 9.0 THEN 'critical' WHEN v.score >= 7.0 THEN 'high' WHEN v.score >= 4.0 THEN 'medium'
             WHEN v.score > 0 THEN 'low' ELSE 'none' END AS severity,
-        f.file_path, f.start_line, f.start_col, f.package, f.rule_id
+        COALESCE(f.file_path, f.url) AS place, f.start_line, f.start_col, f.package, f.rule_id
     FROM scored v
     JOIN findings f ON f.id = v.lead_id
     WHERE ($4::text[] IS NULL OR v.status = ANY($4::text[]))
@@ -760,6 +834,7 @@ WITH visible AS (
             AND x.cwe && $13::int[]))
       AND ($14::text IS NULL
           OR f.title ILIKE $14::text OR f.file_path ILIKE $14::text
+          OR f.url ILIKE $14::text
           OR f.package ILIKE $14::text
           OR EXISTS (SELECT 1 FROM vulnerability_texts t WHERE t.vulnerability_id = v.id AND t.field = 'title' AND t.body ILIKE $14::text)
           OR EXISTS (
@@ -767,9 +842,9 @@ WITH visible AS (
               WHERE x.project_id = v.project_id AND x.fingerprint = v.fingerprint AND x.scan_id = v.last_scan_id
                 AND x.rule_id ILIKE $14::text))
 ), chosen AS (
-    SELECT id, project_id, project_name, cvss_version, score, severity, file_path, start_line, start_col, package, rule_id FROM matched WHERE $15::text[] IS NULL OR severity = ANY($15::text[])
+    SELECT id, project_id, project_name, cvss_version, score, severity, place, start_line, start_col, package, rule_id FROM matched WHERE $15::text[] IS NULL OR severity = ANY($15::text[])
 ), page AS (
-    SELECT id, row_number() OVER (ORDER BY score DESC, project_name, file_path, start_line, start_col, package, rule_id, id) AS n
+    SELECT id, row_number() OVER (ORDER BY score DESC, project_name, place, start_line, start_col, package, rule_id, id) AS n
     FROM chosen
     ORDER BY n
     LIMIT $17::int OFFSET $16::int
@@ -863,29 +938,30 @@ func (q *Queries) SearchVulnerabilities(ctx context.Context, arg SearchVulnerabi
 
 const upsertVulnerabilities = `-- name: UpsertVulnerabilities :execrows
 INSERT INTO vulnerabilities (
-    project_id, fingerprint, fingerprint_version, category, tool, file_path, status, first_scan_id, last_scan_id,
+    project_id, fingerprint, fingerprint_version, category, tool, target_id, file_path, status, first_scan_id, last_scan_id,
     cvss31_score, cvss31_finding_id, cvss40_score, cvss40_finding_id, created_at, updated_at
 )
-SELECT f.project_id, f.fingerprint, $1::smallint, min(f.category), min(f.tool),
-    min(CASE WHEN $2::text <> '' AND starts_with(f.file_path, $2::text || '/')
-        THEN substr(f.file_path, char_length($2::text) + 2) ELSE f.file_path END),
+SELECT f.project_id, f.fingerprint, $1::smallint, min(f.category), min(f.tool), $2::uuid,
+    min(CASE WHEN $3::text <> '' AND starts_with(f.file_path, $3::text || '/')
+        THEN substr(f.file_path, char_length($3::text) + 2) ELSE f.file_path END),
     'open', f.scan_id, f.scan_id,
     max(f.cvss31_score), (array_agg(f.id ORDER BY f.cvss31_score DESC, f.rule_id, f.id))[1],
     max(f.cvss40_score), (array_agg(f.id ORDER BY f.cvss40_score DESC, f.rule_id, f.id))[1],
-    $3::timestamptz, $3::timestamptz
+    $4::timestamptz, $4::timestamptz
 FROM findings f
-WHERE f.scan_job_id = $4
+WHERE f.scan_job_id = $5
 GROUP BY f.project_id, f.scan_id, f.fingerprint
 ON CONFLICT (project_id, fingerprint) DO UPDATE SET
     last_scan_id = EXCLUDED.last_scan_id,
     cvss31_score = EXCLUDED.cvss31_score, cvss31_finding_id = EXCLUDED.cvss31_finding_id,
     cvss40_score = EXCLUDED.cvss40_score, cvss40_finding_id = EXCLUDED.cvss40_finding_id,
     updated_at = EXCLUDED.updated_at
-WHERE $5::bool
+WHERE $6::bool
 `
 
 type UpsertVulnerabilitiesParams struct {
 	FingerprintVersion int16
+	TargetID           *uuid.UUID
 	RootDir            string
 	Now                time.Time
 	ScanJobID          uuid.UUID
@@ -898,6 +974,7 @@ type UpsertVulnerabilitiesParams struct {
 func (q *Queries) UpsertVulnerabilities(ctx context.Context, arg UpsertVulnerabilitiesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, upsertVulnerabilities,
 		arg.FingerprintVersion,
+		arg.TargetID,
 		arg.RootDir,
 		arg.Now,
 		arg.ScanJobID,

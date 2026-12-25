@@ -9,6 +9,7 @@ import {
   formatAbsolute,
   formatDateTime,
   formatDuration,
+  inputName,
   isActive,
   listNames,
   MODE_LABELS,
@@ -32,8 +33,9 @@ export function ScanDetailPage() {
   // The upload tells a queued job whether it waits for extraction, and a
   // rejected scan why its archive was refused.
   const needsUpload =
-    data !== null && (data.status === "queued" || data.fail_reason === "upload_rejected");
-  const upload = useUpload(project.id, needsUpload ? data.upload.id : null);
+    data?.upload !== undefined &&
+    (data.status === "queued" || data.fail_reason === "upload_rejected");
+  const upload = useUpload(project.id, needsUpload ? (data.upload?.id ?? null) : null);
 
   if (scan.isPending) return null;
   if (!data) {
@@ -105,7 +107,7 @@ function Facts({ scan }: { scan: Scan }) {
       </div>
       <div className={s.fact}>
         <dt>Input</dt>
-        <dd className={s.factMono}>{scan.upload.file_name}</dd>
+        <dd className={s.factMono}>{inputName(scan)}</dd>
       </div>
       <div className={s.fact}>
         <dt>Launched by</dt>
@@ -132,10 +134,10 @@ function Facts({ scan }: { scan: Scan }) {
 /** Scan-level states (design: ScanDetail, Scan level states). */
 function ScanNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }) {
   // A rejected archive's files are deleted as part of the rejection.
-  const codeDeleted = scan.upload.files_deleted_at && scan.fail_reason !== "upload_rejected" && (
+  const deletedAt = scan.upload?.files_deleted_at;
+  const codeDeleted = deletedAt && scan.fail_reason !== "upload_rejected" && (
     <Notice tone="info" icon="archive">
-      The code of this scan was deleted on {formatDate(scan.upload.files_deleted_at)}. Findings are
-      kept.
+      The code of this scan was deleted on {formatDate(deletedAt)}. Findings are kept.
     </Notice>
   );
   return (
@@ -160,6 +162,16 @@ function StateNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }
     const failed = scan.jobs.filter((j) => j.status === "failed").map((j) => TOOLS[j.tool].label);
     const done = scan.jobs.filter((j) => j.status === "done").map((j) => TOOLS[j.tool].label);
     const total = scan.jobs.length;
+    // The time limit of a scan of a target keeps what was found until then.
+    const partial = scan.jobs.filter((j) => j.partial).map((j) => TOOLS[j.tool].label);
+    if (partial.length > 0) {
+      return (
+        <Notice tone="warning" icon="alert">
+          <strong>Partial results.</strong> {listNames(partial)} reached the time limit. The
+          findings until then are kept.
+        </Notice>
+      );
+    }
     return (
       <Notice tone="warning" icon="alert">
         <strong>

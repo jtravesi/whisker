@@ -109,6 +109,23 @@ export async function newPage(browser: Browser): Promise<Page> {
   return context.newPage();
 }
 
+/** The scan that users-black-box.spec.ts starts and users-shop.spec.ts checks. */
+export const blackBox = { project: "", scan: "" };
+
+/** Calls the API as the person of a page, and checks the status of the answer. */
+export async function sender(page: Page) {
+  const me = (await (await page.request.get("/api/v1/auth/me")).json()) as { csrf_token: string };
+  return async <T>(method: string, path: string, status: number, data?: object): Promise<T> => {
+    const res = await page.request.fetch(path, {
+      method,
+      headers: { "X-CSRF-Token": me.csrf_token },
+      ...(data && { data }),
+    });
+    expect(res.status(), `${method} ${path}: ${await res.text()}`).toBe(status);
+    return (status === 204 ? undefined : await res.json()) as T;
+  };
+}
+
 /** An admin creates a user through the API; returns the temporary password. */
 export async function createUser(
   adminPage: Page,

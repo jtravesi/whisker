@@ -125,6 +125,7 @@ func (f *fakeFindings) Dashboard(context.Context, auth.Principal, uuid.UUID) (fi
 		Statuses: map[string]int64{"open": 14, "confirmed": 1, "fixed": 6},
 		OWASP:    []findings.OWASPCount{{OWASP: findings.OWASP{ID: "A05:2025", Name: "Injection"}, Count: 9}},
 		Tools:    []findings.ToolCount{{Tool: "trivy-sca", Count: 15}},
+		Modes:    []findings.ModeCount{{Mode: "sast", Count: 10}, {Mode: "black_box", Count: 5}},
 	}, f.err
 }
 
@@ -137,11 +138,11 @@ func TestDashboards(t *testing.T) {
 	const all = "/api/v1/dashboard"
 	one := "/api/v1/projects/" + w.project.String() + "/dashboard"
 	for path, want := range map[string]string{
-		one: `{"has_finished_scan":true,"owasp":[{"code":"A05","count":9,"name":"Injection"}],"projects":1,` +
+		one: `{"has_finished_scan":true,"modes":[{"count":10,"mode":"sast"},{"count":5,"mode":"black_box"}],"owasp":[{"code":"A05","count":9,"name":"Injection"}],"projects":1,` +
 			`"severities":{"critical":1,"high":2,"low":4,"medium":3,"none":5},"statuses":[{"count":14,"status":"open"},{"count":1,"status":"confirmed"},` +
 			`{"count":0,"status":"false-positive"},{"count":0,"status":"accepted-risk"},{"count":6,"status":"fixed"}],"tools":[{"count":15,"tool":"trivy-sca"}]}`,
 		// Nothing to count: empty lists, never null.
-		all: `{"has_finished_scan":false,"owasp":[],"projects":0,"severities":{"critical":0,"high":0,"low":0,"medium":0,"none":0},` +
+		all: `{"has_finished_scan":false,"modes":[],"owasp":[],"projects":0,"severities":{"critical":0,"high":0,"low":0,"medium":0,"none":0},` +
 			`"statuses":[{"count":0,"status":"open"},{"count":0,"status":"confirmed"},{"count":0,"status":"false-positive"},` +
 			`{"count":0,"status":"accepted-risk"},{"count":0,"status":"fixed"}],"tools":[]}`,
 	} {
@@ -189,7 +190,7 @@ func TestListVulnerabilities(t *testing.T) {
 	if v.Status != Open || !v.New || v.FirstScan.Number != 3 || v.LastScan.Number != 5 ||
 		v.Tool != Opengrep || v.RuleId != "py-code-injection-eval" || !slices.Equal(v.Cwe, []int64{95, 94}) ||
 		v.Owasp == nil || v.Owasp.Id != "A05:2025" || v.Owasp.Name != "Injection" || v.Cvss.V31.Score != 9.8 ||
-		v.Cvss.V40.Vector == "" || v.Severity != SeverityCritical || v.Confidence != ConfidenceMedium || v.Location.File != "app/views.py" ||
+		v.Cvss.V40.Vector == "" || v.Severity != SeverityCritical || v.Confidence != ConfidenceMedium || v.Location.File == nil || *v.Location.File != "app/views.py" ||
 		*v.Location.StartLine != 12 || *v.Location.StartColumn != 5 || *v.Location.EndColumn != 20 ||
 		v.Category != FindingCategorySast || v.Location.Dependency != nil || v.Location.Secret != nil {
 		t.Fatalf("vulnerability: %+v", v)
@@ -203,21 +204,21 @@ func TestListVulnerabilities(t *testing.T) {
 	if rec.Code != http.StatusOK || !reflect.DeepEqual(w.ff.filter, findings.Filter{Limit: 50}) {
 		t.Errorf("defaults: %d, %+v", rec.Code, w.ff.filter)
 	}
-	rec = serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"?q=a%25%20b&severity=none&cvss=7.0-8.9&status=open&status=fixed&category=sca&category=sast&tool=trivy-sca&tool=opengrep&cwe=79&cwe=89&owasp=A05&owasp=A10&new=true", "", w.as("viewer")...)
+	rec = serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"?q=a%25%20b&severity=none&cvss=7.0-8.9&status=open&status=fixed&category=sca&category=sast&category=dast&tool=trivy-sca&tool=opengrep&tool=zap&cwe=79&cwe=89&owasp=A05&owasp=A10&new=true", "", w.as("viewer")...)
 	want := findings.Filter{
 		Query: "a% b", Severities: []findings.Severity{"none"}, CVSS: &findings.Range{Min: 7, Max: 8.9}, Statuses: []string{"open", "fixed"},
-		Categories: []string{"sca", "sast"},
-		Tools:      []string{"trivy-sca", "opengrep"}, CWEs: []int32{79, 89}, OWASP: []string{"A05:2025", "A10:2025"}, New: true, Limit: 50,
+		Categories: []string{"sca", "sast", "dast"},
+		Tools:      []string{"trivy-sca", "opengrep", "zap"}, CWEs: []int32{79, 89}, OWASP: []string{"A05:2025", "A10:2025"}, New: true, Limit: 50,
 	}
 	if rec.Code != http.StatusOK || !reflect.DeepEqual(w.ff.filter, want) {
 		t.Errorf("filters: %d, %+v", rec.Code, w.ff.filter)
 	}
 	for _, query := range []string{
 		"?limit=101", "?limit=0", "?offset=-1", "?scan_id=1", "?q=" + strings.Repeat("a", 201), "?severity=info", "?cvss=0-10", "?status=wontfix",
-		"?category=dast", "?tool=zap", "?cwe=0", "?cwe=x", "?cwe=2147483648", "?owasp=A11", "?new=maybe",
+		"?category=iast", "?tool=nuclei", "?cwe=0", "?cwe=x", "?cwe=2147483648", "?owasp=A11", "?new=maybe",
 		"?severity=high&severity=info", "?severity=high,low", "?severity=", "?status=all", "?status=open&status=active", "?cwe=79&cwe=x",
 		"?severity=high" + strings.Repeat("&severity=high", 5), "?status=open" + strings.Repeat("&status=open", 5),
-		"?category=sca" + strings.Repeat("&category=sca", 3), "?tool=opengrep" + strings.Repeat("&tool=opengrep", 3),
+		"?category=sca" + strings.Repeat("&category=sca", 4), "?tool=opengrep" + strings.Repeat("&tool=opengrep", 4),
 		"?owasp=A01" + strings.Repeat("&owasp=A01", 10), "?cwe=79" + strings.Repeat("&cwe=79", 50),
 	} {
 		if rec := serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
@@ -238,7 +239,7 @@ func TestListAllVulnerabilities(t *testing.T) {
 	}
 	v := list.Vulnerabilities[0]
 	if v.Project.Name != "webshop" || v.Project.CvssVersion != "3.1" || v.Title != "Code evaluated from a variable" || !v.New ||
-		v.FirstScan.Number != 3 || v.Location.File != "app/views.py" || v.Severity != SeverityCritical || len(v.Cwe) != 2 || v.Owasp == nil {
+		v.FirstScan.Number != 3 || v.Location.File == nil || *v.Location.File != "app/views.py" || v.Severity != SeverityCritical || len(v.Cwe) != 2 || v.Owasp == nil {
 		t.Errorf("vulnerability: %+v", v)
 	}
 	if w.ff.project != nil || !reflect.DeepEqual(w.ff.filter, findings.Filter{Limit: 50}) {
@@ -277,7 +278,7 @@ func TestGetVulnerability(t *testing.T) {
 	var v VulnerabilityDetail
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &v) != nil || v.Title != "Code evaluated from a variable" ||
 		v.Advisories == nil || len(v.Advisories) != 0 || v.OccurrencesTotal != 120 || len(v.Occurrences) != 1 ||
-		v.Occurrences[0].Scan.Number != 5 || v.Occurrences[0].Tool != Opengrep || v.Occurrences[0].Location.File != "app/views.py" {
+		v.Occurrences[0].Scan.Number != 5 || v.Occurrences[0].Tool != Opengrep || v.Occurrences[0].Location.File == nil || *v.Occurrences[0].Location.File != "app/views.py" {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body)
 	}
 	if w := v.Weaknesses; len(w) != 2 || w[0].Id != 95 || w[0].Name == nil || !strings.Contains(*w[0].Name, "Directives") || w[1].Id != 94 {
@@ -590,5 +591,31 @@ func TestEstimatedFrom(t *testing.T) {
 		if got := toScore(s).EstimatedFrom; (got == nil) != (want == "") || (got != nil && *got != want) {
 			t.Errorf("%+v: %v", s, got)
 		}
+	}
+}
+
+func TestVulnerabilityOfTargetShape(t *testing.T) {
+	lead := cannedFinding(uuid.New())
+	lead.Category, lead.Tool, lead.File, lead.StartLine, lead.StartCol, lead.EndLine, lead.EndCol, lead.Snippet = "dast", "zap", "", nil, nil, nil, nil, nil
+	lead.HTTP = &findings.HTTP{Method: "GET", URL: "http://a.example/<b>", Param: new("q")}
+	out := toVulnerabilityDetail(findings.Detail{Vulnerability: cannedVulnerability(lead), Evidence: &findings.Evidence{
+		Request: findings.Message{Text: "GET /"}, Response: findings.Message{Text: "HTTP/1.1 200", Cut: true, BinaryType: "image/png", BinarySize: 9},
+		URLs: []string{"http://a.example/<b>"}, URLTotal: 600,
+	}})
+	b, err := json.Marshal(struct {
+		L FindingLocation
+		E *HttpEvidence
+	}{out.Location, out.Evidence})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"L":{"http":{"method":"GET","parameter":"q","url":"http://a.example/\u003cb\u003e"}},` +
+		`"E":{"request":{"cut":false,"text":"GET /"},"response":{"binary":{"size":9,"type":"image/png"},"cut":true,"text":"HTTP/1.1 200"},` +
+		`"urls":["http://a.example/\u003cb\u003e"],"urls_total":600}}`
+	if string(b) != want {
+		t.Errorf("got  %s\nwant %s", b, want)
+	}
+	if out.Category != FindingCategoryDast || out.Tool != Zap {
+		t.Errorf("%s by %s", out.Category, out.Tool)
 	}
 }

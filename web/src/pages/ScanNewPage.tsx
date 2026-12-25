@@ -47,9 +47,11 @@ function NewScanForm({ projectId, projectName }: { projectId: string; projectNam
   const maxBytes = code.data?.max_archive_bytes;
   const flow = useUploadFlow(projectId, maxBytes);
   const offered = useScanTools();
+  // The tools for a target have their own mode.
+  const codeTools = offered.data?.filter((t) => t.mode === "sast");
   // Every available tool runs unless it is unchecked (F-005).
   const [unchecked, setUnchecked] = useState<ScanTool[]>([]);
-  const tools = (offered.data ?? [])
+  const tools = (codeTools ?? [])
     .filter((t) => t.available && !unchecked.includes(t.tool))
     .map((t) => t.tool);
   const [busy, setBusy] = useState(false);
@@ -111,7 +113,7 @@ function NewScanForm({ projectId, projectName }: { projectId: string; projectNam
                 The tools could not be loaded. Reload the page to try again.
               </Notice>
             )}
-            {offered.data?.map((info) => {
+            {codeTools?.map((info) => {
               const t = info.tool;
               return (
                 <label key={t} className={cx(s.toolOption, !info.available && s.toolOff)}>

@@ -12,6 +12,31 @@ import (
 	"github.com/google/uuid"
 )
 
+const getFindingEvidence = `-- name: GetFindingEvidence :one
+SELECT finding_id, evidence, request, request_cut, request_binary_type, request_binary_size, response, response_cut, response_binary_type, response_binary_size, urls, urls_total FROM finding_evidence WHERE finding_id = $1
+`
+
+// The caller may see the finding.
+func (q *Queries) GetFindingEvidence(ctx context.Context, findingID uuid.UUID) (FindingEvidence, error) {
+	row := q.db.QueryRow(ctx, getFindingEvidence, findingID)
+	var i FindingEvidence
+	err := row.Scan(
+		&i.FindingID,
+		&i.Evidence,
+		&i.Request,
+		&i.RequestCut,
+		&i.RequestBinaryType,
+		&i.RequestBinarySize,
+		&i.Response,
+		&i.ResponseCut,
+		&i.ResponseBinaryType,
+		&i.ResponseBinarySize,
+		&i.Urls,
+		&i.UrlsTotal,
+	)
+	return i, err
+}
+
 const getProjectCVSSVersion = `-- name: GetProjectCVSSVersion :one
 SELECT cvss_version FROM projects WHERE id = $1
 `
@@ -24,7 +49,23 @@ func (q *Queries) GetProjectCVSSVersion(ctx context.Context, id uuid.UUID) (stri
 	return cvss_version, err
 }
 
+type InsertFindingEvidenceParams struct {
+	FindingID          uuid.UUID
+	Evidence           string
+	Request            string
+	RequestCut         bool
+	RequestBinaryType  string
+	RequestBinarySize  int64
+	Response           string
+	ResponseCut        bool
+	ResponseBinaryType string
+	ResponseBinarySize int64
+	Urls               []string
+	UrlsTotal          int32
+}
+
 type InsertFindingsParams struct {
+	ID               uuid.UUID
 	ProjectID        uuid.UUID
 	ScanID           uuid.UUID
 	ScanJobID        uuid.UUID
@@ -43,7 +84,7 @@ type InsertFindingsParams struct {
 	Cvss40Vector     string
 	Cvss40Score      float64
 	Cvss40Estimated  bool
-	FilePath         string
+	FilePath         *string
 	StartLine        *int32
 	StartCol         *int32
 	EndLine          *int32
@@ -54,6 +95,9 @@ type InsertFindingsParams struct {
 	FixedVersion     *string
 	Ecosystem        *string
 	SecretType       *string
+	HttpMethod       *string
+	Url              *string
+	Param            *string
 	Fingerprint      []byte
 	CreatedAt        time.Time
 }

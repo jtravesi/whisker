@@ -40,6 +40,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/triage"
 	"github.com/jtravesi/whisker/backend/internal/trivy"
 	"github.com/jtravesi/whisker/backend/internal/uploads"
+	"github.com/jtravesi/whisker/backend/internal/zap"
 )
 
 func main() {
@@ -130,6 +131,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	// The tools the worker runs (cmd/worker registers the same ones).
 	scanSvc := scans.NewService(pool, scans.Config{
 		Available: []string{opengrep.Name, trivy.SCA, trivy.Secrets}, NeedDatabase: []string{trivy.SCA},
+		OnTargets: []string{zap.Name},
 	})
 	findingSvc := findings.NewService(pool)
 	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc, uploadSvc, scanSvc, findingSvc, triage.NewService(pool), targets.NewService(pool, gateway.NewClient(gateway.Socket))), authSvc,

@@ -269,11 +269,12 @@ func TestPassiveRules(t *testing.T) {
 }
 
 func TestProgress(t *testing.T) {
-	if p, ok := Progress([]byte(`{"progress":{"phase":"active","urls":4}}` + "\n")); !ok || p.Phase != report.Active || p.URLs != 4 {
+	zap := &tool{}
+	if p, ok := zap.Progress([]byte(`{"progress":{"phase":"active","urls":4}}` + "\n")); !ok || p != (scans.Progress{Phase: "active", URLs: 4}) {
 		t.Errorf("progress = %+v, %v", p, ok)
 	}
 	for _, bad := range []string{"", `{"progress":{"phase":"<b>","urls":4}}` + "\n", `{"progress":{"phase":"active","urls":-4}}` + "\n"} {
-		if p, ok := Progress([]byte(bad)); ok {
+		if p, ok := zap.Progress([]byte(bad)); ok {
 			t.Errorf("%q = %+v", bad, p)
 		}
 	}

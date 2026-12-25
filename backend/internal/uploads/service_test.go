@@ -561,7 +561,7 @@ func (f *fixture) scan(t *testing.T, upload uuid.UUID, number int32) uuid.UUID {
 		t.Fatal(err)
 	}
 	s, err := f.q.CreateScan(f.ctx, sqlc.CreateScanParams{
-		ID: uuid.New(), ProjectID: f.project, Number: number, Mode: "sast", UploadID: upload,
+		ID: uuid.New(), ProjectID: f.project, Number: number, Mode: "sast", UploadID: &upload,
 		Tools: []string{"opengrep"}, LaunchedBy: f.analyst.UserID, Now: f.clock,
 	})
 	if err != nil {

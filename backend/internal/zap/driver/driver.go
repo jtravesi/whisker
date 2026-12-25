@@ -332,7 +332,7 @@ func (j *job) found(ctx context.Context) (int, error) {
 	rules := scope.Scope{Hosts: j.cfg.Hosts, Allowed: j.cfg.Allowed, Excluded: j.cfg.Excluded}
 	urls := map[string]bool{}
 	for _, raw := range list.Urls {
-		if l, ok := report.Locate(raw); ok && rules.Check(l.Host, l.Escaped) == nil {
+		if l, ok := scope.Locate(raw); ok && rules.Check(l.Host, l.Escaped) == nil {
 			urls[l.Text] = true
 		}
 	}

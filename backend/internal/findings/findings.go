@@ -104,7 +104,9 @@ type Finding struct {
 	CVSS40      Score
 	Severity    Severity
 	Confidence  string
-	File        string
+	// File is empty for findings of a target, which have HTTP instead.
+	File string
+	HTTP *HTTP
 	// Lines are nil for dependencies; columns and Snippet for all but
 	// code. Snippet is code from the scanned project: plain text (SEC-16).
 	StartLine, StartCol, EndLine, EndCol *int32
@@ -113,6 +115,35 @@ type Finding struct {
 	// SecretType is set for secrets, whose value is never stored.
 	SecretType *string
 	CreatedAt  time.Time
+}
+
+// HTTP is where a scan of a target found something. It comes from the scanned
+// application: plain text (SEC-16).
+type HTTP struct {
+	Method, URL string
+	// Param is the parameter, header or cookie, or nil.
+	Param *string
+}
+
+// Evidence is what shows a finding of a target (F-007): plain text too.
+type Evidence struct {
+	// Text is the part of the response that shows it, or empty.
+	Text              string
+	Request, Response Message
+	// URLs affected, of URLTotal.
+	URLs     []string
+	URLTotal int32
+}
+
+// Message is a request or a response, with its secrets masked.
+type Message struct {
+	Text string
+	// Cut: there was more.
+	Cut bool
+	// BinaryType and BinarySize describe a body that is not text, if it has
+	// one.
+	BinaryType string
+	BinarySize int64
 }
 
 // Dependency is the vulnerable package of a dependency finding.
@@ -250,7 +281,8 @@ type Vulnerability struct {
 	// Project has no name outside lists.
 	Project Project
 	Status  string
-	// New: the newest finished scan is the first that found it.
+	// New: the newest finished scan of its target, or of the code, is the
+	// first that found it.
 	New         bool
 	First, Last ScanRef
 	// Lead is the finding of its last scan with the highest score in the
@@ -285,6 +317,8 @@ type Occurrence struct {
 // Detail is a vulnerability with everything its page shows.
 type Detail struct {
 	Vulnerability
+	// Evidence is the lead's, for findings of a target, or nil.
+	Evidence *Evidence
 	// AttackPatterns are the CAPEC ones related to its CWE IDs, the lead's
 	// first.
 	AttackPatterns []taxonomy.AttackPattern
@@ -326,7 +360,7 @@ func (s *Service) read(ctx context.Context, p auth.Principal, projectID uuid.UUI
 type Filter struct {
 	// ScanID keeps what that scan found. It needs a project.
 	ScanID *uuid.UUID
-	// Query is text in the title, path, package, or any rule ID, CVE or
+	// Query is text in the title, path, URL, package, or any rule ID, CVE or
 	// advisory.
 	Query string
 	// Severities and CVSS are in the version the project displays.
@@ -499,6 +533,11 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 		}
 		d.Vulnerability, d.Texts, d.TextsVersion = vs[0], texts, r.TextsVersion
 		d.AttackPatterns = taxonomy.CWE().Patterns(d.Lead.CWE, d.CWE)
+		if d.Lead.HTTP != nil {
+			if d.Evidence, err = evidence(ctx, q, d.Lead.ID); err != nil {
+				return err
+			}
+		}
 		if d.Lead.Dependency != nil {
 			for _, l := range last {
 				d.Advisories = append(d.Advisories, advisory(l, by31))
@@ -524,6 +563,19 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 		return Detail{}, err
 	}
 	return d, nil
+}
+
+func evidence(ctx context.Context, q *sqlc.Queries, finding uuid.UUID) (*Evidence, error) {
+	e, err := q.GetFindingEvidence(ctx, finding)
+	if err != nil {
+		return nil, err
+	}
+	return &Evidence{
+		Text:     e.Evidence,
+		Request:  Message{Text: e.Request, Cut: e.RequestCut, BinaryType: e.RequestBinaryType, BinarySize: e.RequestBinarySize},
+		Response: Message{Text: e.Response, Cut: e.ResponseCut, BinaryType: e.ResponseBinaryType, BinarySize: e.ResponseBinarySize},
+		URLs:     e.Urls, URLTotal: e.UrlsTotal,
+	}, nil
 }
 
 // addHistory fills the history of d, first found at the time given, and its
@@ -638,8 +690,14 @@ func fromRow(r sqlc.Finding, by31 bool) Finding {
 	f := Finding{
 		ID: r.ID, ScanID: r.ScanID, Category: r.Category, Tool: r.Tool, ToolVersion: r.ToolVersion, RuleID: r.RuleID,
 		Title: r.Title, Description: r.Description, CWE: cwe, Confidence: r.Confidence,
-		File: r.FilePath, StartLine: r.StartLine, StartCol: r.StartCol,
+		StartLine: r.StartLine, StartCol: r.StartCol,
 		EndLine: r.EndLine, EndCol: r.EndCol, Snippet: r.Snippet, SecretType: r.SecretType, CreatedAt: r.CreatedAt,
+	}
+	if r.FilePath != nil {
+		f.File = *r.FilePath
+	}
+	if r.HttpMethod != nil && r.Url != nil {
+		f.HTTP = &HTTP{Method: *r.HttpMethod, URL: *r.Url, Param: r.Param}
 	}
 	if r.Package != nil && r.InstalledVersion != nil && r.Ecosystem != nil {
 		f.Dependency = &Dependency{

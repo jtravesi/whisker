@@ -35,11 +35,17 @@ export function job(overrides: Overrides<ScanJob> = {}): ScanJob {
   );
 }
 
-/** The three 0.1 tools, all available. */
+/** The tools for code and the one for targets, all available. */
 export const TOOL_LIST: ScanToolInfo[] = [
-  { tool: "opengrep", available: true },
-  { tool: "trivy-sca", available: true, database_updated_at: "2026-12-19T06:00:00Z" },
-  { tool: "trivy-secrets", available: true },
+  { tool: "opengrep", mode: "sast", available: true },
+  {
+    tool: "trivy-sca",
+    mode: "sast",
+    available: true,
+    database_updated_at: "2026-12-19T06:00:00Z",
+  },
+  { tool: "trivy-secrets", mode: "sast", available: true },
+  { tool: "zap", mode: "black_box", available: true },
 ];
 
 export function scaJob(overrides: Overrides<ScanJob> = {}): ScanJob {
@@ -75,6 +81,36 @@ export function scan(overrides: Overrides<Scan> = {}): Scan {
     },
     overrides,
   );
+}
+
+/** A black box scan of a target, which has no upload. */
+export function targetScan(overrides: Overrides<Scan> = {}): Scan {
+  return scan({
+    mode: "black_box",
+    upload: undefined,
+    target: {
+      id: "7a1c2b1e-0000-4000-8000-0000000000d1",
+      name: "staging-shop",
+      start_url: "https://staging.example.com/",
+      scope: {
+        hosts: [{ host: "staging.example.com", port: 443 }],
+        allowed_paths: [],
+        excluded_paths: ["/logout"],
+      },
+      max_requests_per_second: 10,
+      accept_invalid_certificates: false,
+      authorisation: {
+        id: "7a1c2b1e-0000-4000-8000-0000000000e1",
+        reference: "",
+        recorded_by: { id: "6f1c2b1e-0000-4000-8000-000000000002", username: "jdoe" },
+        recorded_at: "2026-12-18T10:00:00Z",
+      },
+    },
+    intensity: "passive",
+    tools: ["zap"],
+    jobs: [job({ tool: "zap", findings: 6, files: undefined })],
+    ...overrides,
+  });
 }
 
 export function upload(overrides: Overrides<CodeUpload> = {}): CodeUpload {

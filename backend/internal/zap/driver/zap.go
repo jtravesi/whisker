@@ -151,7 +151,13 @@ func launch(ctx context.Context, cfg report.Config, gateway *net.TCPAddr) (a *ap
 	cmd := exec.CommandContext(ctx, java, arguments(cfg, key, port, gateway)...) //nolint:gosec // fixed program, and settings of the worker
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.Dir = "/tmp"
-	cmd.Env = []string{"HOME=/tmp", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "TMPDIR=/tmp"}
+	cmd.Env = []string{
+		"HOME=/tmp", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "TMPDIR=/tmp",
+		// Firefox asks Mozilla for its settings, and the scan would show those
+		// requests as blocked. Its driver gives it an empty address for them,
+		// which Firefox only takes with this.
+		"MOZ_REMOTE_SETTINGS_DEVTOOLS=1",
+	}
 	// A group of its own, to end its browsers too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }

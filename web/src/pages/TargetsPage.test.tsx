@@ -154,6 +154,7 @@ describe("TargetsPage", () => {
       [`GET ${base}`]: () => ({ status: 200, body: { targets } }),
       [`DELETE ${one}`]: () => {
         if (status === 403) return { status, body: { error: "forbidden" } };
+        if (status === 409) return { status, body: { error: "target_in_use" } };
         targets = [];
         return { status };
       },
@@ -162,10 +163,13 @@ describe("TargetsPage", () => {
     await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
     await user.click(screen.getByRole("button", { name: "Delete target" }));
     expect(await screen.findByText(/Your role in this project does not allow/)).toBeTruthy();
+    status = 409;
+    await user.click(screen.getByRole("button", { name: "Delete target" }));
+    expect(await screen.findByText(/A scan of this target is queued or running/)).toBeTruthy();
     status = 204;
     await user.click(screen.getByRole("button", { name: "Delete target" }));
     expect(await screen.findByText("No targets yet")).toBeTruthy();
-    expect(sent(api, "DELETE")).toHaveLength(2);
+    expect(sent(api, "DELETE")).toHaveLength(3);
   });
 });
 

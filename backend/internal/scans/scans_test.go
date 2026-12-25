@@ -23,7 +23,7 @@ func wantErr(t *testing.T, what string, got, want error) {
 func TestLaunchAuthorization(t *testing.T) {
 	f := newFixture(t)
 	try := func(p auth.Principal, project uuid.UUID) error {
-		_, err := f.svc.Launch(f.ctx, p, project, Launch{Mode: ModeSAST, UploadID: f.upload(f.project, "ready"), Tools: []string{"opengrep"}}, testMeta)
+		_, err := f.svc.Launch(f.ctx, p, project, Launch{Mode: ModeSAST, UploadID: new(f.upload(f.project, "ready")), Tools: []string{"opengrep"}}, testMeta)
 		return err
 	}
 	wantErr(t, "viewer", try(f.viewer, f.project), projects.ErrForbidden)
@@ -46,7 +46,7 @@ func TestLaunchAuthorization(t *testing.T) {
 func TestLaunchUploadStates(t *testing.T) {
 	f := newFixture(t)
 	launch := func(upload uuid.UUID) error {
-		_, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: upload, Tools: []string{"opengrep"}}, testMeta)
+		_, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: &upload, Tools: []string{"opengrep"}}, testMeta)
 		return err
 	}
 	// Uploads still being extracted are accepted: the scan waits.
@@ -112,11 +112,11 @@ func TestLaunchRefusalsWriteNothing(t *testing.T) {
 		l    Launch
 		want error
 	}{
-		"unavailable tool": {Launch{Mode: ModeSAST, UploadID: upload, Tools: []string{"nuclei"}}, ErrToolUnavailable},
-		"other mode":       {Launch{Mode: "dast", UploadID: upload, Tools: []string{"opengrep"}}, ErrInvalid},
-		"no tools":         {Launch{Mode: ModeSAST, UploadID: upload}, ErrInvalid},
-		"duplicate tools":  {Launch{Mode: ModeSAST, UploadID: upload, Tools: []string{"opengrep", "opengrep"}}, ErrInvalid},
-		"too many tools":   {Launch{Mode: ModeSAST, UploadID: upload, Tools: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}}, ErrInvalid},
+		"unavailable tool": {Launch{Mode: ModeSAST, UploadID: &upload, Tools: []string{"nuclei"}}, ErrToolUnavailable},
+		"other mode":       {Launch{Mode: "dast", UploadID: &upload, Tools: []string{"opengrep"}}, ErrInvalid},
+		"no tools":         {Launch{Mode: ModeSAST, UploadID: &upload}, ErrInvalid},
+		"duplicate tools":  {Launch{Mode: ModeSAST, UploadID: &upload, Tools: []string{"opengrep", "opengrep"}}, ErrInvalid},
+		"too many tools":   {Launch{Mode: ModeSAST, UploadID: &upload, Tools: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}}, ErrInvalid},
 	}
 	for name, c := range cases {
 		_, err := f.svc.Launch(f.ctx, f.analyst, f.project, c.l, testMeta)
@@ -124,7 +124,7 @@ func TestLaunchRefusalsWriteNothing(t *testing.T) {
 	}
 	// With no tool available at all (0.1 before Opengrep lands).
 	none := NewService(f.pool, Config{})
-	_, err := none.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: upload, Tools: []string{"opengrep"}}, testMeta)
+	_, err := none.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: &upload, Tools: []string{"opengrep"}}, testMeta)
 	wantErr(t, "no tools offered", err, ErrToolUnavailable)
 
 	if n := f.scans(f.admin, &f.project, Filter{}).Total; n != 0 {
@@ -151,7 +151,7 @@ func TestConcurrentLaunches(t *testing.T) {
 	errs := make([]error, n)
 	for i := range n {
 		wg.Go(func() {
-			s, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: uploads[i], Tools: []string{"opengrep"}}, testMeta)
+			s, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: &uploads[i], Tools: []string{"opengrep"}}, testMeta)
 			numbers[i], errs[i] = s.Number, err
 		})
 	}
@@ -174,7 +174,7 @@ func TestConcurrentLaunches(t *testing.T) {
 	var mu sync.Mutex
 	for range 6 {
 		wg.Go(func() {
-			_, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: shared, Tools: []string{"opengrep"}}, testMeta)
+			_, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: &shared, Tools: []string{"opengrep"}}, testMeta)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -291,7 +291,7 @@ func TestToolsAndDatabase(t *testing.T) {
 	f := newFixture(t)
 	f.svc = NewService(f.pool, Config{Available: testTools, NeedDatabase: []string{"trivy-sca"}})
 	launch := func(tools ...string) error {
-		_, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: f.upload(f.project, "ready"), Tools: tools}, testMeta)
+		_, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: new(f.upload(f.project, "ready")), Tools: tools}, testMeta)
 		return err
 	}
 	tools, err := f.svc.Tools(f.ctx)

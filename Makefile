@@ -17,7 +17,7 @@ help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 up: .env ## Build and start the stack
-	$(COMPOSE) build opengrep-image
+	$(COMPOSE) build opengrep-image zap-image
 	$(COMPOSE) up -d --build
 
 down: ## Stop the stack (data volumes are kept)
@@ -169,7 +169,7 @@ check-web:
 	exit $$status
 
 # Throwaway credentials are generated for each run; the stack is removed after.
-# The stack runs real scans: it needs the Opengrep image, and leaves job
+# The stack runs real scans: it needs the images of the tools, and leaves job
 # containers and volumes (labelled with its uploads volume) to remove.
 E2E_STACK := whisker-e2e_uploads
 E2E_TRIVY_DB := whisker-e2e_trivy-db
@@ -185,6 +185,7 @@ e2e: ## Browser end-to-end tests (Playwright) on a throwaway stack
 	@docker build -q --build-context rules=./rules -t whisker-opengrep:local tools/opengrep >/dev/null
 	@docker build -q --build-context backend=./backend --build-context taxonomy=./taxonomy \
 		-t whisker-trivy:local tools/trivy >/dev/null
+	@docker build -q --build-context backend=./backend -t whisker-zap:local tools/zap >/dev/null
 	@$(CHECK) run --rm --no-deps web-dev pnpm install --frozen-lockfile >/dev/null
 	@$(E2E_CLEAN)
 	@docker volume create $(E2E_TRIVY_DB) >/dev/null

@@ -25,6 +25,7 @@ const COUNTS: Dashboard = {
     { code: "A05", name: "Injection", count: 8 },
     { code: "A03", name: "Software Supply Chain Failures", count: 2 },
   ],
+  modes: [{ mode: "sast", count: 12 }],
   tools: [
     { tool: "opengrep", count: 9 },
     { tool: "trivy-sca", count: 3 },
@@ -42,6 +43,7 @@ const NOTHING: Dashboard = {
   has_finished_scan: false,
   severities: { critical: 0, high: 0, medium: 0, low: 0, none: 0 },
   owasp: [],
+  modes: [],
   tools: [],
   statuses: COUNTS.statuses.map((x) => ({ ...x, count: 0 })),
 };

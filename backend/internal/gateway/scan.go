@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
 
 	"github.com/jtravesi/whisker/backend/internal/scope"
@@ -33,7 +34,15 @@ type Scan struct {
 	AcceptInvalidCertificates bool `json:"accept_invalid_certificates"`
 	// Approved are the private addresses that an admin approved.
 	Approved []Approval `json:"approved"`
+	// Pages, as scope.Location.PageID names them, are those that the worker
+	// wants to know about: whether each one gives a response (F-011).
+	Pages []string `json:"pages,omitempty"`
 }
+
+// MaxPages bounds Scan.Pages.
+const MaxPages = 10000
+
+var pageID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // Approval lets a scan reach one private address, for one host and port.
 type Approval struct {
@@ -67,6 +76,9 @@ func (s Scan) validate() error {
 				return errors.New("invalid path")
 			}
 		}
+	}
+	if len(s.Pages) > MaxPages || slices.ContainsFunc(s.Pages, func(p string) bool { return !pageID.MatchString(p) }) {
+		return errors.New("invalid pages")
 	}
 	for _, a := range s.Approved {
 		if !slices.Contains(s.Scope.Hosts, a.Host) || !a.Address.IsValid() || a.Address != a.Address.Unmap() {
@@ -140,4 +152,7 @@ type State struct {
 	Problems []Problem `json:"problems"`
 	// Answered are the hosts that gave at least one response.
 	Answered []scope.Host `json:"answered"`
+	// Pages are those of Scan.Pages that gave a response. Only in the answer
+	// to closing a scan.
+	Pages []string `json:"pages,omitempty"`
 }

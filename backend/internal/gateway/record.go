@@ -38,10 +38,16 @@ type record struct {
 	order    []group
 	problems map[problem][]netip.Addr
 	answered map[scope.Host]bool
+	// pages are those asked for, and whether they gave a response.
+	pages map[string]bool
 }
 
-func newRecord() *record {
-	return &record{groups: map[group]int64{}, problems: map[problem][]netip.Addr{}, answered: map[scope.Host]bool{}}
+func newRecord(pages []string) *record {
+	r := &record{groups: map[group]int64{}, problems: map[problem][]netip.Addr{}, answered: map[scope.Host]bool{}, pages: make(map[string]bool, len(pages))}
+	for _, p := range pages {
+		r.pages[p] = false
+	}
+	return r
 }
 
 // cut copies what it keeps, or the whole text would stay in memory.
@@ -82,15 +88,25 @@ func (r *record) request() {
 	r.sent++
 }
 
-func (r *record) answer(h scope.Host) {
+func (r *record) answer(h scope.Host, path string) {
+	if path == "" {
+		path = "/"
+	}
+	page := ""
+	if len(r.pages) > 0 { // the map itself never changes
+		page = scope.Location{Host: h, Path: path}.PageID()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.answered[h] = true
+	if _, ok := r.pages[page]; ok {
+		r.pages[page] = true
+	}
 }
 
-// state returns what is recorded, with the blocked requests only if asked.
-// hosts gives the order.
-func (r *record) state(hosts []scope.Host, blocked bool) State {
+// state returns what is recorded, with the blocked requests and the pages
+// only when it is the final one. hosts gives the order.
+func (r *record) state(hosts []scope.Host, final bool) State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := State{Sent: r.sent, BlockedTotal: r.total, Problems: []Problem{}, Answered: []scope.Host{}}
@@ -106,10 +122,16 @@ func (r *record) state(hosts []scope.Host, blocked bool) State {
 			}
 		}
 	}
-	if blocked {
+	if final {
 		for _, g := range r.order {
 			out.Blocked = append(out.Blocked, Blocked{Method: g.method, URL: g.url, Reason: g.reason, Count: r.groups[g]})
 		}
+		for p, ok := range r.pages {
+			if ok {
+				out.Pages = append(out.Pages, p)
+			}
+		}
+		slices.Sort(out.Pages)
 	}
 	return out
 }

@@ -137,13 +137,20 @@ function LocationSection({
   vulnerability: VulnerabilityDetail;
   project: Project;
 }) {
-  const { file, dependency, secret } = f.location;
+  const { file = "", dependency, secret, http } = f.location;
   return (
     <section className={s.section} aria-labelledby="finding-location">
       <h3 id="finding-location" className={s.sectionTitle}>
-        Location · {dependency ? "dependency" : secret ? "secret" : "code"}
+        Location · {http ? "HTTP" : dependency ? "dependency" : secret ? "secret" : "code"}
       </h3>
-      {dependency ? (
+      {http ? (
+        // A URL of the target is text, never a link (SEC-16).
+        <div className={s.pathRow}>
+          <span className={s.path}>
+            <bdi>{locationText(f)}</bdi>
+          </span>
+        </div>
+      ) : dependency ? (
         <DependencyPanel
           file={file}
           dependency={dependency}

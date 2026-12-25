@@ -154,7 +154,7 @@ describe("ScanNewPage", () => {
   it("leaves out the dependency scan until its database is there", async () => {
     let tools: typeof TOOL_LIST = TOOL_LIST.map((t) =>
       t.tool === "trivy-sca"
-        ? { tool: t.tool, available: false, reason: "database_missing" as const }
+        ? { tool: t.tool, mode: t.mode, available: false, reason: "database_missing" as const }
         : t,
     );
     const { user } = setup(project(), {

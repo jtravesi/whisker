@@ -21,6 +21,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/opengrep"
 	"github.com/jtravesi/whisker/backend/internal/scans"
+	"github.com/jtravesi/whisker/backend/internal/scope"
 	"github.com/jtravesi/whisker/backend/internal/zap/report"
 )
 
@@ -263,8 +264,8 @@ func (t *tool) finding(target *scans.Target, f report.Finding) (out scans.Findin
 	}, key, ""
 }
 
-func locate(target *scans.Target, raw string) (report.Location, bool) {
-	l, ok := report.Locate(raw)
+func locate(target *scans.Target, raw string) (scope.Location, bool) {
+	l, ok := scope.Locate(raw)
 	return l, ok && target.Scope.Check(l.Host, l.Escaped) == nil
 }
 
@@ -277,8 +278,11 @@ func message(m report.Message) (scans.HTTPMessage, []string) {
 	return out, secrets
 }
 
-// Progress returns how a running job goes, from what it wrote so far.
-func Progress(output []byte) (report.Progress, bool) {
+// Progress implements scans.Watched.
+func (t *tool) Progress(output []byte) (scans.Progress, bool) {
 	p, ok := report.Last(output)
-	return p, ok && slices.Contains([]report.Phase{report.Crawling, report.Passive, report.Active}, p.Phase) && p.URLs >= 0
+	if !ok || !slices.Contains([]report.Phase{report.Crawling, report.Passive, report.Active}, p.Phase) || p.URLs < 0 {
+		return scans.Progress{}, false
+	}
+	return scans.Progress{Phase: string(p.Phase), URLs: min(p.URLs, 1<<30)}, true
 }

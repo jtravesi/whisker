@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jtravesi/whisker/backend/internal/audit"
 	"github.com/jtravesi/whisker/backend/internal/auth"
@@ -253,7 +254,8 @@ func (s *Service) Refuse(ctx context.Context, p auth.Principal, id uuid.UUID, re
 	return s.decide(ctx, p, id, ApprovalPending, ApprovalRefused, reason, audit.ActionPrivateAddressRefused, meta)
 }
 
-// Revoke takes back an approval, in archived projects too.
+// Revoke takes back an approval, in archived projects too, and cancels the
+// scans of the target.
 func (s *Service) Revoke(ctx context.Context, p auth.Principal, id uuid.UUID, meta auth.RequestMeta) (PrivateAddress, error) {
 	return s.decide(ctx, p, id, ApprovalApproved, ApprovalRevoked, "", audit.ActionPrivateAddressRevoked, meta)
 }
@@ -303,6 +305,11 @@ func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, fr
 			int32(cur.Host.Port), cur.Address)); err != nil { //nolint:gosec // G115: a stored port
 			return err
 		}
+		if to == ApprovalRevoked {
+			if err := cancelScans(ctx, q, p, a, cur.TargetID, now, meta); err != nil {
+				return err
+			}
+		}
 		out, err = read()
 		return err
 	})
@@ -310,4 +317,80 @@ func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, fr
 		return PrivateAddress{}, err
 	}
 	return out, nil
+}
+
+// cancelScans cancels the queued and running scans of a target. The worker
+// notices, and ends their access.
+func cancelScans(ctx context.Context, q *sqlc.Queries, p auth.Principal, a projects.Access, target uuid.UUID, now time.Time, meta auth.RequestMeta) error {
+	rows, err := q.CancelTargetScans(ctx, sqlc.CancelTargetScansParams{TargetID: target, CancelledBy: &p.UserID, Now: now})
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if err := q.CancelScanJobs(ctx, sqlc.CancelScanJobsParams{ScanID: r.ID, Now: now}); err != nil {
+			return err
+		}
+		if err := audit.Record(ctx, q, now, projects.AuditEvent(p, a, audit.ActionScanCancelled, meta, map[string]any{
+			"scan_id": r.ID.String(), "number": r.Number,
+		})); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Found is what a scan found out about a host of its target: it has private
+// addresses that nobody approved.
+type Found struct {
+	ProjectID, TargetID, ScanID uuid.UUID
+	// LaunchedBy launched the scan.
+	LaunchedBy uuid.UUID
+	Host       scope.Host
+	Addresses  []netip.Addr
+}
+
+// AskForFound asks the admins for the addresses that a scan found and nobody
+// has asked for yet, on behalf of who launched it. It returns how many.
+func AskForFound(ctx context.Context, pool *pgxpool.Pool, f Found, now time.Time) (int, error) {
+	asked := 0
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		project, err := q.LockProject(ctx, f.ProjectID)
+		if err != nil {
+			return err
+		}
+		t, err := get(ctx, q, f.ProjectID, f.TargetID)
+		if err != nil {
+			return err
+		}
+		port := int32(f.Host.Port) //nolint:gosec // G115: a stored port
+		rows, err := q.RequestScanAddresses(ctx, sqlc.RequestScanAddressesParams{
+			TargetID: f.TargetID, Host: f.Host.Name, Port: port, Addresses: f.Addresses, RequestedBy: f.LaunchedBy, Now: now,
+		})
+		if err != nil {
+			return err
+		}
+		// One that was refused shows again as what stops the scans.
+		if err := q.MarkScanAddresses(ctx, sqlc.MarkScanAddressesParams{TargetID: f.TargetID, Host: f.Host.Name, Port: port, Addresses: f.Addresses}); err != nil {
+			return err
+		}
+		if err := q.MarkScanHostResolved(ctx, sqlc.MarkScanHostResolvedParams{TargetID: f.TargetID, Host: f.Host.Name, Port: port, Now: now}); err != nil {
+			return err
+		}
+		for _, addr := range rows {
+			// Without an actor: no person did it.
+			if err := audit.Record(ctx, q, now, audit.Event{
+				Action: audit.ActionPrivateAddressRequested, Project: &f.ProjectID, Success: true,
+				Details: map[string]any{
+					"project_name": project, "target_id": f.TargetID.String(), "target_name": t.Name, "scan_id": f.ScanID.String(),
+					"host": f.Host.Name, "port": f.Host.Port, "address": addr.String(),
+				},
+			}); err != nil {
+				return err
+			}
+		}
+		asked = len(rows)
+		return nil
+	})
+	return asked, err
 }

@@ -7,6 +7,7 @@ package sqlc
 
 import (
 	"context"
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,22 +58,57 @@ func (q *Queries) ClearVulnerabilityDB(ctx context.Context) error {
 	return err
 }
 
+const countBlockedRequests = `-- name: CountBlockedRequests :many
+SELECT reason, count(*) AS groups FROM scan_blocked_requests
+WHERE scan_id = $1
+GROUP BY reason
+ORDER BY reason
+`
+
+type CountBlockedRequestsRow struct {
+	Reason string
+	Groups int64
+}
+
+// How many groups there are of each reason.
+func (q *Queries) CountBlockedRequests(ctx context.Context, scanID uuid.UUID) ([]CountBlockedRequestsRow, error) {
+	rows, err := q.db.Query(ctx, countBlockedRequests, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountBlockedRequestsRow
+	for rows.Next() {
+		var i CountBlockedRequestsRow
+		if err := rows.Scan(&i.Reason, &i.Groups); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countScans = `-- name: CountScans :one
 WITH visible AS (
     SELECT p.id, p.name FROM projects p
-    WHERE ($3::bool OR EXISTS (
-          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $4))
-      AND (p.id = $5::uuid OR ($5::uuid IS NULL AND p.archived_at IS NULL))
+    WHERE ($4::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $5))
+      AND (p.id = $6::uuid OR ($6::uuid IS NULL AND p.archived_at IS NULL))
 )
 SELECT count(*) AS total, count(DISTINCT s.project_id) AS projects
 FROM visible p
 JOIN scans s ON s.project_id = p.id
 WHERE ($1::text[] IS NULL OR s.status = ANY($1::text[]))
-  AND ($2::uuid IS NULL OR s.launched_by = $2::uuid)
+  AND ($2::text[] IS NULL OR s.mode = ANY($2::text[]))
+  AND ($3::uuid IS NULL OR s.launched_by = $3::uuid)
 `
 
 type CountScansParams struct {
 	Statuses   []string
+	Modes      []string
 	LaunchedBy *uuid.UUID
 	IsAdmin    bool
 	UserID     uuid.UUID
@@ -87,6 +123,7 @@ type CountScansRow struct {
 func (q *Queries) CountScans(ctx context.Context, arg CountScansParams) (CountScansRow, error) {
 	row := q.db.QueryRow(ctx, countScans,
 		arg.Statuses,
+		arg.Modes,
 		arg.LaunchedBy,
 		arg.IsAdmin,
 		arg.UserID,
@@ -98,9 +135,10 @@ func (q *Queries) CountScans(ctx context.Context, arg CountScansParams) (CountSc
 }
 
 const createScan = `-- name: CreateScan :one
-INSERT INTO scans (id, project_id, number, mode, upload_id, tools, launched_by, created_at)
-VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8::timestamptz)
-RETURNING id, project_id, number, mode, upload_id, tools, status, fail_reason, launched_by, cancelled_by, created_at, started_at, finished_at
+INSERT INTO scans (id, project_id, number, mode, upload_id, target_id, target, intensity, tools, launched_by, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+        $9::text[], $10, $11::timestamptz)
+RETURNING id, project_id, number, mode, upload_id, tools, status, fail_reason, launched_by, cancelled_by, created_at, started_at, finished_at, target_id, target, intensity
 `
 
 type CreateScanParams struct {
@@ -108,7 +146,10 @@ type CreateScanParams struct {
 	ProjectID  uuid.UUID
 	Number     int32
 	Mode       string
-	UploadID   uuid.UUID
+	UploadID   *uuid.UUID
+	TargetID   *uuid.UUID
+	Target     []byte
+	Intensity  *string
 	Tools      []string
 	LaunchedBy uuid.UUID
 	Now        time.Time
@@ -121,6 +162,9 @@ func (q *Queries) CreateScan(ctx context.Context, arg CreateScanParams) (Scan, e
 		arg.Number,
 		arg.Mode,
 		arg.UploadID,
+		arg.TargetID,
+		arg.Target,
+		arg.Intensity,
 		arg.Tools,
 		arg.LaunchedBy,
 		arg.Now,
@@ -140,6 +184,9 @@ func (q *Queries) CreateScan(ctx context.Context, arg CreateScanParams) (Scan, e
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.TargetID,
+		&i.Target,
+		&i.Intensity,
 	)
 	return i, err
 }
@@ -167,7 +214,7 @@ RETURNING id
 
 type FailScanForUploadParams struct {
 	Now      time.Time
-	UploadID uuid.UUID
+	UploadID *uuid.UUID
 }
 
 // The scan waiting for an upload that extraction rejected fails (F-004).
@@ -224,7 +271,7 @@ type FindScanJobRow struct {
 	ScanID    uuid.UUID
 	Tool      string
 	ProjectID uuid.UUID
-	UploadID  uuid.UUID
+	UploadID  *uuid.UUID
 	RootDir   *string
 }
 
@@ -248,13 +295,77 @@ func (q *Queries) FindScanJob(ctx context.Context, arg FindScanJobParams) (FindS
 	return i, err
 }
 
+const findTargetScanJob = `-- name: FindTargetScanJob :one
+SELECT j.id, j.scan_id, j.tool, s.project_id, s.target_id::uuid AS target_id, s.target, s.intensity::text AS intensity, s.launched_by
+FROM scan_jobs j
+JOIN scans s ON s.id = j.scan_id
+WHERE j.tool = ANY($1::text[])
+  AND s.target_id IS NOT NULL AND s.status IN ('queued', 'running')
+  AND ((j.status = 'queued' AND (j.run_after IS NULL OR j.run_after <= $2::timestamptz))
+    OR (j.status = 'running' AND COALESCE(j.seen_at, j.started_at) < $3::timestamptz))
+  -- What this worker is running, even if it could not say so for a while.
+  AND NOT j.id = ANY($4::uuid[])
+  AND NOT EXISTS (
+    SELECT 1 FROM scans os
+    JOIN scan_jobs oj ON oj.scan_id = os.id
+    WHERE os.target_id = s.target_id AND os.number < s.number AND os.status IN ('queued', 'running')
+      AND oj.tool = j.tool AND oj.status IN ('queued', 'running')
+  )
+ORDER BY j.created_at, j.id
+LIMIT 1
+FOR UPDATE OF j, s SKIP LOCKED
+`
+
+type FindTargetScanJobParams struct {
+	Tools       []string
+	Now         time.Time
+	UnseenSince time.Time
+	Own         []uuid.UUID
+}
+
+type FindTargetScanJobRow struct {
+	ID         uuid.UUID
+	ScanID     uuid.UUID
+	Tool       string
+	ProjectID  uuid.UUID
+	TargetID   uuid.UUID
+	Target     []byte
+	Intensity  string
+	LaunchedBy uuid.UUID
+}
+
+// FindScanJob for the scans of targets. A job counts as abandoned when its
+// worker has not said for a while that it goes on, and the scans of a target
+// take turns.
+func (q *Queries) FindTargetScanJob(ctx context.Context, arg FindTargetScanJobParams) (FindTargetScanJobRow, error) {
+	row := q.db.QueryRow(ctx, findTargetScanJob,
+		arg.Tools,
+		arg.Now,
+		arg.UnseenSince,
+		arg.Own,
+	)
+	var i FindTargetScanJobRow
+	err := row.Scan(
+		&i.ID,
+		&i.ScanID,
+		&i.Tool,
+		&i.ProjectID,
+		&i.TargetID,
+		&i.Target,
+		&i.Intensity,
+		&i.LaunchedBy,
+	)
+	return i, err
+}
+
 const finishScanJob = `-- name: FinishScanJob :execrows
 UPDATE scan_jobs SET status = $1, fail_reason = $2, findings = $3,
     files_scanned = $4, files_skipped = $5,
     files_errored = $6,
     manifests = $7, database_updated_at = $8,
-    started_at = NULL, finished_at = $9::timestamptz
-WHERE id = $10 AND status = 'running' AND started_at = $11::timestamptz
+    partial = $9, urls = COALESCE($10, urls),
+    started_at = NULL, finished_at = $11::timestamptz
+WHERE id = $12 AND status = 'running' AND started_at = $13::timestamptz
 `
 
 type FinishScanJobParams struct {
@@ -266,6 +377,8 @@ type FinishScanJobParams struct {
 	FilesErrored      *int32
 	Manifests         *int32
 	DatabaseUpdatedAt *time.Time
+	Partial           bool
+	Urls              *int32
 	Now               time.Time
 	ID                uuid.UUID
 	StartedAt         time.Time
@@ -282,6 +395,8 @@ func (q *Queries) FinishScanJob(ctx context.Context, arg FinishScanJobParams) (i
 		arg.FilesErrored,
 		arg.Manifests,
 		arg.DatabaseUpdatedAt,
+		arg.Partial,
+		arg.Urls,
 		arg.Now,
 		arg.ID,
 		arg.StartedAt,
@@ -293,12 +408,12 @@ func (q *Queries) FinishScanJob(ctx context.Context, arg FinishScanJobParams) (i
 }
 
 const getScan = `-- name: GetScan :one
-SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
+SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, s.target_id, s.target, s.intensity, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
     c.file_name AS upload_file_name, c.files_deleted_at AS upload_files_deleted_at
 FROM scans s
 JOIN users lu ON lu.id = s.launched_by
 LEFT JOIN users cu ON cu.id = s.cancelled_by
-JOIN code_uploads c ON c.id = s.upload_id
+LEFT JOIN code_uploads c ON c.id = s.upload_id
 WHERE s.project_id = $1 AND s.id = $2
 `
 
@@ -311,7 +426,7 @@ type GetScanRow struct {
 	Scan                 Scan
 	LaunchedByUsername   string
 	CancelledByUsername  *string
-	UploadFileName       string
+	UploadFileName       *string
 	UploadFilesDeletedAt *time.Time
 }
 
@@ -332,6 +447,9 @@ func (q *Queries) GetScan(ctx context.Context, arg GetScanParams) (GetScanRow, e
 		&i.Scan.CreatedAt,
 		&i.Scan.StartedAt,
 		&i.Scan.FinishedAt,
+		&i.Scan.TargetID,
+		&i.Scan.Target,
+		&i.Scan.Intensity,
 		&i.LaunchedByUsername,
 		&i.CancelledByUsername,
 		&i.UploadFileName,
@@ -375,8 +493,120 @@ func (q *Queries) GetVulnerabilityDB(ctx context.Context) (time.Time, error) {
 	return updated_at, err
 }
 
+type InsertBlockedRequestsParams struct {
+	ScanID   uuid.UUID
+	Position int32
+	Method   string
+	Url      string
+	Reason   string
+	Count    int64
+}
+
+const keepScanJob = `-- name: KeepScanJob :execrows
+UPDATE scan_jobs SET seen_at = $1::timestamptz
+WHERE id = $2 AND status = 'running' AND started_at = $3::timestamptz
+`
+
+type KeepScanJobParams struct {
+	Now       time.Time
+	ID        uuid.UUID
+	StartedAt time.Time
+}
+
+// Says that a job of a target goes on, while its claim still holds.
+func (q *Queries) KeepScanJob(ctx context.Context, arg KeepScanJobParams) (int64, error) {
+	result, err := q.db.Exec(ctx, keepScanJob, arg.Now, arg.ID, arg.StartedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const listApprovedAddresses = `-- name: ListApprovedAddresses :many
+SELECT host, port, address FROM target_addresses WHERE target_id = $1 AND status = 'approved'
+ORDER BY host, port, address
+`
+
+type ListApprovedAddressesRow struct {
+	Host    string
+	Port    int32
+	Address netip.Addr
+}
+
+// The private addresses that a scan of the target may reach now.
+func (q *Queries) ListApprovedAddresses(ctx context.Context, targetID uuid.UUID) ([]ListApprovedAddressesRow, error) {
+	rows, err := q.db.Query(ctx, listApprovedAddresses, targetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListApprovedAddressesRow
+	for rows.Next() {
+		var i ListApprovedAddressesRow
+		if err := rows.Scan(&i.Host, &i.Port, &i.Address); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBlockedRequests = `-- name: ListBlockedRequests :many
+SELECT method, url, reason, count FROM scan_blocked_requests
+WHERE scan_id = $1 AND ($2::text[] IS NULL OR reason = ANY($2::text[]))
+ORDER BY position
+LIMIT $4::int OFFSET $3::int
+`
+
+type ListBlockedRequestsParams struct {
+	ScanID  uuid.UUID
+	Reasons []string
+	Off     int32
+	Lim     int32
+}
+
+type ListBlockedRequestsRow struct {
+	Method string
+	Url    string
+	Reason string
+	Count  int64
+}
+
+func (q *Queries) ListBlockedRequests(ctx context.Context, arg ListBlockedRequestsParams) ([]ListBlockedRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listBlockedRequests,
+		arg.ScanID,
+		arg.Reasons,
+		arg.Off,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBlockedRequestsRow
+	for rows.Next() {
+		var i ListBlockedRequestsRow
+		if err := rows.Scan(
+			&i.Method,
+			&i.Url,
+			&i.Reason,
+			&i.Count,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScanJobs = `-- name: ListScanJobs :many
-SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored, j.manifests, j.database_updated_at FROM scan_jobs j
+SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored, j.manifests, j.database_updated_at, j.seen_at, j.phase, j.urls, j.requests_sent, j.requests_blocked, j.partial FROM scan_jobs j
 JOIN scans s ON s.id = j.scan_id
 WHERE j.scan_id = ANY($1::uuid[])
 ORDER BY j.scan_id, array_position(s.tools, j.tool)
@@ -408,6 +638,12 @@ func (q *Queries) ListScanJobs(ctx context.Context, scanIds []uuid.UUID) ([]Scan
 			&i.FilesErrored,
 			&i.Manifests,
 			&i.DatabaseUpdatedAt,
+			&i.SeenAt,
+			&i.Phase,
+			&i.Urls,
+			&i.RequestsSent,
+			&i.RequestsBlocked,
+			&i.Partial,
 		); err != nil {
 			return nil, err
 		}
@@ -466,25 +702,27 @@ func (q *Queries) ListScanLaunchers(ctx context.Context, arg ListScanLaunchersPa
 const listScans = `-- name: ListScans :many
 WITH visible AS (
     SELECT p.id, p.name FROM projects p
-    WHERE ($6::bool OR EXISTS (
-          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $7))
-      AND (p.id = $3::uuid OR ($3::uuid IS NULL AND p.archived_at IS NULL))
+    WHERE ($7::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $8))
+      AND (p.id = $4::uuid OR ($4::uuid IS NULL AND p.archived_at IS NULL))
 )
-SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, p.name AS project_name, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
+SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, s.target_id, s.target, s.intensity, p.name AS project_name, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
     c.file_name AS upload_file_name, c.files_deleted_at AS upload_files_deleted_at
 FROM visible p
 JOIN scans s ON s.project_id = p.id
 JOIN users lu ON lu.id = s.launched_by
 LEFT JOIN users cu ON cu.id = s.cancelled_by
-JOIN code_uploads c ON c.id = s.upload_id
+LEFT JOIN code_uploads c ON c.id = s.upload_id
 WHERE ($1::text[] IS NULL OR s.status = ANY($1::text[]))
-  AND ($2::uuid IS NULL OR s.launched_by = $2::uuid)
-ORDER BY CASE WHEN $3::uuid IS NOT NULL THEN s.number END DESC, s.created_at DESC, s.number DESC, s.id
-LIMIT $5::int OFFSET $4::int
+  AND ($2::text[] IS NULL OR s.mode = ANY($2::text[]))
+  AND ($3::uuid IS NULL OR s.launched_by = $3::uuid)
+ORDER BY CASE WHEN $4::uuid IS NOT NULL THEN s.number END DESC, s.created_at DESC, s.number DESC, s.id
+LIMIT $6::int OFFSET $5::int
 `
 
 type ListScansParams struct {
 	Statuses   []string
+	Modes      []string
 	LaunchedBy *uuid.UUID
 	ProjectID  *uuid.UUID
 	Off        int32
@@ -498,7 +736,7 @@ type ListScansRow struct {
 	ProjectName          string
 	LaunchedByUsername   string
 	CancelledByUsername  *string
-	UploadFileName       string
+	UploadFileName       *string
 	UploadFilesDeletedAt *time.Time
 }
 
@@ -509,6 +747,7 @@ type ListScansRow struct {
 func (q *Queries) ListScans(ctx context.Context, arg ListScansParams) ([]ListScansRow, error) {
 	rows, err := q.db.Query(ctx, listScans,
 		arg.Statuses,
+		arg.Modes,
 		arg.LaunchedBy,
 		arg.ProjectID,
 		arg.Off,
@@ -537,6 +776,9 @@ func (q *Queries) ListScans(ctx context.Context, arg ListScansParams) ([]ListSca
 			&i.Scan.CreatedAt,
 			&i.Scan.StartedAt,
 			&i.Scan.FinishedAt,
+			&i.Scan.TargetID,
+			&i.Scan.Target,
+			&i.Scan.Intensity,
 			&i.ProjectName,
 			&i.LaunchedByUsername,
 			&i.CancelledByUsername,
@@ -662,6 +904,55 @@ func (q *Queries) ScanJobClaimed(ctx context.Context, arg ScanJobClaimedParams) 
 	return column_1, err
 }
 
+const setScanJobFigures = `-- name: SetScanJobFigures :execrows
+UPDATE scan_jobs SET requests_sent = $1::bigint, requests_blocked = $2::bigint
+WHERE id = $3 AND status IN ('done', 'failed', 'cancelled')
+`
+
+type SetScanJobFiguresParams struct {
+	RequestsSent    int64
+	RequestsBlocked int64
+	ID              uuid.UUID
+}
+
+// The last figures of a job of a target, when it ended or was cancelled.
+func (q *Queries) SetScanJobFigures(ctx context.Context, arg SetScanJobFiguresParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setScanJobFigures, arg.RequestsSent, arg.RequestsBlocked, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setScanJobProgress = `-- name: SetScanJobProgress :exec
+UPDATE scan_jobs SET phase = COALESCE($1, phase), urls = COALESCE($2, urls),
+    requests_sent = COALESCE($3, requests_sent),
+    requests_blocked = COALESCE($4, requests_blocked)
+WHERE id = $5 AND status = 'running' AND started_at = $6::timestamptz
+`
+
+type SetScanJobProgressParams struct {
+	Phase           *string
+	Urls            *int32
+	RequestsSent    *int64
+	RequestsBlocked *int64
+	ID              uuid.UUID
+	StartedAt       time.Time
+}
+
+// How a running job of a target goes. What is null stays as it was.
+func (q *Queries) SetScanJobProgress(ctx context.Context, arg SetScanJobProgressParams) error {
+	_, err := q.db.Exec(ctx, setScanJobProgress,
+		arg.Phase,
+		arg.Urls,
+		arg.RequestsSent,
+		arg.RequestsBlocked,
+		arg.ID,
+		arg.StartedAt,
+	)
+	return err
+}
+
 const setVulnerabilityDB = `-- name: SetVulnerabilityDB :exec
 INSERT INTO vulnerability_db (updated_at) VALUES ($1)
 ON CONFLICT (singleton) DO UPDATE SET updated_at = EXCLUDED.updated_at
@@ -716,7 +1007,9 @@ func (q *Queries) StartScan(ctx context.Context, arg StartScanParams) error {
 }
 
 const startScanJob = `-- name: StartScanJob :exec
-UPDATE scan_jobs SET status = 'running', started_at = $1::timestamptz WHERE id = $2
+UPDATE scan_jobs SET status = 'running', started_at = $1::timestamptz, seen_at = $1::timestamptz,
+    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL
+WHERE id = $2
 `
 
 type StartScanJobParams struct {
@@ -724,6 +1017,7 @@ type StartScanJobParams struct {
 	ID  uuid.UUID
 }
 
+// A job that starts again starts from nothing.
 func (q *Queries) StartScanJob(ctx context.Context, arg StartScanJobParams) error {
 	_, err := q.db.Exec(ctx, startScanJob, arg.Now, arg.ID)
 	return err

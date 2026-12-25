@@ -13,6 +13,7 @@ import {
   FINDING_ID,
   FIRST_SCAN_ID,
   secretVulnerability,
+  targetVulnerability,
   vulnerability,
   vulnerabilityList,
 } from "../test/findings.ts";
@@ -265,6 +266,17 @@ describe("FindingDetailPage", () => {
     });
     expect(panel.getByText("Stored redacted. The full value is never kept.")).toBeTruthy();
     expect(document.querySelector("pre")).toBeNull();
+  });
+
+  it("shows where a finding of a target is, as text and never as a link", async () => {
+    setup(project(), targetVulnerability());
+    const place = "GET https://staging.example.com/products?sort=1";
+    const panel = within(await screen.findByRole("region", { name: "Location · HTTP" }));
+    expect(panel.getByText(place)).toBeTruthy();
+    expect(panel.queryByRole("link")).toBeNull();
+    expect(screen.getByText(/DAST · ZAP/)).toBeTruthy();
+    // In the list of scans that found it too.
+    expect(screen.getAllByTitle(place)).not.toHaveLength(0);
   });
 
   it("copies the path", async () => {

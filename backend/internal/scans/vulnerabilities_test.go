@@ -147,7 +147,7 @@ func TestUnfinishedToolsFixNothing(t *testing.T) {
 	if _, err := f.svc.Cancel(f.ctx, f.analyst, f.project, s.ID, testMeta); err != nil {
 		t.Fatal(err)
 	}
-	f.sched.finish(f.ctx, f.sched.logger, j, "done", nil, &Outcome{Findings: []Finding{sampleFinding(1)}})
+	f.sched.finish(f.ctx, f.sched.logger, j, result{out: &Outcome{Findings: []Finding{sampleFinding(1)}}})
 	f.want("cancelled", open)
 }
 
@@ -194,7 +194,7 @@ func TestScansOfAProjectTakeTurnsPerTool(t *testing.T) {
 	f.noClaim()
 	// Another project does not wait.
 	up := f.upload(f.other, "ready")
-	if _, err := f.svc.Launch(f.ctx, f.outsider, f.other, Launch{Mode: ModeSAST, UploadID: up, Tools: []string{"opengrep"}}, testMeta); err != nil {
+	if _, err := f.svc.Launch(f.ctx, f.outsider, f.other, Launch{Mode: ModeSAST, UploadID: &up, Tools: []string{"opengrep"}}, testMeta); err != nil {
 		t.Fatal(err)
 	}
 	if j := f.claim(); j.ProjectID != f.other {
@@ -289,7 +289,7 @@ func TestLateScanChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := found(sampleFinding(1), sampleFinding(2))
-	f.sched.finish(f.ctx, f.sched.logger, late, "done", nil, &out)
+	f.sched.finish(f.ctx, f.sched.logger, late, result{out: &out})
 	if n := f.countFindings(old.ID); n != 2 {
 		t.Fatalf("%d findings stored", n)
 	}

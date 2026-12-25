@@ -1,21 +1,26 @@
 -- F-011: grouping a finished job's findings into the project's
 -- vulnerabilities, in its outcome's transaction. A tool's jobs in one
 -- project run in scan order (FindScanJob), so a job is always newer than
--- what its tool's vulnerabilities already hold.
+-- what its tool's vulnerabilities already hold. For scans of targets, all
+-- that is said about the project is about the target: target_id is null for
+-- the others.
 
--- Whether the tool already finished in a newer scan of the project.
+-- Whether the tool already gave results in a newer scan of the project.
 -- name: NewerScanDone :one
 SELECT EXISTS (
     SELECT 1 FROM scans n
     JOIN scan_jobs j ON j.scan_id = n.id
-    WHERE n.project_id = @project_id AND j.tool = @tool AND j.status = 'done'
+    WHERE n.project_id = @project_id AND n.target_id IS NOT DISTINCT FROM sqlc.narg(target_id)::uuid
+      AND j.tool = @tool AND (j.status = 'done' OR j.partial)
       AND n.number > (SELECT s.number FROM scans s WHERE s.id = @scan_id)
 )::bool;
 
 -- Holds the tool's vulnerabilities until the end of the transaction, so that
 -- triage (F-012) waits and the next statements see what it saved.
 -- name: LockToolVulnerabilities :exec
-SELECT id FROM vulnerabilities WHERE project_id = @project_id AND tool = @tool ORDER BY id FOR UPDATE;
+SELECT id FROM vulnerabilities
+WHERE project_id = @project_id AND tool = @tool AND target_id IS NOT DISTINCT FROM sqlc.narg(target_id)::uuid
+ORDER BY id FOR UPDATE;
 
 -- Vulnerabilities the job found that a scan changes back:
 -- - fixed ones get the status they had before a scan fixed them, or open if a
@@ -53,10 +58,10 @@ SELECT id, 'status', sqlc.arg(scan_id)::uuid, from_status, next, sqlc.arg(now)::
 -- or empty.
 -- name: UpsertVulnerabilities :execrows
 INSERT INTO vulnerabilities (
-    project_id, fingerprint, fingerprint_version, category, tool, file_path, status, first_scan_id, last_scan_id,
+    project_id, fingerprint, fingerprint_version, category, tool, target_id, file_path, status, first_scan_id, last_scan_id,
     cvss31_score, cvss31_finding_id, cvss40_score, cvss40_finding_id, created_at, updated_at
 )
-SELECT f.project_id, f.fingerprint, @fingerprint_version::smallint, min(f.category), min(f.tool),
+SELECT f.project_id, f.fingerprint, @fingerprint_version::smallint, min(f.category), min(f.tool), sqlc.narg(target_id)::uuid,
     min(CASE WHEN sqlc.arg(root_dir)::text <> '' AND starts_with(f.file_path, sqlc.arg(root_dir)::text || '/')
         THEN substr(f.file_path, char_length(sqlc.arg(root_dir)::text) + 2) ELSE f.file_path END),
     'open', f.scan_id, f.scan_id,
@@ -100,8 +105,19 @@ ORDER BY e.vulnerability_id, e.version;
 -- Open and confirmed vulnerabilities of the tool that the scan did not find.
 -- Runs after UpsertVulnerabilities.
 -- name: ListMissingVulnerabilities :many
-SELECT id, file_path FROM vulnerabilities
-WHERE project_id = @project_id AND tool = @tool AND status IN ('open', 'confirmed') AND last_scan_id <> @scan_id;
+SELECT id, file_path::text AS file_path FROM vulnerabilities
+WHERE project_id = @project_id AND tool = @tool AND target_id IS NULL AND status IN ('open', 'confirmed') AND last_scan_id <> @scan_id;
+
+-- The same for the target of a scan, with the rule and the affected URLs of
+-- the last time each one was found.
+-- name: ListMissingTargetVulnerabilities :many
+SELECT v.id, f.rule_id, e.urls
+FROM vulnerabilities v
+JOIN findings f ON f.id = v.cvss40_finding_id
+JOIN finding_evidence e ON e.finding_id = f.id
+WHERE v.project_id = @project_id AND v.tool = @tool AND v.target_id = sqlc.arg(target_id)::uuid
+  AND v.status IN ('open', 'confirmed') AND v.last_scan_id <> @scan_id
+ORDER BY v.id;
 
 -- name: FixVulnerabilities :execrows
 WITH missing AS (
@@ -119,19 +135,20 @@ SELECT id, 'status', sqlc.arg(scan_id)::uuid, from_status, 'fixed', sqlc.arg(now
 -- finding of its last scan with the highest original score in the displayed
 -- CVSS version.
 
--- The scan of each project whose new vulnerabilities are marked: the newest
--- finished one, unless no tool had finished in an older one. Without
--- project_ids, of every project: SearchVulnerabilities then keeps those the
--- caller may see.
+-- The scans whose new vulnerabilities are marked: the newest finished one of
+-- the code of each project, and of each of its targets, unless no tool had
+-- given results in an older one of the same. Without project_ids, of every
+-- project: SearchVulnerabilities then keeps those the caller may see.
 -- name: NewestComparableScans :many
 SELECT s.id FROM (
-    SELECT DISTINCT ON (n.project_id) n.id, n.project_id, n.number FROM scans n
+    SELECT DISTINCT ON (n.project_id, n.target_id) n.id, n.project_id, n.target_id, n.number FROM scans n
     WHERE n.status IN ('done', 'failed', 'cancelled')
       AND (sqlc.narg(project_ids)::uuid[] IS NULL OR n.project_id = ANY(sqlc.narg(project_ids)::uuid[]))
-    ORDER BY n.project_id, n.number DESC
+    ORDER BY n.project_id, n.target_id, n.number DESC
 ) s
 WHERE EXISTS (SELECT 1 FROM scans o JOIN scan_jobs j ON j.scan_id = o.id
-              WHERE o.project_id = s.project_id AND o.number < s.number AND j.status = 'done');
+              WHERE o.project_id = s.project_id AND o.target_id IS NOT DISTINCT FROM s.target_id
+                AND o.number < s.number AND (j.status = 'done' OR j.partial));
 
 -- The vulnerabilities that match the filters, of one project or of all those
 -- not archived: a page of their IDs, most severe first, then by location, and
@@ -158,7 +175,7 @@ WITH visible AS (
     SELECT v.id, v.project_id, v.project_name, v.cvss_version, v.score,
         CASE WHEN v.score >= 9.0 THEN 'critical' WHEN v.score >= 7.0 THEN 'high' WHEN v.score >= 4.0 THEN 'medium'
             WHEN v.score > 0 THEN 'low' ELSE 'none' END AS severity,
-        f.file_path, f.start_line, f.start_col, f.package, f.rule_id
+        COALESCE(f.file_path, f.url) AS place, f.start_line, f.start_col, f.package, f.rule_id
     FROM scored v
     JOIN findings f ON f.id = v.lead_id
     WHERE (sqlc.narg(statuses)::text[] IS NULL OR v.status = ANY(sqlc.narg(statuses)::text[]))
@@ -175,6 +192,7 @@ WITH visible AS (
             AND x.cwe && sqlc.narg(cwes)::int[]))
       AND (sqlc.narg(pattern)::text IS NULL
           OR f.title ILIKE sqlc.narg(pattern)::text OR f.file_path ILIKE sqlc.narg(pattern)::text
+          OR f.url ILIKE sqlc.narg(pattern)::text
           OR f.package ILIKE sqlc.narg(pattern)::text
           OR EXISTS (SELECT 1 FROM vulnerability_texts t WHERE t.vulnerability_id = v.id AND t.field = 'title' AND t.body ILIKE sqlc.narg(pattern)::text)
           OR EXISTS (
@@ -184,7 +202,7 @@ WITH visible AS (
 ), chosen AS (
     SELECT * FROM matched WHERE sqlc.narg(severities)::text[] IS NULL OR severity = ANY(sqlc.narg(severities)::text[])
 ), page AS (
-    SELECT id, row_number() OVER (ORDER BY score DESC, project_name, file_path, start_line, start_col, package, rule_id, id) AS n
+    SELECT id, row_number() OVER (ORDER BY score DESC, project_name, place, start_line, start_col, package, rule_id, id) AS n
     FROM chosen
     ORDER BY n
     LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(off)::int
@@ -239,7 +257,7 @@ WITH visible AS (
           SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = @user_id))
       AND (p.id = sqlc.narg(project_id)::uuid OR (sqlc.narg(project_id)::uuid IS NULL AND p.archived_at IS NULL))
 ), scored AS MATERIALIZED (
-    SELECT v.status, v.tool, f.owasp, v.status IN ('open', 'confirmed') AS is_open,
+    SELECT v.status, v.tool, v.category, f.owasp, v.status IN ('open', 'confirmed') AS is_open,
         COALESCE(a.score, CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_score ELSE v.cvss40_score END) AS score
     FROM visible p
     JOIN vulnerabilities v ON v.project_id = p.id
@@ -250,6 +268,8 @@ WITH visible AS (
     UNION ALL
     SELECT 'severity', CASE WHEN score >= 9.0 THEN 'critical' WHEN score >= 7.0 THEN 'high' WHEN score >= 4.0 THEN 'medium'
         WHEN score > 0 THEN 'low' ELSE 'none' END FROM scored WHERE is_open
+    UNION ALL
+    SELECT 'mode', CASE WHEN category = 'dast' THEN 'black_box' ELSE 'sast' END FROM scored WHERE is_open
     UNION ALL
     SELECT 'tool', tool FROM scored WHERE is_open
     UNION ALL

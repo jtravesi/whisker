@@ -1,6 +1,6 @@
 // Package scans implements the scan lifecycle of F-004 (F-011 partial):
-// launching a scan on an upload, one sandboxed job per tool, cancelling,
-// and the history the API lists.
+// launching a scan on an upload or on a target (F-007), one sandboxed job per
+// tool, cancelling, and the history the API lists.
 //
 // The api side (Service) records scans and their jobs; it never touches
 // Docker (SEC-12). The worker side (Scheduler) claims jobs from the
@@ -10,7 +10,9 @@ package scans
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -22,6 +24,8 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/projects"
+	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/targets"
 )
 
 // Status of a scan.
@@ -36,8 +40,21 @@ const (
 	StatusCancelled Status = "cancelled"
 )
 
-// ModeSAST is the only scan mode in 0.1.
-const ModeSAST = "sast"
+// Scan modes. ModeSAST analyses the code of an upload, and ModeBlackBox a
+// target, without credentials.
+const (
+	ModeSAST     = "sast"
+	ModeBlackBox = "black_box"
+)
+
+// Modes lists them.
+var Modes = []string{ModeSAST, ModeBlackBox}
+
+// Intensities of a scan of a target.
+const (
+	IntensityPassive = "passive"
+	IntensityFull    = "full"
+)
 
 // Scan fail reasons.
 const (
@@ -51,6 +68,10 @@ const (
 	JobFailOutOfMemory    = "out_of_memory"
 	JobFailToolError      = "tool_error"
 	JobFailOutputTooLarge = "output_too_large"
+	// Of scans of a target.
+	JobFailUnreachable = "target_unreachable"
+	JobFailCertificate = "invalid_certificate"
+	JobFailAddress     = "address_not_allowed"
 )
 
 var (
@@ -64,8 +85,11 @@ var (
 	ErrUploadUsed = errors.New("upload is used by another scan")
 	// ErrToolUnavailable: the server does not offer the tool (yet).
 	ErrToolUnavailable = errors.New("tool is not available")
-	// ErrInvalid: bad mode or tool list.
+	// ErrInvalid: bad mode or tool list, or what another mode needs.
 	ErrInvalid = errors.New("invalid scan request")
+	// ErrNotConfirmed: a full scan can change data in the target, and the
+	// person did not accept it.
+	ErrNotConfirmed = errors.New("a full scan needs a confirmation")
 	// ErrScanFinished: the scan already ended; it cannot be cancelled.
 	ErrScanFinished = errors.New("scan already finished")
 )
@@ -78,11 +102,15 @@ type Scan struct {
 	ID        uuid.UUID
 	ProjectID uuid.UUID
 	// ProjectName is set in lists only.
-	ProjectName    string
-	Number         int32
-	Mode           string
-	Status         Status
-	FailReason     *string
+	ProjectName string
+	Number      int32
+	Mode        string
+	Status      Status
+	FailReason  *string
+	// Target and Intensity are set for ModeBlackBox, and the upload for
+	// ModeSAST.
+	Target         *TargetCopy
+	Intensity      string
 	UploadID       uuid.UUID
 	UploadFileName string
 	// CodeDeletedAt is set once the upload's code was deleted (F-003: "a
@@ -99,6 +127,30 @@ type Scan struct {
 	Jobs                []Job
 }
 
+// TargetCopy is the target of a scan as it was at launch: later changes to it
+// do not affect the scan.
+type TargetCopy struct {
+	ID                 uuid.UUID     `json:"-"`
+	Name               string        `json:"name"`
+	StartURL           string        `json:"start_url"`
+	Scope              scope.Scope   `json:"scope"`
+	MaxRequestsPerSec  int           `json:"max_requests_per_second"`
+	AcceptInvalidCerts bool          `json:"accept_invalid_certificates"`
+	Authorisation      Authorisation `json:"authorisation"`
+}
+
+// Authorisation is the one that a scan used (SEC-03). It is also a copy: the
+// original goes with its target.
+type Authorisation struct {
+	ID         uuid.UUID `json:"id"`
+	Reference  string    `json:"reference"`
+	RecordedBy User      `json:"recorded_by"`
+	RecordedAt time.Time `json:"recorded_at"`
+}
+
+// Requests counts those of a scan of a target.
+type Requests struct{ Sent, Blocked int64 }
+
 // Job is one tool's job in a scan.
 type Job struct {
 	Tool       string
@@ -110,22 +162,34 @@ type Job struct {
 	// Manifests and DatabaseUpdatedAt are set by done dependency scans.
 	Manifests         *int32
 	DatabaseUpdatedAt *time.Time
-	StartedAt         *time.Time
-	FinishedAt        *time.Time
+	// Partial: it ran out of time, and Findings are what it had until then.
+	Partial bool
+	// Of scans of a target: the phase is the last one, and the figures are
+	// those so far.
+	Phase      *string
+	URLs       *int32
+	Requests   *Requests
+	StartedAt  *time.Time
+	FinishedAt *time.Time
 }
 
 // Launch is a request to launch a scan.
 type Launch struct {
-	Mode     string
-	UploadID uuid.UUID
-	Tools    []string
+	Mode string
+	// UploadID is for ModeSAST. The rest, but Tools, is for ModeBlackBox.
+	UploadID  *uuid.UUID
+	TargetID  *uuid.UUID
+	Intensity string
+	// AcceptChanges: the person accepts that data in the target may change.
+	AcceptChanges bool
+	Tools         []string
 }
 
 // Config holds the api side's settings.
 type Config struct {
-	// Available lists the tools the worker runs. A scan asking for any
-	// other is refused.
-	Available []string
+	// Available lists the tools the worker runs on code, and OnTargets those
+	// it runs on targets. A scan asking for any other is refused.
+	Available, OnTargets []string
 	// NeedDatabase lists the tools that need the vulnerability database:
 	// refused until there is one (F-005).
 	NeedDatabase []string
@@ -134,6 +198,8 @@ type Config struct {
 // ToolInfo is a tool the server knows, and whether a scan can use it now.
 type ToolInfo struct {
 	Name string
+	// Mode of the scans it is for.
+	Mode string
 	// DatabaseMissing: it waits for the first vulnerability database.
 	DatabaseMissing bool
 	// DatabaseUpdatedAt is the database's publication date, for tools
@@ -160,7 +226,21 @@ func (s *Service) inTx(ctx context.Context, fn func(q *sqlc.Queries) error) erro
 }
 
 func (s *Service) validate(l Launch) error {
-	if l.Mode != ModeSAST || len(l.Tools) == 0 || len(l.Tools) > MaxTools {
+	available := s.cfg.Available
+	switch l.Mode {
+	case ModeSAST:
+		if l.UploadID == nil || l.TargetID != nil || l.Intensity != "" || l.AcceptChanges {
+			return ErrInvalid
+		}
+	case ModeBlackBox:
+		if l.TargetID == nil || l.UploadID != nil || (l.Intensity != IntensityPassive && l.Intensity != IntensityFull) {
+			return ErrInvalid
+		}
+		available = s.cfg.OnTargets
+	default:
+		return ErrInvalid
+	}
+	if len(l.Tools) == 0 || len(l.Tools) > MaxTools {
 		return ErrInvalid
 	}
 	seen := make(map[string]bool, len(l.Tools))
@@ -171,9 +251,12 @@ func (s *Service) validate(l Launch) error {
 		seen[t] = true
 	}
 	for _, t := range l.Tools {
-		if !slices.Contains(s.cfg.Available, t) {
+		if !slices.Contains(available, t) {
 			return ErrToolUnavailable
 		}
+	}
+	if l.Intensity == IntensityFull && !l.AcceptChanges {
+		return ErrNotConfirmed
 	}
 	return nil
 }
@@ -191,12 +274,16 @@ func (s *Service) tools(ctx context.Context, q *sqlc.Queries) ([]ToolInfo, error
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
-	out := make([]ToolInfo, len(s.cfg.Available))
-	for i, name := range s.cfg.Available {
-		out[i].Name = name
+	out := make([]ToolInfo, 0, len(s.cfg.Available)+len(s.cfg.OnTargets))
+	for _, name := range s.cfg.Available {
+		t := ToolInfo{Name: name, Mode: ModeSAST}
 		if slices.Contains(s.cfg.NeedDatabase, name) {
-			out[i].DatabaseMissing, out[i].DatabaseUpdatedAt = updated == nil, updated
+			t.DatabaseMissing, t.DatabaseUpdatedAt = updated == nil, updated
 		}
+		out = append(out, t)
+	}
+	for _, name := range s.cfg.OnTargets {
+		out = append(out, ToolInfo{Name: name, Mode: ModeBlackBox})
 	}
 	return out, nil
 }
@@ -215,11 +302,14 @@ func (s *Service) checkReady(ctx context.Context, q *sqlc.Queries, wanted []stri
 	return nil
 }
 
-// Launch records a scan on one of the project's uploads, with one queued
-// job per tool, and audits it. p must be an Analyst, Manager or admin and
-// the project active, both checked under the project lock. The upload is
-// marked as used in the same transaction: one upload, one scan (F-003).
-// An upload still being extracted is accepted; its jobs wait for it.
+// Launch records a scan on one of the project's uploads or targets, with one
+// queued job per tool, and audits it. p must be an Analyst, Manager or admin
+// and the project active, both checked under the project lock.
+//
+// An upload is marked as used in the same transaction: one upload, one scan
+// (F-003). One still being extracted is accepted; its jobs wait for it. A
+// target must be authorised and its private addresses approved, and the scan
+// keeps a copy of it (F-007).
 func (s *Service) Launch(ctx context.Context, p auth.Principal, projectID uuid.UUID, l Launch, meta auth.RequestMeta) (Scan, error) {
 	var id uuid.UUID
 	err := s.inTx(ctx, func(q *sqlc.Queries) error {
@@ -237,20 +327,20 @@ func (s *Service) Launch(ctx context.Context, p auth.Principal, projectID uuid.U
 			return err
 		}
 		now := s.now()
-		if _, err := q.MarkUploadScanned(ctx, sqlc.MarkUploadScannedParams{ProjectID: projectID, ID: l.UploadID, Now: now}); err != nil {
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			return uploadUnusable(ctx, q, projectID, l.UploadID)
+		params := sqlc.CreateScanParams{ID: uuid.New(), ProjectID: projectID, Mode: l.Mode, Tools: l.Tools, LaunchedBy: p.UserID, Now: now}
+		var details map[string]any
+		if l.Mode == ModeBlackBox {
+			details, err = useTarget(ctx, q, &params, l)
+		} else {
+			details, err = useUpload(ctx, q, &params, l)
 		}
-		number, err := q.NextScanNumber(ctx, projectID)
 		if err != nil {
 			return err
 		}
-		scan, err := q.CreateScan(ctx, sqlc.CreateScanParams{
-			ID: uuid.New(), ProjectID: projectID, Number: number, Mode: l.Mode, UploadID: l.UploadID,
-			Tools: l.Tools, LaunchedBy: p.UserID, Now: now,
-		})
+		if params.Number, err = q.NextScanNumber(ctx, projectID); err != nil {
+			return err
+		}
+		scan, err := q.CreateScan(ctx, params)
 		if err != nil {
 			return err
 		}
@@ -260,16 +350,49 @@ func (s *Service) Launch(ctx context.Context, p auth.Principal, projectID uuid.U
 			}
 		}
 		id = scan.ID
-		ev := projects.AuditEvent(p, a, audit.ActionScanLaunched, meta, map[string]any{
-			"scan_id": scan.ID.String(), "number": scan.Number, "mode": scan.Mode,
-			"tools": scan.Tools, "upload_id": l.UploadID.String(),
-		})
+		details["scan_id"], details["number"], details["mode"], details["tools"] = scan.ID.String(), scan.Number, scan.Mode, scan.Tools
+		ev := projects.AuditEvent(p, a, audit.ActionScanLaunched, meta, details)
 		return audit.Record(ctx, q, now, ev)
 	})
 	if err != nil {
 		return Scan{}, err
 	}
 	return get(ctx, sqlc.New(s.pool), projectID, id)
+}
+
+// useUpload marks the upload as used and puts it in the scan. It returns what
+// the audit log says about it.
+func useUpload(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams, l Launch) (map[string]any, error) {
+	if _, err := q.MarkUploadScanned(ctx, sqlc.MarkUploadScannedParams{ProjectID: scan.ProjectID, ID: *l.UploadID, Now: scan.Now}); err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		return nil, uploadUnusable(ctx, q, scan.ProjectID, *l.UploadID)
+	}
+	scan.UploadID = l.UploadID
+	return map[string]any{"upload_id": l.UploadID.String()}, nil
+}
+
+// useTarget is useUpload for a target, which it copies.
+func useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams, l Launch) (map[string]any, error) {
+	t, err := targets.Load(ctx, q, scan.ProjectID, *l.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.Scannable(); err != nil {
+		return nil, err
+	}
+	auth := t.Authorisation
+	scan.Target, err = json.Marshal(TargetCopy{
+		Name: t.Name, StartURL: t.StartURL, Scope: t.Scope, MaxRequestsPerSec: t.MaxRequestsPerSec, AcceptInvalidCerts: t.AcceptInvalidCerts,
+		Authorisation: Authorisation{
+			ID: auth.ID, Reference: auth.Reference, RecordedBy: User(auth.RecordedBy), RecordedAt: auth.RecordedAt,
+		},
+	})
+	scan.TargetID, scan.Intensity = &t.ID, &l.Intensity
+	return map[string]any{
+		"target_id": t.ID.String(), "target_name": t.Name, "intensity": l.Intensity, "authorisation_id": auth.ID.String(),
+	}, err
 }
 
 // uploadUnusable says why an upload cannot be scanned.
@@ -304,17 +427,18 @@ func viewer(ctx context.Context, q *sqlc.Queries, p auth.Principal, projectID uu
 
 // Filter selects scans. Each one must match every field set.
 type Filter struct {
-	// Statuses matches any of them.
+	// Statuses and Modes match any of them.
 	Statuses   []Status
+	Modes      []string
 	LaunchedBy *uuid.UUID
 	// Limit and Offset choose the page.
 	Limit, Offset int32
 }
 
-// User is who launched a scan.
+// User is a person named in a scan.
 type User struct {
-	ID       uuid.UUID
-	Username string
+	ID       uuid.UUID `json:"id"`
+	Username string    `json:"username"`
 }
 
 // Page is what a Filter selects, newest first.
@@ -354,13 +478,13 @@ func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UU
 			}
 		}
 		rows, err := q.ListScans(ctx, sqlc.ListScansParams{
-			UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID, Statuses: statuses, LaunchedBy: f.LaunchedBy, Lim: f.Limit, Off: f.Offset,
+			UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID, Statuses: statuses, Modes: f.Modes, LaunchedBy: f.LaunchedBy, Lim: f.Limit, Off: f.Offset,
 		})
 		if err != nil {
 			return err
 		}
 		n, err := q.CountScans(ctx, sqlc.CountScansParams{
-			UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID, Statuses: statuses, LaunchedBy: f.LaunchedBy,
+			UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID, Statuses: statuses, Modes: f.Modes, LaunchedBy: f.LaunchedBy,
 		})
 		if err != nil {
 			return err
@@ -375,7 +499,10 @@ func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UU
 		}
 		ids := make([]uuid.UUID, 0, len(rows))
 		for _, r := range rows {
-			scan := fromRow(r.Scan, r.LaunchedByUsername, r.CancelledByUsername, r.UploadFileName)
+			scan, err := fromRow(r.Scan, r.LaunchedByUsername, r.CancelledByUsername, r.UploadFileName)
+			if err != nil {
+				return err
+			}
 			scan.CodeDeletedAt, scan.ProjectName = r.UploadFilesDeletedAt, r.ProjectName
 			out.Scans = append(out.Scans, scan)
 			ids = append(ids, r.Scan.ID)
@@ -405,7 +532,10 @@ func get(ctx context.Context, q *sqlc.Queries, projectID, id uuid.UUID) (Scan, e
 	if err != nil {
 		return Scan{}, err
 	}
-	s := fromRow(r.Scan, r.LaunchedByUsername, r.CancelledByUsername, r.UploadFileName)
+	s, err := fromRow(r.Scan, r.LaunchedByUsername, r.CancelledByUsername, r.UploadFileName)
+	if err != nil {
+		return Scan{}, err
+	}
 	s.CodeDeletedAt = r.UploadFilesDeletedAt
 	out := []Scan{s}
 	if err := attachJobs(ctx, q, out, []uuid.UUID{id}); err != nil {
@@ -456,14 +586,33 @@ func (s *Service) Cancel(ctx context.Context, p auth.Principal, projectID, id uu
 	return get(ctx, sqlc.New(s.pool), projectID, id)
 }
 
-func fromRow(r sqlc.Scan, launchedBy string, cancelledBy *string, fileName string) Scan {
-	return Scan{
+func fromRow(r sqlc.Scan, launchedBy string, cancelledBy, fileName *string) (Scan, error) {
+	s := Scan{
 		ID: r.ID, ProjectID: r.ProjectID, Number: r.Number, Mode: r.Mode, Status: Status(r.Status),
-		FailReason: r.FailReason, UploadID: r.UploadID, UploadFileName: fileName, Tools: r.Tools,
+		FailReason: r.FailReason, Tools: r.Tools,
 		LaunchedBy: r.LaunchedBy, LaunchedByUsername: launchedBy,
 		CancelledBy: r.CancelledBy, CancelledByUsername: cancelledBy,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 	}
+	if r.UploadID != nil && fileName != nil {
+		s.UploadID, s.UploadFileName = *r.UploadID, *fileName
+	}
+	if r.TargetID != nil && r.Intensity != nil {
+		t, err := targetCopy(*r.TargetID, r.Target)
+		if err != nil {
+			return Scan{}, err
+		}
+		s.Target, s.Intensity = &t, *r.Intensity
+	}
+	return s, nil
+}
+
+func targetCopy(id uuid.UUID, stored []byte) (TargetCopy, error) {
+	t := TargetCopy{ID: id}
+	if err := json.Unmarshal(stored, &t); err != nil {
+		return TargetCopy{}, fmt.Errorf("target of a scan: %w", err)
+	}
+	return t, nil
 }
 
 func attachJobs(ctx context.Context, q *sqlc.Queries, scans []Scan, ids []uuid.UUID) error {
@@ -480,6 +629,10 @@ func attachJobs(ctx context.Context, q *sqlc.Queries, scans []Scan, ids []uuid.U
 			Tool: j.Tool, Status: Status(j.Status), FailReason: j.FailReason, Findings: j.Findings,
 			StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 			Manifests: j.Manifests, DatabaseUpdatedAt: j.DatabaseUpdatedAt,
+			Partial: j.Partial, Phase: j.Phase, URLs: j.Urls,
+		}
+		if j.RequestsSent != nil && j.RequestsBlocked != nil {
+			job.Requests = &Requests{Sent: *j.RequestsSent, Blocked: *j.RequestsBlocked}
 		}
 		if j.FilesScanned != nil && j.FilesSkipped != nil && j.FilesErrored != nil {
 			job.Files = &Files{Scanned: int(*j.FilesScanned), Skipped: int(*j.FilesSkipped), Errored: int(*j.FilesErrored)}
@@ -493,4 +646,68 @@ func attachJobs(ctx context.Context, q *sqlc.Queries, scans []Scan, ids []uuid.U
 		}
 	}
 	return nil
+}
+
+// Blocked is a group of equal requests that the scope-gateway did not let
+// through. All of it comes from the scanned application (SEC-16).
+type Blocked struct {
+	// Method is empty if the request could not be read.
+	Method string
+	// URL has no credentials or query string.
+	URL    string
+	Reason string
+	Count  int64
+}
+
+// BlockedPage is a page of them.
+type BlockedPage struct {
+	Requests []Blocked
+	// Total counts the groups with the reasons asked for, and Reasons are
+	// those of all the groups.
+	Total   int64
+	Reasons []string
+}
+
+// BlockedRequests returns the requests of a scan that were blocked, with any
+// of the reasons, or all of them. A scan of code has none.
+func (s *Service) BlockedRequests(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, reasons []string, limit, offset int32) (BlockedPage, error) {
+	out := BlockedPage{Requests: []Blocked{}, Reasons: []string{}}
+	if len(reasons) == 0 {
+		reasons = nil // no filter
+	}
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		if err := viewer(ctx, q, p, projectID); err != nil {
+			return err
+		}
+		ok, err := q.ScanInProject(ctx, sqlc.ScanInProjectParams{ProjectID: projectID, ID: id})
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotFound
+		}
+		counts, err := q.CountBlockedRequests(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, c := range counts {
+			out.Reasons = append(out.Reasons, c.Reason)
+			if reasons == nil || slices.Contains(reasons, c.Reason) {
+				out.Total += c.Groups
+			}
+		}
+		rows, err := q.ListBlockedRequests(ctx, sqlc.ListBlockedRequestsParams{ScanID: id, Reasons: reasons, Lim: limit, Off: offset})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			out.Requests = append(out.Requests, Blocked{Method: r.Method, URL: r.Url, Reason: r.Reason, Count: r.Count})
+		}
+		return nil
+	})
+	if err != nil {
+		return BlockedPage{}, err
+	}
+	return out, nil
 }

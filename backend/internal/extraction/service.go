@@ -302,7 +302,7 @@ func (s *Service) reject(ctx context.Context, log *slog.Logger, c Claim, reason 
 		recorded = true
 		// A scan launched on this upload was waiting for it: it fails, and
 		// its jobs never run (F-004).
-		scans, err := q.FailScanForUpload(octx, sqlc.FailScanForUploadParams{UploadID: c.ID, Now: now})
+		scans, err := q.FailScanForUpload(octx, sqlc.FailScanForUploadParams{UploadID: &c.ID, Now: now})
 		if err != nil {
 			return err
 		}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -307,5 +308,34 @@ func TestVolumesAndCleanup(t *testing.T) {
 	}
 	if engine.ContainerCount() != 3 {
 		t.Fatal("wrong containers removed")
+	}
+}
+
+func TestRunWatch(t *testing.T) {
+	r, engine := newRunner(t)
+	engine.OnCreate = func(docker.ContainerCreate) dockertest.Behaviour {
+		return dockertest.Behaviour{Block: true, Stdout: []byte("line 1\nline 2\n")}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var seen atomic.Int32
+	s := spec()
+	s.WatchEvery = 10 * time.Millisecond
+	s.Watch = func(stdout []byte) {
+		if !strings.HasSuffix(string(stdout), "line 2\n") {
+			t.Errorf("watched %q", stdout)
+		}
+		if seen.Add(1) == 3 {
+			cancel()
+		}
+	}
+	if _, err := r.Run(ctx, s); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	// It stops with the job.
+	n := seen.Load()
+	time.Sleep(50 * time.Millisecond)
+	if n < 3 || seen.Load() != n {
+		t.Errorf("watched %d times, then %d", n, seen.Load())
 	}
 }

@@ -13,6 +13,48 @@ import (
 	"github.com/google/uuid"
 )
 
+const cancelTargetScans = `-- name: CancelTargetScans :many
+UPDATE scans SET status = 'cancelled', cancelled_by = $1, finished_at = $2::timestamptz
+WHERE id IN (
+    SELECT s.id FROM scans s
+    WHERE s.target_id = $3::uuid AND s.status IN ('queued', 'running')
+    ORDER BY s.number
+    FOR UPDATE)
+RETURNING id, number
+`
+
+type CancelTargetScansParams struct {
+	CancelledBy *uuid.UUID
+	Now         time.Time
+	TargetID    uuid.UUID
+}
+
+type CancelTargetScansRow struct {
+	ID     uuid.UUID
+	Number int32
+}
+
+// Cancels those scans, in the order that locks them like the rest.
+func (q *Queries) CancelTargetScans(ctx context.Context, arg CancelTargetScansParams) ([]CancelTargetScansRow, error) {
+	rows, err := q.db.Query(ctx, cancelTargetScans, arg.CancelledBy, arg.Now, arg.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CancelTargetScansRow
+	for rows.Next() {
+		var i CancelTargetScansRow
+		if err := rows.Scan(&i.ID, &i.Number); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countPrivateAddresses = `-- name: CountPrivateAddresses :one
 SELECT count(*) FILTER (WHERE a.status = 'pending' AND p.archived_at IS NULL) AS pending,
        count(*) FILTER (WHERE a.status = 'approved') AS approved
@@ -563,6 +605,69 @@ func (q *Queries) ListTargets(ctx context.Context, arg ListTargetsParams) ([]Lis
 	return items, nil
 }
 
+const lockProject = `-- name: LockProject :one
+SELECT name FROM projects WHERE id = $1 FOR UPDATE
+`
+
+// The project of a scan that found a new address, locked like for any change
+// to its targets.
+func (q *Queries) LockProject(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockProject, id)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
+const markScanAddresses = `-- name: MarkScanAddresses :exec
+UPDATE target_addresses a SET current = (a.address = ANY($1::inet[]))
+FROM target_hosts h
+WHERE h.target_id = $2 AND h.host = $3 AND h.port = $4
+  AND a.target_id = h.target_id AND a.host = h.host AND a.port = h.port
+  AND (a.address = ANY($1::inet[]) OR NOT h.resolved)
+`
+
+type MarkScanAddressesParams struct {
+	Addresses []netip.Addr
+	TargetID  uuid.UUID
+	Host      string
+	Port      int32
+}
+
+// The host has them now, whatever the last check found. If it found none, what
+// the host had before is no longer known to be true.
+func (q *Queries) MarkScanAddresses(ctx context.Context, arg MarkScanAddressesParams) error {
+	_, err := q.db.Exec(ctx, markScanAddresses,
+		arg.Addresses,
+		arg.TargetID,
+		arg.Host,
+		arg.Port,
+	)
+	return err
+}
+
+const markScanHostResolved = `-- name: MarkScanHostResolved :exec
+UPDATE target_hosts SET resolved = true, checked_at = $1::timestamptz
+WHERE target_id = $2 AND host = $3 AND port = $4
+`
+
+type MarkScanHostResolvedParams struct {
+	Now      time.Time
+	TargetID uuid.UUID
+	Host     string
+	Port     int32
+}
+
+// After MarkScanAddresses.
+func (q *Queries) MarkScanHostResolved(ctx context.Context, arg MarkScanHostResolvedParams) error {
+	_, err := q.db.Exec(ctx, markScanHostResolved,
+		arg.Now,
+		arg.TargetID,
+		arg.Host,
+		arg.Port,
+	)
+	return err
+}
+
 const markTargetAddresses = `-- name: MarkTargetAddresses :exec
 UPDATE target_addresses SET current = (address = ANY($1::inet[]))
 WHERE target_id = $2 AND host = $3 AND port = $4
@@ -699,6 +804,66 @@ func (q *Queries) RequestNewAddresses(ctx context.Context, arg RequestNewAddress
 		return nil, err
 	}
 	return items, nil
+}
+
+const requestScanAddresses = `-- name: RequestScanAddresses :many
+INSERT INTO target_addresses (target_id, host, port, address, requested_by, requested_at)
+SELECT h.target_id, h.host, h.port, a, $1::uuid, $2::timestamptz
+FROM target_hosts h, unnest($3::inet[]) AS a
+WHERE h.target_id = $4::uuid AND h.host = $5::text AND h.port = $6::int
+ON CONFLICT (target_id, host, port, address) DO NOTHING
+RETURNING address
+`
+
+type RequestScanAddressesParams struct {
+	RequestedBy uuid.UUID
+	Now         time.Time
+	Addresses   []netip.Addr
+	TargetID    uuid.UUID
+	Host        string
+	Port        int32
+}
+
+// RequestNewAddresses for an address that a scan found. The host may not be
+// in the target any more.
+func (q *Queries) RequestScanAddresses(ctx context.Context, arg RequestScanAddressesParams) ([]netip.Addr, error) {
+	rows, err := q.db.Query(ctx, requestScanAddresses,
+		arg.RequestedBy,
+		arg.Now,
+		arg.Addresses,
+		arg.TargetID,
+		arg.Host,
+		arg.Port,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []netip.Addr
+	for rows.Next() {
+		var address netip.Addr
+		if err := rows.Scan(&address); err != nil {
+			return nil, err
+		}
+		items = append(items, address)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const targetInUse = `-- name: TargetInUse :one
+SELECT EXISTS (SELECT 1 FROM scans WHERE target_id = $1::uuid AND status IN ('queued', 'running'))::bool
+`
+
+// Whether a scan of the target is queued or running. Runs under the project
+// lock, which launching a scan also takes.
+func (q *Queries) TargetInUse(ctx context.Context, targetID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, targetInUse, targetID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const updateTarget = `-- name: UpdateTarget :exec

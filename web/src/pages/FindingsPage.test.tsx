@@ -16,7 +16,7 @@ import {
 } from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
-import { job, scaJob, scan, SCAN_ID, secretsJob } from "../test/scans.ts";
+import { job, scaJob, scan, targetScan, SCAN_ID, secretsJob } from "../test/scans.ts";
 
 afterEach(() => {
   setSession(null);
@@ -458,6 +458,15 @@ describe("FindingsPage", () => {
     expect(await screen.findByText("Trivy found nothing.")).toBeTruthy();
   });
 
+  it("says that the results of a scan of a target are partial", async () => {
+    const zap = job({ tool: "zap", status: "failed", fail_reason: "timeout", partial: true });
+    setup(project(), [targetScan({ status: "failed", fail_reason: "tool_failed", jobs: [zap] })]);
+    expect(
+      await screen.findByText(/ZAP reached the time limit. The findings until then are kept/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/tools that/)).toBeNull();
+  });
+
   it("explains a failed scan's partial findings", async () => {
     const failed = scan({
       status: "failed",
@@ -599,19 +608,19 @@ describe("FindingsPage", () => {
     const box = (name: string) => list.getByRole<HTMLInputElement>("checkbox", { name });
     expect(document.activeElement).toBe(box("All"));
     expect(box("All").checked).toBe(true);
-    await user.keyboard("{ArrowDown} {ArrowDown}{ArrowDown}{ArrowDown} ");
+    await user.keyboard("{ArrowDown} {ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown} ");
     expect([box("All").checked, box("SAST").checked, box("SCA").checked]).toEqual([
       false,
       true,
       false,
     ]);
-    expect(router.state.location.search).toBe("?category=sast&category=secrets");
+    expect(router.state.location.search).toBe("?category=sast&category=dast");
     await waitFor(() =>
-      expect(queries(api).at(-1)).toEqual({ offset: "0", category: "sast,secrets" }),
+      expect(queries(api).at(-1)).toEqual({ offset: "0", category: "sast,dast" }),
     );
     expect(filterButton("Category").getAttribute("aria-expanded")).toBe("true");
     // Unchecking the last one is no filter.
-    await user.keyboard(" {ArrowUp}{ArrowUp} ");
+    await user.keyboard(" {ArrowUp}{ArrowUp}{ArrowUp} ");
     expect(box("All").checked).toBe(true);
     expect(router.state.location.search).toBe("");
     await user.keyboard("{Escape}");
@@ -691,7 +700,7 @@ describe("FindingsPage", () => {
       { "": [vulnerability()] },
       {
         path:
-          "/projects/acme-webshop/findings?q=%20sql%00%20&status=fixed&cwe=79&severity=info&tool=zap" +
+          "/projects/acme-webshop/findings?q=%20sql%00%20&status=fixed&cwe=79&severity=info&tool=nuclei" +
           "&cvss=1&owasp=A11&category=toString&new=1&page=-2",
       },
     );

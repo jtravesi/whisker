@@ -23,8 +23,9 @@ FROM code_uploads WHERE project_id = @project_id AND id = @id;
 SELECT (COALESCE(max(number), 0) + 1)::int FROM scans WHERE project_id = @project_id;
 
 -- name: CreateScan :one
-INSERT INTO scans (id, project_id, number, mode, upload_id, tools, launched_by, created_at)
-VALUES (@id, @project_id, @number, @mode, @upload_id, @tools::text[], @launched_by, sqlc.arg(now)::timestamptz)
+INSERT INTO scans (id, project_id, number, mode, upload_id, target_id, target, intensity, tools, launched_by, created_at)
+VALUES (@id, @project_id, @number, @mode, sqlc.narg(upload_id), sqlc.narg(target_id), sqlc.narg(target), sqlc.narg(intensity),
+        @tools::text[], @launched_by, sqlc.arg(now)::timestamptz)
 RETURNING *;
 
 -- name: CreateScanJob :exec
@@ -36,7 +37,7 @@ SELECT sqlc.embed(s), lu.username AS launched_by_username, cu.username AS cancel
 FROM scans s
 JOIN users lu ON lu.id = s.launched_by
 LEFT JOIN users cu ON cu.id = s.cancelled_by
-JOIN code_uploads c ON c.id = s.upload_id
+LEFT JOIN code_uploads c ON c.id = s.upload_id
 WHERE s.project_id = @project_id AND s.id = @id;
 
 -- The scans that match the filters, of one project or of all those not
@@ -56,8 +57,9 @@ FROM visible p
 JOIN scans s ON s.project_id = p.id
 JOIN users lu ON lu.id = s.launched_by
 LEFT JOIN users cu ON cu.id = s.cancelled_by
-JOIN code_uploads c ON c.id = s.upload_id
+LEFT JOIN code_uploads c ON c.id = s.upload_id
 WHERE (sqlc.narg(statuses)::text[] IS NULL OR s.status = ANY(sqlc.narg(statuses)::text[]))
+  AND (sqlc.narg(modes)::text[] IS NULL OR s.mode = ANY(sqlc.narg(modes)::text[]))
   AND (sqlc.narg(launched_by)::uuid IS NULL OR s.launched_by = sqlc.narg(launched_by)::uuid)
 ORDER BY CASE WHEN sqlc.narg(project_id)::uuid IS NOT NULL THEN s.number END DESC, s.created_at DESC, s.number DESC, s.id
 LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(off)::int;
@@ -73,6 +75,7 @@ SELECT count(*) AS total, count(DISTINCT s.project_id) AS projects
 FROM visible p
 JOIN scans s ON s.project_id = p.id
 WHERE (sqlc.narg(statuses)::text[] IS NULL OR s.status = ANY(sqlc.narg(statuses)::text[]))
+  AND (sqlc.narg(modes)::text[] IS NULL OR s.mode = ANY(sqlc.narg(modes)::text[]))
   AND (sqlc.narg(launched_by)::uuid IS NULL OR s.launched_by = sqlc.narg(launched_by)::uuid);
 
 -- Who launched the scans of those projects, without the other filters.
@@ -145,8 +148,34 @@ ORDER BY j.created_at, j.id
 LIMIT 1
 FOR UPDATE OF j, s SKIP LOCKED;
 
+-- FindScanJob for the scans of targets. A job counts as abandoned when its
+-- worker has not said for a while that it goes on, and the scans of a target
+-- take turns.
+-- name: FindTargetScanJob :one
+SELECT j.id, j.scan_id, j.tool, s.project_id, s.target_id::uuid AS target_id, s.target, s.intensity::text AS intensity, s.launched_by
+FROM scan_jobs j
+JOIN scans s ON s.id = j.scan_id
+WHERE j.tool = ANY(@tools::text[])
+  AND s.target_id IS NOT NULL AND s.status IN ('queued', 'running')
+  AND ((j.status = 'queued' AND (j.run_after IS NULL OR j.run_after <= sqlc.arg(now)::timestamptz))
+    OR (j.status = 'running' AND COALESCE(j.seen_at, j.started_at) < sqlc.arg(unseen_since)::timestamptz))
+  -- What this worker is running, even if it could not say so for a while.
+  AND NOT j.id = ANY(sqlc.arg(own)::uuid[])
+  AND NOT EXISTS (
+    SELECT 1 FROM scans os
+    JOIN scan_jobs oj ON oj.scan_id = os.id
+    WHERE os.target_id = s.target_id AND os.number < s.number AND os.status IN ('queued', 'running')
+      AND oj.tool = j.tool AND oj.status IN ('queued', 'running')
+  )
+ORDER BY j.created_at, j.id
+LIMIT 1
+FOR UPDATE OF j, s SKIP LOCKED;
+
+-- A job that starts again starts from nothing.
 -- name: StartScanJob :exec
-UPDATE scan_jobs SET status = 'running', started_at = sqlc.arg(now)::timestamptz WHERE id = @id;
+UPDATE scan_jobs SET status = 'running', started_at = sqlc.arg(now)::timestamptz, seen_at = sqlc.arg(now)::timestamptz,
+    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL
+WHERE id = @id;
 
 -- name: StartScan :exec
 UPDATE scans SET status = 'running', started_at = COALESCE(started_at, sqlc.arg(now)::timestamptz)
@@ -158,12 +187,52 @@ SELECT EXISTS (
     SELECT 1 FROM scan_jobs WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz
 )::bool;
 
+-- Says that a job of a target goes on, while its claim still holds.
+-- name: KeepScanJob :execrows
+UPDATE scan_jobs SET seen_at = sqlc.arg(now)::timestamptz
+WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
+
+-- How a running job of a target goes. What is null stays as it was.
+-- name: SetScanJobProgress :exec
+UPDATE scan_jobs SET phase = COALESCE(sqlc.narg(phase), phase), urls = COALESCE(sqlc.narg(urls), urls),
+    requests_sent = COALESCE(sqlc.narg(requests_sent), requests_sent),
+    requests_blocked = COALESCE(sqlc.narg(requests_blocked), requests_blocked)
+WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
+
+-- The last figures of a job of a target, when it ended or was cancelled.
+-- name: SetScanJobFigures :execrows
+UPDATE scan_jobs SET requests_sent = sqlc.arg(requests_sent)::bigint, requests_blocked = sqlc.arg(requests_blocked)::bigint
+WHERE id = @id AND status IN ('done', 'failed', 'cancelled');
+
+-- name: InsertBlockedRequests :copyfrom
+INSERT INTO scan_blocked_requests (scan_id, position, method, url, reason, count)
+VALUES (@scan_id, @position, @method, @url, @reason, @count);
+
+-- name: ListBlockedRequests :many
+SELECT method, url, reason, count FROM scan_blocked_requests
+WHERE scan_id = @scan_id AND (sqlc.narg(reasons)::text[] IS NULL OR reason = ANY(sqlc.narg(reasons)::text[]))
+ORDER BY position
+LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(off)::int;
+
+-- How many groups there are of each reason.
+-- name: CountBlockedRequests :many
+SELECT reason, count(*) AS groups FROM scan_blocked_requests
+WHERE scan_id = @scan_id
+GROUP BY reason
+ORDER BY reason;
+
+-- The private addresses that a scan of the target may reach now.
+-- name: ListApprovedAddresses :many
+SELECT host, port, address FROM target_addresses WHERE target_id = @target_id AND status = 'approved'
+ORDER BY host, port, address;
+
 -- Records a job's outcome while the claim still holds.
 -- name: FinishScanJob :execrows
 UPDATE scan_jobs SET status = @status, fail_reason = sqlc.narg(fail_reason), findings = sqlc.narg(findings),
     files_scanned = sqlc.narg(files_scanned), files_skipped = sqlc.narg(files_skipped),
     files_errored = sqlc.narg(files_errored),
     manifests = sqlc.narg(manifests), database_updated_at = sqlc.narg(database_updated_at),
+    partial = @partial, urls = COALESCE(sqlc.narg(urls), urls),
     started_at = NULL, finished_at = sqlc.arg(now)::timestamptz
 WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
 

@@ -9,6 +9,87 @@ import (
 	"context"
 )
 
+// iteratorForInsertBlockedRequests implements pgx.CopyFromSource.
+type iteratorForInsertBlockedRequests struct {
+	rows                 []InsertBlockedRequestsParams
+	skippedFirstNextCall bool
+}
+
+func (r *iteratorForInsertBlockedRequests) Next() bool {
+	if len(r.rows) == 0 {
+		return false
+	}
+	if !r.skippedFirstNextCall {
+		r.skippedFirstNextCall = true
+		return true
+	}
+	r.rows = r.rows[1:]
+	return len(r.rows) > 0
+}
+
+func (r iteratorForInsertBlockedRequests) Values() ([]interface{}, error) {
+	return []interface{}{
+		r.rows[0].ScanID,
+		r.rows[0].Position,
+		r.rows[0].Method,
+		r.rows[0].Url,
+		r.rows[0].Reason,
+		r.rows[0].Count,
+	}, nil
+}
+
+func (r iteratorForInsertBlockedRequests) Err() error {
+	return nil
+}
+
+func (q *Queries) InsertBlockedRequests(ctx context.Context, arg []InsertBlockedRequestsParams) (int64, error) {
+	return q.db.CopyFrom(ctx, []string{"scan_blocked_requests"}, []string{"scan_id", "position", "method", "url", "reason", "count"}, &iteratorForInsertBlockedRequests{rows: arg})
+}
+
+// iteratorForInsertFindingEvidence implements pgx.CopyFromSource.
+type iteratorForInsertFindingEvidence struct {
+	rows                 []InsertFindingEvidenceParams
+	skippedFirstNextCall bool
+}
+
+func (r *iteratorForInsertFindingEvidence) Next() bool {
+	if len(r.rows) == 0 {
+		return false
+	}
+	if !r.skippedFirstNextCall {
+		r.skippedFirstNextCall = true
+		return true
+	}
+	r.rows = r.rows[1:]
+	return len(r.rows) > 0
+}
+
+func (r iteratorForInsertFindingEvidence) Values() ([]interface{}, error) {
+	return []interface{}{
+		r.rows[0].FindingID,
+		r.rows[0].Evidence,
+		r.rows[0].Request,
+		r.rows[0].RequestCut,
+		r.rows[0].RequestBinaryType,
+		r.rows[0].RequestBinarySize,
+		r.rows[0].Response,
+		r.rows[0].ResponseCut,
+		r.rows[0].ResponseBinaryType,
+		r.rows[0].ResponseBinarySize,
+		r.rows[0].Urls,
+		r.rows[0].UrlsTotal,
+	}, nil
+}
+
+func (r iteratorForInsertFindingEvidence) Err() error {
+	return nil
+}
+
+// What shows the findings of a target, with them.
+func (q *Queries) InsertFindingEvidence(ctx context.Context, arg []InsertFindingEvidenceParams) (int64, error) {
+	return q.db.CopyFrom(ctx, []string{"finding_evidence"}, []string{"finding_id", "evidence", "request", "request_cut", "request_binary_type", "request_binary_size", "response", "response_cut", "response_binary_type", "response_binary_size", "urls", "urls_total"}, &iteratorForInsertFindingEvidence{rows: arg})
+}
+
 // iteratorForInsertFindings implements pgx.CopyFromSource.
 type iteratorForInsertFindings struct {
 	rows                 []InsertFindingsParams
@@ -29,6 +110,7 @@ func (r *iteratorForInsertFindings) Next() bool {
 
 func (r iteratorForInsertFindings) Values() ([]interface{}, error) {
 	return []interface{}{
+		r.rows[0].ID,
 		r.rows[0].ProjectID,
 		r.rows[0].ScanID,
 		r.rows[0].ScanJobID,
@@ -58,6 +140,9 @@ func (r iteratorForInsertFindings) Values() ([]interface{}, error) {
 		r.rows[0].FixedVersion,
 		r.rows[0].Ecosystem,
 		r.rows[0].SecretType,
+		r.rows[0].HttpMethod,
+		r.rows[0].Url,
+		r.rows[0].Param,
 		r.rows[0].Fingerprint,
 		r.rows[0].CreatedAt,
 	}, nil
@@ -71,5 +156,5 @@ func (r iteratorForInsertFindings) Err() error {
 // by project (SEC-31).
 // Stores a finished job's findings, in its outcome's transaction.
 func (q *Queries) InsertFindings(ctx context.Context, arg []InsertFindingsParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"findings"}, []string{"project_id", "scan_id", "scan_job_id", "tool", "tool_version", "category", "rule_id", "title", "description", "cwe", "owasp", "confidence", "cvss31_vector", "cvss31_score", "cvss31_estimated", "cvss40_vector", "cvss40_score", "cvss40_estimated", "file_path", "start_line", "start_col", "end_line", "end_col", "snippet", "package", "installed_version", "fixed_version", "ecosystem", "secret_type", "fingerprint", "created_at"}, &iteratorForInsertFindings{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"findings"}, []string{"id", "project_id", "scan_id", "scan_job_id", "tool", "tool_version", "category", "rule_id", "title", "description", "cwe", "owasp", "confidence", "cvss31_vector", "cvss31_score", "cvss31_estimated", "cvss40_vector", "cvss40_score", "cvss40_estimated", "file_path", "start_line", "start_col", "end_line", "end_col", "snippet", "package", "installed_version", "fixed_version", "ecosystem", "secret_type", "http_method", "url", "param", "fingerprint", "created_at"}, &iteratorForInsertFindings{rows: arg})
 }

@@ -4,12 +4,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client.ts";
 import type { Project } from "../features/projects/format.ts";
-import type { CodeUpload, Scan } from "../features/scans/format.ts";
+import type { CodeUpload, Scan, ScanJob } from "../features/scans/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
 import { vulnerabilityList } from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
-import { job, scaJob, scan, secretsJob, SCAN_ID, upload, UPLOAD_ID } from "../test/scans.ts";
+import {
+  job,
+  scaJob,
+  scan,
+  SCAN_ID,
+  secretsJob,
+  targetScan,
+  upload,
+  UPLOAD_ID,
+} from "../test/scans.ts";
 
 stubDialogs();
 
@@ -44,6 +53,15 @@ function setup(
   return { api, ...app, user: userEvent.setup() };
 }
 
+const queuedZap = job({
+  tool: "zap",
+  status: "queued",
+  findings: undefined,
+  files: undefined,
+  started_at: undefined,
+  finished_at: undefined,
+});
+
 const card = async (tool: string) => within(await screen.findByRole("region", { name: tool }));
 
 describe("ScanDetailPage", () => {
@@ -71,6 +89,33 @@ describe("ScanDetailPage", () => {
     expect(c.getByText("52")).toBeTruthy();
     expect(c.getByText("4,180 files scanned · 31 skipped · 2 with errors")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel scan" })).toBeNull();
+  });
+
+  it("shows a scan of a target, which has no upload", async () => {
+    const { api } = setup(project(), targetScan({ status: "queued", jobs: [queuedZap] }));
+    expect(await screen.findByText("Waiting for a free worker")).toBeTruthy();
+    const facts = (term: string) =>
+      screen.getByText(term, { selector: "dt" }).nextElementSibling?.textContent;
+    expect(facts("Mode")).toBe("Black box");
+    expect(facts("Input")).toBe("staging-shop");
+    expect(api.calls.some((c) => c.path.includes("/uploads/"))).toBe(false);
+  });
+
+  it("says why a scan of a target failed, and when its results are partial", async () => {
+    const failed = (fail_reason: ScanJob["fail_reason"], partial?: boolean) =>
+      targetScan({
+        status: "failed",
+        fail_reason: "tool_failed",
+        jobs: [job({ tool: "zap", status: "failed", fail_reason, partial, files: undefined })],
+      });
+    const first = setup(project(), failed("target_unreachable"));
+    expect((await card("ZAP")).getByText("Target unreachable")).toBeTruthy();
+    expect(screen.getByText(/ZAP found nothing because it did not finish/)).toBeTruthy();
+    first.unmount();
+    setup(project(), failed("timeout", true));
+    expect((await card("ZAP")).getByText("Timeout")).toBeTruthy();
+    expect(screen.getByText("Partial results.")).toBeTruthy();
+    expect(screen.queryByText(/found nothing/)).toBeNull();
   });
 
   it("shows each tool's own counts", async () => {

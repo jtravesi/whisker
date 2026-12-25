@@ -116,7 +116,7 @@ func (f *fixture) scanWith(project uuid.UUID, by auth.Principal, rows ...row) uu
 		f.t.Fatal(err)
 	}
 	svc := scans.NewService(f.pool, scans.Config{Available: []string{"opengrep"}})
-	s, err := svc.Launch(f.ctx, by, project, scans.Launch{Mode: scans.ModeSAST, UploadID: upload, Tools: []string{"opengrep"}}, testMeta)
+	s, err := svc.Launch(f.ctx, by, project, scans.Launch{Mode: scans.ModeSAST, UploadID: &upload, Tools: []string{"opengrep"}}, testMeta)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -139,10 +139,10 @@ func (f *fixture) scanWith(project uuid.UUID, by auth.Principal, rows ...row) uu
 			cwe = []int32{89}
 		}
 		p := sqlc.InsertFindingsParams{
-			ProjectID: project, ScanID: s.ID, ScanJobID: jobs[0].ID, Tool: "opengrep", ToolVersion: "2.2.0",
+			ID: uuid.New(), ProjectID: project, ScanID: s.ID, ScanJobID: jobs[0].ID, Tool: "opengrep", ToolVersion: "2.2.0",
 			RuleID: r.rule, Title: "Title " + r.rule, Description: "Desc", Cwe: cwe, Owasp: new("A05:2025"),
 			Confidence: "medium", Cvss31Vector: "CVSS:3.1/AV:N", Cvss31Score: r.score31, Cvss40Vector: "CVSS:4.0/AV:N", Cvss40Score: r.score40,
-			FilePath: r.file, Category: "sast", Fingerprint: fingerprints[i], CreatedAt: now,
+			FilePath: &r.file, Category: "sast", Fingerprint: fingerprints[i], CreatedAt: now,
 		}
 		if r.fixed != "" {
 			p.Category, p.Package, p.InstalledVersion, p.Ecosystem = "sca", new("lodash"), new("4.17.15"), new("npm")

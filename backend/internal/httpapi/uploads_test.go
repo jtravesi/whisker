@@ -116,7 +116,7 @@ func TestUploadStreamsBodyPastTheDefaultLimit(t *testing.T) {
 	}
 	var u CodeUpload
 	if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil || u.UploadedBy.Username != "lsanz" ||
-		u.RejectReason == nil || *u.RejectReason != UnsafePaths || u.Format != Zip {
+		u.RejectReason == nil || *u.RejectReason != CodeUploadRejectReasonUnsafePaths || u.Format != Zip {
 		t.Errorf("response = %+v, %v", u, err)
 	}
 

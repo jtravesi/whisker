@@ -118,6 +118,7 @@ const ERRORS: Record<string, string> = {
   forbidden: "Your role in this project does not allow this change.",
   "not found": "This target no longer exists.",
   target_limit: "This project already has 50 targets, the most it can have.",
+  target_in_use: "A scan of this target is queued or running. Cancel it or wait until it ends.",
   nothing_to_request: "There is nothing to ask for again. Reload the page to see the target now.",
   resolver_unavailable:
     "whisker could not look up the hosts, so the target was not saved. Try again in a moment.",

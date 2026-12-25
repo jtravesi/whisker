@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scans"
+	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/targets"
 )
 
 // fakeScans implements ScanService for HTTP tests and records the last
@@ -28,6 +31,20 @@ type fakeScans struct {
 	// filter is the last one requested, and project that of ListAll.
 	filter  scans.Filter
 	project *uuid.UUID
+	// scan, if set, is the one that Get returns, and blocked has the last
+	// request for blocked requests.
+	scan    *scans.Scan
+	blocked string
+}
+
+func (f *fakeScans) BlockedRequests(_ context.Context, _ auth.Principal, _, _ uuid.UUID, reasons []string, limit, offset int32) (scans.BlockedPage, error) {
+	f.mu.Lock()
+	f.blocked = fmt.Sprint(reasons, limit, offset)
+	f.mu.Unlock()
+	return scans.BlockedPage{
+		Requests: []scans.Blocked{{Method: "GET", URL: "http://a.example/<b>", Reason: "host_not_allowed", Count: 4}, {Reason: "malformed", Count: 1}},
+		Total:    7, Reasons: []string{"host_not_allowed", "malformed"},
+	}, f.err
 }
 
 func cannedScan(projectID uuid.UUID) scans.Scan {
@@ -70,6 +87,9 @@ func (f *fakeScans) ListAll(ctx context.Context, p auth.Principal, project *uuid
 }
 
 func (f *fakeScans) Get(_ context.Context, _ auth.Principal, projectID, _ uuid.UUID) (scans.Scan, error) {
+	if f.scan != nil {
+		return *f.scan, f.err
+	}
 	return cannedScan(projectID), f.err
 }
 
@@ -90,13 +110,13 @@ func TestLaunchScan(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("launch: %d %s", rec.Code, rec.Body)
 	}
-	if w.fs.last.Mode != "sast" || w.fs.last.UploadID != upload || strings.Join(w.fs.last.Tools, ",") != "opengrep" {
+	if w.fs.last.Mode != "sast" || *w.fs.last.UploadID != upload || strings.Join(w.fs.last.Tools, ",") != "opengrep" {
 		t.Errorf("service got %+v", w.fs.last)
 	}
 	var s Scan
 	if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil || s.Number != 13 || s.Upload.FileName != "app.zip" ||
 		s.LaunchedBy.Username != "jose" || s.FailReason == nil || *s.FailReason != ToolFailed ||
-		len(s.Jobs) != 2 || s.Jobs[0].FailReason == nil || *s.Jobs[0].FailReason != Timeout || s.CancelledBy != nil ||
+		len(s.Jobs) != 2 || s.Jobs[0].FailReason == nil || *s.Jobs[0].FailReason != ScanJobFailReasonTimeout || s.CancelledBy != nil ||
 		s.Upload.FilesDeletedAt == nil {
 		t.Errorf("response = %+v, %v", s, err)
 	}
@@ -107,7 +127,6 @@ func TestLaunchScan(t *testing.T) {
 		"no tools":        `{"mode":"sast","upload_id":"` + upload.String() + `","tools":[]}`,
 		"duplicate tools": `{"mode":"sast","upload_id":"` + upload.String() + `","tools":["opengrep","opengrep"]}`,
 		"other mode":      `{"mode":"dast","upload_id":"` + upload.String() + `","tools":["opengrep"]}`,
-		"no upload":       `{"mode":"sast","tools":["opengrep"]}`,
 		"extra field":     `{"mode":"sast","upload_id":"` + upload.String() + `","tools":["opengrep"],"image":"x"}`,
 	} {
 		if rec := serve(w.h, http.MethodPost, w.scansPath(), body, w.as("analyst")...); rec.Code != http.StatusBadRequest {
@@ -132,6 +151,11 @@ func TestScanErrors(t *testing.T) {
 		{scans.ErrUploadUnavailable, 409, "upload_unavailable"},
 		{scans.ErrUploadUsed, 409, "upload_used"},
 		{scans.ErrToolUnavailable, 409, "tool_unavailable"},
+		{scans.ErrNotConfirmed, 400, "confirmation_required"},
+		{targets.ErrNotFound, 404, "not found"},
+		{targets.ErrNotAuthorised, 409, "target_not_authorised"},
+		{targets.ErrNotChecked, 409, "target_not_checked"},
+		{targets.ErrNotApproved, 409, "address_not_approved"},
 		{errors.New("db on fire"), 500, "internal error"},
 	}
 	for _, c := range cases {
@@ -194,8 +218,8 @@ func TestListAllScans(t *testing.T) {
 	}
 
 	project, by := uuid.New(), uuid.New()
-	query := "?status=done&status=failed&limit=5&offset=10&launched_by=" + by.String()
-	want := scans.Filter{Statuses: []scans.Status{"done", "failed"}, LaunchedBy: &by, Limit: 5, Offset: 10}
+	query := "?status=done&status=failed&mode=black_box&limit=5&offset=10&launched_by=" + by.String()
+	want := scans.Filter{Statuses: []scans.Status{"done", "failed"}, Modes: []string{"black_box"}, LaunchedBy: &by, Limit: 5, Offset: 10}
 	rec = serve(w.h, http.MethodGet, path+query+"&project_id="+project.String(), "", w.as("viewer")...)
 	if rec.Code != http.StatusOK || w.fs.project == nil || *w.fs.project != project || !reflect.DeepEqual(w.fs.filter, want) {
 		t.Errorf("filters: %d, %v, %+v", rec.Code, w.fs.project, w.fs.filter)
@@ -206,7 +230,7 @@ func TestListAllScans(t *testing.T) {
 	}
 	for _, query := range []string{
 		"?limit=101", "?limit=0", "?offset=-1", "?status=open", "?status=", "?status=done&status=x", "?status=done,failed",
-		"?status=done" + strings.Repeat("&status=done", 5), "?launched_by=jose",
+		"?status=done" + strings.Repeat("&status=done", 5), "?launched_by=jose", "?mode=dast",
 	} {
 		for _, p := range []string{path, w.scansPath()} {
 			if rec := serve(w.h, http.MethodGet, p+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
@@ -228,7 +252,7 @@ func TestListAllScans(t *testing.T) {
 func TestListScanTools(t *testing.T) {
 	w := newProjectWorld(t)
 	at := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
-	w.fs.tools = []scans.ToolInfo{{Name: "opengrep"}, {Name: "trivy-sca", DatabaseUpdatedAt: &at}}
+	w.fs.tools = []scans.ToolInfo{{Name: "opengrep", Mode: "sast"}, {Name: "trivy-sca", Mode: "sast", DatabaseUpdatedAt: &at}, {Name: "zap", Mode: "black_box"}}
 	get := func() []ScanToolInfo {
 		t.Helper()
 		rec := serve(w.h, http.MethodGet, "/api/v1/scan-tools", "", w.as("viewer")...)
@@ -239,7 +263,7 @@ func TestListScanTools(t *testing.T) {
 		return list.Tools
 	}
 	got := get()
-	if len(got) != 2 || got[0].Tool != Opengrep || !got[0].Available || got[0].DatabaseUpdatedAt != nil || !got[1].Available ||
+	if len(got) != 3 || got[2].Tool != Zap || got[2].Mode != ScanModeBlackBox || !got[2].Available || got[0].Mode != ScanModeSast || got[0].Tool != Opengrep || !got[0].Available || got[0].DatabaseUpdatedAt != nil || !got[1].Available ||
 		got[1].Reason != nil || !got[1].DatabaseUpdatedAt.Equal(at) {
 		t.Fatalf("got %+v", got)
 	}
@@ -249,5 +273,89 @@ func TestListScanTools(t *testing.T) {
 	}
 	if rec := serve(w.h, http.MethodGet, "/api/v1/scan-tools", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("without a session: %d", rec.Code)
+	}
+}
+
+func TestLaunchScanOnTarget(t *testing.T) {
+	w := newProjectWorld(t)
+	target := uuid.New()
+	launch := func(fields string) scans.Launch {
+		t.Helper()
+		body := `{"mode":"black_box","target_id":"` + target.String() + `","tools":["zap"]` + fields + `}`
+		if rec := serve(w.h, http.MethodPost, w.scansPath(), body, w.as("analyst")...); rec.Code != http.StatusCreated {
+			t.Fatalf("launch: %d %s", rec.Code, rec.Body)
+		}
+		return w.fs.last
+	}
+	want := scans.Launch{Mode: "black_box", TargetID: &target, Intensity: "passive", Tools: []string{"zap"}}
+	if got := launch(""); !reflect.DeepEqual(got, want) {
+		t.Errorf("by default %+v", got)
+	}
+	want.Intensity, want.AcceptChanges = "full", true
+	if got := launch(`,"intensity":"full","accept_data_changes":true`); !reflect.DeepEqual(got, want) {
+		t.Errorf("full %+v", got)
+	}
+	want.AcceptChanges = false
+	if got := launch(`,"intensity":"full"`); !reflect.DeepEqual(got, want) {
+		t.Errorf("not confirmed %+v", got)
+	}
+	if rec := serve(w.h, http.MethodPost, w.scansPath(), `{"mode":"black_box","target_id":"x","tools":["zap"]}`, w.as("analyst")...); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad target: %d", rec.Code)
+	}
+}
+
+func TestScanOfTargetShape(t *testing.T) {
+	w := newProjectWorld(t)
+	at := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	w.fs.scan = &scans.Scan{
+		ID: uuid.New(), ProjectID: w.project, Number: 2, Mode: "black_box", Status: scans.StatusFailed, Intensity: "passive", Tools: []string{"zap"},
+		Target: &scans.TargetCopy{
+			ID: uuid.New(), Name: "shop", StartURL: "https://shop.example.com/", MaxRequestsPerSec: 10, AcceptInvalidCerts: true,
+			Scope:         scope.Scope{Hosts: []scope.Host{{Name: "shop.example.com", Port: 443}}},
+			Authorisation: scans.Authorisation{ID: uuid.New(), Reference: "Contract 14", RecordedBy: scans.User{ID: uuid.New(), Username: "ana"}, RecordedAt: at},
+		},
+		Jobs: []scans.Job{{
+			Tool: "zap", Status: scans.StatusFailed, FailReason: new(scans.JobFailTimeout), Partial: true, Findings: new(int32(3)),
+			Phase: new("active"), URLs: new(int32(40)), Requests: &scans.Requests{Sent: 900, Blocked: 12},
+		}},
+	}
+	rec := serve(w.h, http.MethodGet, w.scansPath()+"/"+uuid.NewString(), "", w.as("viewer")...)
+	var s Scan
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &s) != nil || s.Upload != nil || s.Target == nil || *s.Intensity != ScanIntensityPassive {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if x := s.Target; x.Name != "shop" || x.Scope.Hosts[0] != (TargetHost{Host: "shop.example.com", Port: 443}) || x.MaxRequestsPerSecond != 10 || !x.AcceptInvalidCertificates ||
+		x.Authorisation.Reference != "Contract 14" || x.Authorisation.RecordedBy.Username != "ana" || !x.Authorisation.RecordedAt.Equal(at) {
+		t.Errorf("target = %+v", x)
+	}
+	// Lists, even when they are empty.
+	if !strings.Contains(rec.Body.String(), `"allowed_paths":[],"excluded_paths":[]`) {
+		t.Errorf("scope: %s", rec.Body)
+	}
+	if j := s.Jobs[0]; !*j.Partial || *j.Findings != 3 || *j.Phase != ScanJobPhaseActive || *j.Urls != 40 || j.Requests.Sent != 900 || j.Requests.Blocked != 12 {
+		t.Errorf("job = %+v", j)
+	}
+}
+
+func TestListBlockedRequests(t *testing.T) {
+	w := newProjectWorld(t)
+	path := w.scansPath() + "/" + uuid.NewString() + "/blocked-requests"
+	rec := serve(w.h, http.MethodGet, path+"?reason=malformed&reason=host_not_allowed&limit=20&offset=40", "", w.as("viewer")...)
+	var list BlockedRequestList
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || list.Total != 7 || len(list.Requests) != 2 || len(list.Reasons) != 2 ||
+		list.Requests[0] != (BlockedRequest{Method: "GET", Url: "http://a.example/<b>", Reason: "host_not_allowed", Count: 4}) || strings.Contains(rec.Body.String(), "<b>") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if w.fs.blocked != "[malformed host_not_allowed] 20 40" {
+		t.Errorf("asked for %s", w.fs.blocked)
+	}
+	for _, query := range []string{"?reason=x", "?limit=101", "?offset=1001"} {
+		if rec := serve(w.h, http.MethodGet, path+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", query, rec.Code)
+		}
+	}
+	w.fs.err = scans.ErrNotFound
+	if rec := serve(w.h, http.MethodGet, path, "", w.as("viewer")...); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown scan: %d", rec.Code)
 	}
 }

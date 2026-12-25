@@ -147,3 +147,47 @@ WHERE a.id = @id;
 UPDATE target_addresses
 SET status = @status, reason = @reason, decided_by = @decided_by, decided_at = sqlc.arg(now)::timestamptz
 WHERE id = @id;
+
+-- Whether a scan of the target is queued or running. Runs under the project
+-- lock, which launching a scan also takes.
+-- name: TargetInUse :one
+SELECT EXISTS (SELECT 1 FROM scans WHERE target_id = sqlc.arg(target_id)::uuid AND status IN ('queued', 'running'))::bool;
+
+-- Cancels those scans, in the order that locks them like the rest.
+-- name: CancelTargetScans :many
+UPDATE scans SET status = 'cancelled', cancelled_by = @cancelled_by, finished_at = sqlc.arg(now)::timestamptz
+WHERE id IN (
+    SELECT s.id FROM scans s
+    WHERE s.target_id = sqlc.arg(target_id)::uuid AND s.status IN ('queued', 'running')
+    ORDER BY s.number
+    FOR UPDATE)
+RETURNING id, number;
+
+-- The project of a scan that found a new address, locked like for any change
+-- to its targets.
+-- name: LockProject :one
+SELECT name FROM projects WHERE id = @id FOR UPDATE;
+
+-- RequestNewAddresses for an address that a scan found. The host may not be
+-- in the target any more.
+-- name: RequestScanAddresses :many
+INSERT INTO target_addresses (target_id, host, port, address, requested_by, requested_at)
+SELECT h.target_id, h.host, h.port, a, sqlc.arg(requested_by)::uuid, sqlc.arg(now)::timestamptz
+FROM target_hosts h, unnest(sqlc.arg(addresses)::inet[]) AS a
+WHERE h.target_id = sqlc.arg(target_id)::uuid AND h.host = sqlc.arg(host)::text AND h.port = sqlc.arg(port)::int
+ON CONFLICT (target_id, host, port, address) DO NOTHING
+RETURNING address;
+
+-- The host has them now, whatever the last check found. If it found none, what
+-- the host had before is no longer known to be true.
+-- name: MarkScanAddresses :exec
+UPDATE target_addresses a SET current = (a.address = ANY(sqlc.arg(addresses)::inet[]))
+FROM target_hosts h
+WHERE h.target_id = @target_id AND h.host = @host AND h.port = @port
+  AND a.target_id = h.target_id AND a.host = h.host AND a.port = h.port
+  AND (a.address = ANY(sqlc.arg(addresses)::inet[]) OR NOT h.resolved);
+
+-- After MarkScanAddresses.
+-- name: MarkScanHostResolved :exec
+UPDATE target_hosts SET resolved = true, checked_at = sqlc.arg(now)::timestamptz
+WHERE target_id = @target_id AND host = @host AND port = @port;

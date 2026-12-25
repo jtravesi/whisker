@@ -395,7 +395,7 @@ func TestContainerCallsForwardedByID(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{http.MethodPost, "/containers/" + name + "/start?x=1"},
 		{http.MethodPost, "/containers/" + name + "/wait?condition=next-exit"},
-		{http.MethodGet, "/containers/" + name + "/logs?follow=1&tail=all"},
+		{http.MethodGet, "/containers/" + name + "/logs?follow=1"},
 		{http.MethodGet, "/containers/" + name + "/json"},
 		{http.MethodDelete, "/containers/" + name + "?v=1&link=1"},
 	} {
@@ -596,4 +596,23 @@ func FuzzCreatePolicy(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestLogsTail(t *testing.T) {
+	w := newWorld(t)
+	name := docker.JobContainerName(uuid.New())
+	base := "/" + docker.APIVersion + "/containers/"
+	if status, body := w.do(t, http.MethodPost, base+"create?name="+name, encode(t, validSpec())); status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, body)
+	}
+	for tail, want := range map[string]int{"20": http.StatusOK, "9999": http.StatusOK, "all": 403, "0": 403, "-1": 403, "10000": 403, "2%26follow=1": 403} {
+		if status, body := w.do(t, http.MethodGet, base+name+"/logs?follow=1&stderr=1&tail="+tail, ""); status != want {
+			t.Errorf("tail=%s: %d %s", tail, status, body)
+		}
+	}
+	for _, r := range w.engine.Snapshot() {
+		if strings.HasSuffix(r.Path, "/logs") && r.Query != "follow=0&stdout=1&tail=20" && r.Query != "follow=0&stdout=1&tail=9999" {
+			t.Errorf("logs query: %q", r.Query)
+		}
+	}
 }

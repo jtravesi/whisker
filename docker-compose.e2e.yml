@@ -121,13 +121,32 @@ services:
       TRIVY_MEMORY_MB: 1024
       TRIVY_CPUS: 1
       TRIVY_DB_VOLUME: *trivy-db-volume
+      ZAP_IMAGE: whisker-zap:local
+      ZAP_TIMEOUT: 6m
+      ZAP_CRAWL_TIMEOUT: 2m
+      ZAP_MEMORY_MB: 3072
+      GATEWAY_SCANS_VOLUME: *gateway-scans-volume
     volumes:
       - uploads:/var/lib/whisker/uploads
       - trivy-db:/var/lib/whisker/trivy-db:ro
+      - gateway-control:/run/whisker-control:ro
     networks: [default, docker]
     depends_on:
       migrate: {condition: service_completed_successfully}
       docker-proxy: {condition: service_healthy}
+      scope-gateway: {condition: service_healthy}
+
+  # The vulnerable application that the black box scan tests, in the place of
+  # "this computer" (localhost) for the scope-gateway.
+  shop:
+    build: ./tests/targets/shop
+    image: whisker-target-shop:local
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      targets:
+        aliases: [host.docker.internal]
 
   # As in docker-compose.yml: the only service with the Docker socket, on a
   # network shared with the worker alone (not with web or the browser).
@@ -142,7 +161,7 @@ services:
     tmpfs: ["/tmp:size=16m"]
     environment:
       LOG_LEVEL: warn
-      DOCKER_PROXY_IMAGES: whisker-backend:local,whisker-opengrep:local,whisker-trivy:local
+      DOCKER_PROXY_IMAGES: whisker-backend:local,whisker-opengrep:local,whisker-trivy:local,whisker-zap:local
       DOCKER_PROXY_UPLOADS_VOLUME: *uploads-volume
       DOCKER_PROXY_TRIVY_DB_VOLUME: *trivy-db-volume
       DOCKER_PROXY_GATEWAY_SCANS_VOLUME: *gateway-scans-volume
@@ -167,6 +186,7 @@ services:
     depends_on:
       api: {condition: service_healthy}
       worker: {condition: service_started}
+      shop: {condition: service_started}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 2s
@@ -196,7 +216,7 @@ networks:
   # worker <-> docker-proxy only.
   docker:
     internal: true
-  # scope-gateway only.
+  # scope-gateway and the application that it scans.
   targets:
     internal: true
 

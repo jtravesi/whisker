@@ -109,6 +109,7 @@ func targetError(err error) (targetErrorResponse, bool) {
 		{targets.ErrNameTaken, http.StatusConflict, "name_taken"},
 		{targets.ErrLimit, http.StatusConflict, "target_limit"},
 		{targets.ErrChanged, http.StatusConflict, "target_changed"},
+		{targets.ErrInUse, http.StatusConflict, "target_in_use"},
 		{targets.ErrNothingToRequest, http.StatusConflict, "nothing_to_request"},
 		{targets.ErrAddressNotFound, http.StatusNotFound, "not found"},
 		{targets.ErrAddressChanged, http.StatusConflict, "address_changed"},
@@ -135,6 +136,13 @@ func toTargetHosts(hosts []scope.Host) []TargetHost {
 	return out
 }
 
+func toTargetScope(s scope.Scope) TargetScope {
+	// Never null, whatever was stored.
+	return TargetScope{
+		Hosts: toTargetHosts(s.Hosts), AllowedPaths: append([]string{}, s.Allowed...), ExcludedPaths: append([]string{}, s.Excluded...),
+	}
+}
+
 func toScopeChanges(changes []scope.Change) []TargetScopeChange {
 	out := make([]TargetScopeChange, 0, len(changes))
 	for _, c := range changes {
@@ -154,9 +162,7 @@ func toTargetAuthorisation(a targets.Authorisation) TargetAuthorisation {
 	out := TargetAuthorisation{
 		Id: a.ID, Reference: a.Reference, RecordedAt: a.RecordedAt,
 		RecordedBy: UserRef{Id: a.RecordedBy.ID, Username: a.RecordedBy.Username},
-		Scope: TargetScope{
-			Hosts: toTargetHosts(a.Scope.Hosts), AllowedPaths: a.Scope.Allowed, ExcludedPaths: a.Scope.Excluded,
-		},
+		Scope:      toTargetScope(a.Scope),
 	}
 	if e := a.End; e != nil {
 		out.End = &TargetAuthorisationEnd{
