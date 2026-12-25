@@ -26,7 +26,7 @@ import s from "./targets.module.css";
 
 const NOT_SAVED = "The change could not be saved. Check your connection and try again.";
 
-function Buttons({
+export function Buttons({
   confirm,
   icon,
   danger = false,
@@ -63,7 +63,7 @@ function Buttons({
   );
 }
 
-function ErrorNotice({ children }: { children: string }) {
+export function ErrorNotice({ children }: { children: string }) {
   if (!children) return null;
   return (
     <Notice tone="error" icon="alert">

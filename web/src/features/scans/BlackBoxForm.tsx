@@ -32,6 +32,7 @@ export function Choice({
   name,
   icon,
   title,
+  badge,
   checked,
   onChoose,
   children,
@@ -39,6 +40,7 @@ export function Choice({
   name: string;
   icon: IconName;
   title: string;
+  badge?: ReactNode;
   checked: boolean;
   onChoose: () => void;
   children: ReactNode;
@@ -57,6 +59,7 @@ export function Choice({
         />
         <Icon name={icon} size={18} />
         <span id={`${id}-title`}>{title}</span>
+        {badge}
       </span>
       <span id={`${id}-text`} className={s.choiceText}>
         {children}

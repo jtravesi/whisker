@@ -391,6 +391,12 @@
   line-height: 1.5;
   cursor: pointer;
 }
+/* One pixel less of padding for its wider border. */
+.checkOn {
+  padding: 9px 11px;
+  border: 2px solid var(--color-accent);
+  background: var(--color-accent-soft);
+}
 .check input {
   width: 18px;
   height: 18px;

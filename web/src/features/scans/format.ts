@@ -266,7 +266,8 @@ export function formatDuration(fromIso: string, toIso: string): string {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
-function hhmm(d: Date): string {
+/** "18:02", local time. */
+export function hhmm(d: Date): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
