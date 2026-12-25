@@ -39,9 +39,13 @@ import {
   DeleteTargetDialog,
 } from "../features/targets/TargetDialogs.tsx";
 import s from "../features/targets/targets.module.css";
+import { TestUsersPanel } from "../features/testusers/TestUsersPanel.tsx";
 import a from "../features/users/admin.module.css";
 
-/** A target with its scope and its authorisation (design: Targets, target page). */
+/**
+ * A target with its test users, its scope and its authorisation (designs:
+ * Targets, target page; TargetUsers).
+ */
 export function TargetPage() {
   const { project, me } = useProjectContext();
   const { targetId = "" } = useParams();
@@ -100,6 +104,13 @@ export function TargetPage() {
         </Notice>
       )}
       <HostNotices projectId={project.id} target={t} editable={editable} />
+      <TestUsersPanel
+        projectId={project.id}
+        projectName={project.name}
+        target={t}
+        manager={manager}
+        editable={editable}
+      />
       <div className={s.columns}>
         <div className={s.stack}>
           <Card title="Scope">

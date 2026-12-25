@@ -30,6 +30,14 @@ async function shots(page: Page, name: string) {
   }
 }
 
+async function authorise(page: Page) {
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Record authorisation" }).click();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Record authorisation" }).click();
+  await expect(page.getByText("Authorisation recorded for portal.")).toBeVisible();
+}
+
 test.beforeAll(async ({ browser }) => {
   adminPage = await newPage(browser);
   taniaPage = await newPage(browser);
@@ -115,13 +123,7 @@ test("a sign-in host ends the authorisation, and is shown apart from what is sca
   const LOGIN = `${HOST}:9443`;
   const dialog = page.getByRole("dialog");
   const panel = page.getByRole("region", { name: "Sign-in hosts · sign-in only" });
-  const authorise = async () => {
-    await page.getByRole("button", { name: "Record authorisation" }).click();
-    await dialog.getByRole("checkbox").check();
-    await dialog.getByRole("button", { name: "Record authorisation" }).click();
-    await expect(page.getByText("Authorisation recorded for portal.")).toBeVisible();
-  };
-  await authorise();
+  await authorise(page);
 
   await page.getByRole("button", { name: "Edit" }).click();
   const add = page.getByRole("button", { name: "Add sign-in host" });
@@ -145,7 +147,7 @@ test("a sign-in host ends the authorisation, and is shown apart from what is sca
   await expect(dialog.getByText(LOGIN)).toBeVisible();
   await shots(page, "target-authorise-sign-in-host");
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await authorise();
+  await authorise(page);
   await expect(page.getByText("1 host · 1 sign-in host")).toBeVisible();
   await shots(page, "target-page-sign-in-host");
 
@@ -155,6 +157,121 @@ test("a sign-in host ends the authorisation, and is shown apart from what is sca
   await page.getByRole("button", { name: "Save target" }).click();
   await expect(page.getByText("Authorised", { exact: true }).first()).toBeVisible();
   await expect(panel).toHaveCount(0);
+});
+
+test("a Manager adds, edits and deletes a test user, and its credentials never come back", async () => {
+  const page = taniaPage;
+  const PASSWORD = "Tr0ub4dor-for-tests";
+  const leaks: string[] = [];
+  page.on("response", async (r) => {
+    if (r.url().includes("/api/") && (await r.text().catch(() => "")).includes(PASSWORD))
+      leaks.push(r.url());
+  });
+  const users = page.getByRole("region", { name: /^Test users/ });
+  const field = (name: string) => page.getByLabel(name, { exact: true });
+  await expect(users.getByText("No test users yet")).toBeVisible();
+  await shots(page, "test-users-empty");
+
+  await users.getByRole("button", { name: "Add test user" }).click();
+  await expect(page.getByRole("heading", { name: "New test user" })).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Fix 4 fields before saving.")).toBeVisible();
+  await shots(page, "test-user-errors");
+  // What each method asks for.
+  for (const [method, open] of [
+    ["Login request", "The answer is a token"],
+    ["OAuth 2.0", ""],
+    ["Token or cookie", ""],
+    ["Recorded script", ""],
+    ["Client certificate", ""],
+  ] as const) {
+    await page.getByRole("radio", { name: method }).check();
+    if (open) await page.getByRole("checkbox", { name: open }).check();
+    await shots(page, `test-user-${method.toLowerCase().replaceAll(" ", "-")}`);
+  }
+  await page.getByRole("radio", { name: "Login page" }).check();
+  await page.getByRole("button", { name: "Add steps" }).click();
+  await field("Step 3").selectOption("Type another value");
+  await shots(page, "test-user-steps");
+  for (const step of [3, 2, 1])
+    await page.getByRole("button", { name: `Remove step ${step}` }).click();
+
+  await field("Name").fill("Customer");
+  await field("User name").fill("test-customer-01");
+  await field("Password").fill(PASSWORD);
+
+  // Its login is on another host, which becomes a sign-in host.
+  await field("Login page URL").fill(`http://${HOST}:9443/u/login`);
+  await expect(page.getByText("This ends the target’s authorisation")).toBeVisible();
+  await shots(page, "test-user-outside");
+  await page.getByRole("button", { name: "Add sign-in host" }).click();
+  await expect(page.getByText("Add it as a sign-in host?")).toHaveCount(0);
+
+  await page.getByRole("checkbox", { name: "This account asks for a one-time code" }).check();
+  await field("Seed").fill("JBSWY3DPEHPK3PXP");
+  await expect(page.getByTestId("current-code")).toHaveText(/^\d{3} \d{3}$/);
+  await shots(page, "test-user-new");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(users.getByRole("cell", { name: "Login page" })).toBeVisible();
+  await expect(page.getByText("Scope changed · record again").first()).toBeVisible();
+  await shots(page, "test-users-one");
+
+  await users.getByRole("button", { name: "Edit Customer" }).click();
+  await expect(page.getByText("Password set")).toBeVisible();
+  await expect(page.getByText("Seed set")).toBeVisible();
+  await field("Login page URL").fill(`http://${HOST}:8080/login`);
+  await expect(
+    page.getByText(/^You changed the login page URL\. Type the password and/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Enter the password again.")).toBeVisible();
+  await expect(page.getByText("Enter the seed again.")).toBeVisible();
+  await shots(page, "test-user-asked-again");
+
+  // A recorded script. With its line breaks written as \n, the request is
+  // over 1 MB: only test users may send that much.
+  await page.getByRole("radio", { name: "Recorded script" }).check();
+  await page.getByRole("checkbox", { name: "This account asks for a one-time code" }).uncheck();
+  const script = {
+    zestVersion: "0.8",
+    title: "Sign in",
+    elementType: "ZestScript",
+    parameters: { tokenStart: "{{", tokenEnd: "}}", tokens: {}, elementType: "ZestVariables" },
+    statements: [
+      {
+        windowHandle: "window1",
+        browserType: "firefox",
+        url: `http://${HOST}:8080/login`,
+        index: 1,
+        enabled: true,
+        elementType: "ZestClientLaunch",
+      },
+    ],
+    authentication: [],
+  };
+  await field("Script file").setInputFiles({
+    name: "customer-login.zst",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(script) + "\n".repeat(700_000)),
+  });
+  await expect(page.getByText(/not saved yet/)).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(users.getByRole("cell", { name: "Recorded script" })).toBeVisible();
+  await users.getByRole("button", { name: "Edit Customer" }).click();
+  await expect(page.getByText(/^1 statement · .* by tania$/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await users.getByRole("button", { name: "Delete Customer" }).click();
+  await shots(page, "test-user-delete");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete test user" }).click();
+  await expect(users.getByText("No test users yet")).toBeVisible();
+  expect(leaks).toEqual([]);
+
+  // As the next tests expect it.
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: `Remove sign-in host ${HOST}` }).click();
+  await page.getByRole("button", { name: "Save target" }).click();
+  await authorise(page);
 });
 
 test("an admin approves the address and revokes it, and the Manager asks again", async () => {

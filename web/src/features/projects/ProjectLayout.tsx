@@ -16,6 +16,7 @@ import a from "../users/admin.module.css";
 import { useVulnerability } from "../findings/api.ts";
 import { useScan } from "../scans/api.ts";
 import { useTarget } from "../targets/api.ts";
+import { useTestUsers } from "../testusers/api.ts";
 import { useProjectByName } from "./api.ts";
 import { canAnalyse, canManage, isArchived, type Project } from "./format.ts";
 import { ProjectDialogs, type ProjectDialogState } from "./ProjectDialogs.tsx";
@@ -35,7 +36,8 @@ export function useProjectContext(): ProjectContext {
 type Page =
   | { kind: "tab"; tab: "Overview" | "Findings" | "Scans" | "Targets" | "Members" | "Settings" }
   | { kind: "newTarget" }
-  | { kind: "target" | "editTarget"; targetId: string }
+  | { kind: "target" | "editTarget" | "newTestUser"; targetId: string }
+  | { kind: "editTestUser"; targetId: string; testUserId: string }
   | { kind: "newScan" }
   | { kind: "scan"; scanId: string }
   | { kind: "finding"; findingId: string };
@@ -49,6 +51,8 @@ function usePage(): Page {
   const targets = useMatch("/projects/:name/targets");
   const target = useMatch("/projects/:name/targets/:targetId");
   const editTarget = useMatch("/projects/:name/targets/:targetId/edit");
+  const newTestUser = useMatch("/projects/:name/targets/:targetId/test-users/new");
+  const testUser = useMatch("/projects/:name/targets/:targetId/test-users/:testUserId/edit");
   const members = useMatch("/projects/:name/members");
   const settings = useMatch("/projects/:name/settings");
   const scanId = scan?.params.scanId;
@@ -63,6 +67,14 @@ function usePage(): Page {
   if (target?.params.targetId) return { kind: "target", targetId: target.params.targetId };
   if (editTarget?.params.targetId)
     return { kind: "editTarget", targetId: editTarget.params.targetId };
+  if (newTestUser?.params.targetId)
+    return { kind: "newTestUser", targetId: newTestUser.params.targetId };
+  if (testUser?.params.targetId && testUser.params.testUserId)
+    return {
+      kind: "editTestUser",
+      targetId: testUser.params.targetId,
+      testUserId: testUser.params.testUserId,
+    };
   if (members) return { kind: "tab", tab: "Members" };
   if (settings) return { kind: "tab", tab: "Settings" };
   return { kind: "tab", tab: "Findings" };
@@ -70,7 +82,7 @@ function usePage(): Page {
 
 /**
  * Project page (designs: ProjectPage, Dashboard, Findings, FindingDetail, Scans,
- * ScanNew, ScanDetail, Targets, TargetForm): breadcrumb, header with the
+ * ScanNew, ScanDetail, Targets, TargetForm, TestUserForm): breadcrumb, header with the
  * caller's role and New scan (Add target on the Targets tab), the section
  * tabs, and the archived notice on every page. New scan, a scan's detail and
  * a finding's detail have no tabs. Findings is the landing tab.
@@ -101,8 +113,7 @@ export function ProjectLayout({ me }: { me: CurrentUser }) {
 
   const base = `/projects/${p.name}`;
   const tabClass = a.tab ?? "";
-  const targetPage =
-    page.kind === "newTarget" || page.kind === "target" || page.kind === "editTarget";
+  const targetPage = page.kind === "newTarget" || "targetId" in page;
   const targetsTab = page.kind === "tab" && page.tab === "Targets";
   const newScan = page.kind === "tab" && !targetsTab && canAnalyse(p, me) && !isArchived(p);
   const addTarget = targetsTab && canManage(p, me) && !isArchived(p);
@@ -218,6 +229,18 @@ function Crumb({ page, base, projectId }: { page: Page; base: string; projectId:
           / Edit
         </>
       );
+    case "newTestUser":
+    case "editTestUser":
+      return (
+        <>
+          <Link to={`${base}/targets`}>Targets</Link> /{" "}
+          <Link to={`${base}/targets/${page.targetId}`}>
+            <TargetName projectId={projectId} id={page.targetId} />
+          </Link>{" "}
+          /{" "}
+          {"testUserId" in page ? <EditedUser projectId={projectId} {...page} /> : "New test user"}
+        </>
+      );
     case "finding":
       return (
         <>
@@ -244,4 +267,18 @@ function TargetName({ projectId, id }: { projectId: string; id: string }) {
 function ScanNumber({ projectId, id }: { projectId: string; id: string }) {
   const scan = useScan(projectId, id);
   return <>{scan.data ? `#${scan.data.number}` : ""}</>;
+}
+
+/** "Customer / Edit". Shares the query of the panel in the target's page. */
+function EditedUser({
+  projectId,
+  targetId,
+  testUserId,
+}: {
+  projectId: string;
+  targetId: string;
+  testUserId: string;
+}) {
+  const users = useTestUsers(projectId, targetId);
+  return <>{users.data?.find((u) => u.id === testUserId)?.name ?? ""} / Edit</>;
 }

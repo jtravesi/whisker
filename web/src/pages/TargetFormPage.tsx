@@ -1,8 +1,7 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
 
 import { api } from "../api/client.ts";
-import { Icon } from "../components/icons.tsx";
 import { Button, cx, Field, Notice, ui } from "../components/ui.tsx";
 import { canManage, errorCode, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
@@ -30,6 +29,7 @@ import {
   widened,
   type ScopeChange,
 } from "../features/targets/scope.ts";
+import { Add, ErrorLine, Option, Remove, Section } from "../features/targets/formParts.tsx";
 import { WidenDialog } from "../features/targets/TargetDialogs.tsx";
 import s from "../features/targets/targets.module.css";
 
@@ -46,8 +46,13 @@ export function NewTargetPage() {
 
 /** Edit target (design: TargetForm). */
 export function EditTargetPage() {
-  const { project, me } = useProjectContext();
   const { targetId = "" } = useParams();
+  // Another one in the URL starts again: it is not a new version of this one.
+  return <EditTarget key={targetId} targetId={targetId} />;
+}
+
+function EditTarget({ targetId }: { targetId: string }) {
+  const { project, me } = useProjectContext();
   const query = useTarget(project.id, targetId);
   // The version being edited. A change made by someone else meanwhile only
   // replaces it when the person asks for it.
@@ -427,19 +432,12 @@ function TargetForm({
                   clear("max_requests_per_second");
                 }}
               />
-              <label className={s.check}>
-                <input
-                  type="checkbox"
-                  checked={invalidCerts}
-                  onChange={(e) => setInvalidCerts(e.target.checked)}
-                />
-                <span className={s.checkText}>
-                  <span className={s.checkTitle}>Accept invalid certificates</span>
-                  <span className={s.note}>
-                    Off by default. Turn on only for test systems with self-signed certificates.
-                  </span>
-                </span>
-              </label>
+              <Option
+                title="Accept invalid certificates"
+                hint="Off by default. Turn on only for test systems with self-signed certificates."
+                checked={invalidCerts}
+                onChange={setInvalidCerts}
+              />
             </Section>
             {failed && (
               <Notice tone="error" icon="alert">
@@ -508,71 +506,6 @@ function TargetForm({
         />
       )}
     </>
-  );
-}
-
-function ErrorLine({ id, children }: { id?: string; children: string | undefined }) {
-  if (!children) return null;
-  return (
-    <span id={id} role="alert" className={ui.fieldError}>
-      <Icon name="alert" size={14} />
-      {children}
-    </span>
-  );
-}
-
-function Section({
-  title,
-  hint,
-  signIn = false,
-  children,
-}: {
-  title: string;
-  hint?: string;
-  /** For the hosts used only to sign in. */
-  signIn?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <fieldset className={cx(s.card, s.section, signIn && s.signIn)}>
-      <legend className={s.sectionTitle}>
-        {signIn && <Icon name="key" size={16} />}
-        {title}
-      </legend>
-      {hint && <span className={s.sectionHint}>{hint}</span>}
-      {children}
-    </fieldset>
-  );
-}
-
-function Add({
-  label,
-  disabled,
-  onClick,
-}: {
-  label: string;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button type="button" className={s.add} disabled={disabled} onClick={onClick}>
-      <Icon name="plus" size={15} />
-      {label}
-    </button>
-  );
-}
-
-function Remove({ label, onClick }: { label: string; onClick?: (() => void) | undefined }) {
-  return (
-    <button
-      type="button"
-      className={s.remove}
-      aria-label={label}
-      disabled={!onClick}
-      onClick={onClick}
-    >
-      <Icon name="trash" />
-    </button>
   );
 }
 

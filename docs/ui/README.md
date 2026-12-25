@@ -378,6 +378,17 @@ Built in the sign-in hosts part of 0.4, from the drawn patterns:
 - The state of private addresses next to the target's name counts the sign-in hosts. New scan does not, because black box scans do not use them.
 - An admin who approves or revokes an address sees "sign-in only" next to a sign-in host.
 
+Built in the test users part of 0.4, from the drawn patterns:
+- Until the login test exists, every test user says "Not tested", Save is the main button of the form, and the texts that ask to run the test are left out.
+- **A pasted token or cookie goes only to allowed hosts**, so its Sent to leaves out the sign-in hosts. A client certificate can go to both.
+- Replace leaves an empty field, which says that leaving it empty keeps the saved credential.
+- Type another value has a field for the value next to its selector.
+- A login request says that Managers can read its body.
+- A recorded script asks for a user name and a password only when it has their marks.
+- When new hosts would receive the certificate, its own section says that it has to be uploaded again. Any other change shows the notice above the form.
+- The notice about when a token ends does not compare it with the time limit of scans. It warns when less than a day is left.
+- Credentials that cannot be read, because the key of whisker changed, have a chip in the panel and a notice above the form.
+
 States the specs need that are not drawn, to be built from the drawn patterns:
 - Test login when the authorisation is not recorded or a private address waits for approval: disabled, with the reasons of New scan.
 - A login test that was cancelled: the last result is "Not tested".

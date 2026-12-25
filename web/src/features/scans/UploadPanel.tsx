@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "../../components/icons.tsx";
 import { Button, Chip, cx, Notice } from "../../components/ui.tsx";
 import { useUpload } from "./api.ts";
+import { DropZone, useFilePicker } from "./DropZone.tsx";
 import {
   ACCEPT,
   formatBytes,
@@ -144,32 +145,8 @@ export function UploadPanel({
   flow: UploadFlow;
   maxBytes?: number | undefined;
 }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
   const { phase, upload } = flow;
-  const pick = () => input.current?.click();
-
-  function onDrop(e: DragEvent) {
-    e.preventDefault();
-    setDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file) flow.choose(file);
-  }
-
-  const picker = (
-    <input
-      ref={input}
-      type="file"
-      accept={ACCEPT}
-      hidden
-      aria-label="Source archive"
-      onChange={(e) => {
-        const file = e.target.files?.[0];
-        e.target.value = "";
-        if (file) flow.choose(file);
-      }}
-    />
-  );
+  const { element: picker, pick } = useFilePicker("Source archive", ACCEPT, flow.choose);
 
   return (
     <section className={s.section} aria-labelledby="source-code-title">
@@ -179,26 +156,12 @@ export function UploadPanel({
       <div className={s.stack}>
         {picker}
         {phase.kind === "empty" ? (
-          <div
-            className={cx(s.drop, dragging && s.dropActive)}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={onDrop}
-          >
-            <span className={s.dropIcon}>
-              <Icon name="upload" size={20} />
-            </span>
-            <span className={s.dropTitle}>Drop a source archive here</span>
-            <span className={s.dropHint}>
-              .zip, .tar.gz or .tgz{maxBytes !== undefined && ` · up to ${formatBytes(maxBytes)}`}
-            </span>
-            <Button variant="secondary" icon="file" onClick={pick}>
-              Choose file
-            </Button>
-          </div>
+          <DropZone
+            title="Drop a source archive here"
+            hint={`.zip, .tar.gz or .tgz${maxBytes === undefined ? "" : ` · up to ${formatBytes(maxBytes)}`}`}
+            onPick={pick}
+            onFile={flow.choose}
+          />
         ) : (
           <FileBox phase={phase} upload={upload} flow={flow} pick={pick} />
         )}

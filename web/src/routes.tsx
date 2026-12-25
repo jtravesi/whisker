@@ -22,6 +22,7 @@ import { PrivateAddressesPage } from "./pages/PrivateAddressesPage.tsx";
 import { SetupMfaPage, SetupPasswordPage } from "./pages/SetupPages.tsx";
 import { EditTargetPage, NewTargetPage } from "./pages/TargetFormPage.tsx";
 import { TargetPage } from "./pages/TargetPage.tsx";
+import { EditTestUserPage, NewTestUserPage } from "./pages/TestUserFormPage.tsx";
 import { TargetsPage } from "./pages/TargetsPage.tsx";
 import { UsersPage } from "./pages/UsersPage.tsx";
 import { homeFor, useCurrentUser, type CurrentUser } from "./session/session.ts";
@@ -95,6 +96,11 @@ export const routes: RouteObject[] = [
           { path: "targets/new", element: <NewTargetPage /> },
           { path: "targets/:targetId", element: <TargetPage /> },
           { path: "targets/:targetId/edit", element: <EditTargetPage /> },
+          { path: "targets/:targetId/test-users/new", element: <NewTestUserPage /> },
+          {
+            path: "targets/:targetId/test-users/:testUserId/edit",
+            element: <EditTestUserPage />,
+          },
           { path: "members", element: <ProjectMembersPage /> },
           { path: "settings", element: <ProjectSettingsPage /> },
         ],
