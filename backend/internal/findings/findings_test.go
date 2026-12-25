@@ -151,6 +151,9 @@ func (f *fixture) scanWith(project uuid.UUID, by auth.Principal, rows ...row) uu
 			}
 		} else {
 			p.StartLine, p.StartCol, p.EndLine, p.EndCol, p.Snippet = new(r.line), new(int32(1)), new(r.line), new(int32(2)), new("<b>x</b>")
+			if r.line > 1 {
+				p.ContextBefore, p.ContextAfter = []string{"before"}, []string{}
+			}
 		}
 		params[i] = p
 	}
@@ -548,5 +551,22 @@ func TestRating(t *testing.T) {
 		if got := findings.Rating(score); got != want {
 			t.Errorf("%.1f: %s, want %s", score, got, want)
 		}
+	}
+}
+
+func TestCodeAroundNeedsAFinishedScan(t *testing.T) {
+	f := newFixture(t)
+	if c := f.get("tls").Lead.Context; c == nil || !slices.Equal(c.Before, []string{"before"}) || c.After == nil || len(c.After) != 0 || len(c.Hidden) != 0 {
+		t.Fatalf("got %+v", c)
+	}
+	if c := f.get("sqli").Lead.Context; c != nil {
+		t.Fatalf("not known, got %+v", c)
+	}
+	// Another tool may still find a secret in those lines.
+	if _, err := f.pool.Exec(f.ctx, `UPDATE scans SET status = 'running', finished_at = NULL WHERE project_id = $1`, f.project); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.get("tls").Lead.Context; c != nil {
+		t.Fatalf("shown while the scan runs: %+v", c)
 	}
 }

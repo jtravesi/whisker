@@ -4,7 +4,7 @@ Dockerfiles and adapter configuration for the tool containers (Opengrep, Trivy, 
 
 ## opengrep
 
-Opengrep has no official image, so `opengrep/Dockerfile` builds one (`whisker-opengrep:local`, built by `make up` and `make check`). It downloads the release binary for the build architecture, checks its SHA-256 and verifies its Cosign signature against the exact identity of Opengrep's release workflow (SEC-74), then copies it with the project's rules (`rules/`, passed as the `rules` build context) onto a distroless static base. The worker runs it as a sandboxed job (no network, read-only root and code, no capabilities).
+Opengrep has no official image, so `opengrep/Dockerfile` builds one (`whisker-opengrep:local`, built by `make up` and `make check`). It downloads the release binary for the build architecture, checks its SHA-256 and verifies its Cosign signature against the exact identity of Opengrep's release workflow (SEC-74), then copies it with the project's rules (`rules/`, passed as the `rules` build context) onto a distroless static base, next to `opengrepscan` (`backend/cmd/opengrepscan`), our program that runs Opengrep and adds the lines of code around each result. The worker runs it as a sandboxed job (no network, read-only root and code, no capabilities).
 
 To upgrade (a reviewed PR, SEC-74):
 

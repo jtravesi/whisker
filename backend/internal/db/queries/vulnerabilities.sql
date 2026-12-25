@@ -295,7 +295,7 @@ FROM visible p;
 
 -- name: GetVulnerability :one
 SELECT v.id, v.status, v.created_at, v.texts_version, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
-    v.fingerprint, sqlc.embed(f)
+    (b.finished_at IS NOT NULL)::bool AS last_scan_finished, v.fingerprint, sqlc.embed(f)
 FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
 JOIN scans a ON a.id = v.first_scan_id

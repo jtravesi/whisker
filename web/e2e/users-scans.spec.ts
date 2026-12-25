@@ -223,7 +223,11 @@ test("the project opens on the findings of the scan", async () => {
   );
   const location = sara.getByRole("region", { name: "Location · code" });
   await expect(location.getByText("shop/src/calc.js", { exact: true })).toBeVisible();
-  await expect(location.locator("pre")).toHaveText("2  return eval(req.body.expr);");
+  await expect(location.locator("pre > div")).toHaveText([
+    "1function handler(req) {",
+    "2 return eval(req.body.expr);",
+    "3}",
+  ]);
   await shot(sara, "finding-detail");
 
   await sara.getByRole("link", { name: "← Back to findings" }).click();

@@ -625,7 +625,7 @@ func TestWorkerRestart(t *testing.T) {
 		t.Fatalf("job %+v", j)
 	}
 	f.sched = f.scheduler()
-	f.clock = f.clock.Add(unseenFor)
+	f.clock = f.clock.Add(unseenFor + time.Second)
 	again := f.claim()
 	if again.ID != old.ID || f.jobRow(s.ID, "zap").Phase != nil {
 		t.Fatalf("claimed %+v", again)

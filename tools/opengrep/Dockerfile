@@ -40,10 +40,23 @@ RUN set -eu; \
       opengrep; \
     chmod 0555 opengrep
 
+# The program that scan jobs run (backend/cmd/opengrepscan).
+FROM ${FETCH_IMAGE} AS build
+ENV GOTOOLCHAIN=local GOFLAGS=-buildvcs=false CGO_ENABLED=0
+WORKDIR /src
+COPY --from=backend go.mod go.sum ./
+COPY --from=backend cmd/opengrepscan ./cmd/opengrepscan
+COPY --from=backend internal/opengrep/codelines ./internal/opengrep/codelines
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -ldflags="-s -w" -o /out/opengrepscan ./cmd/opengrepscan
+
 FROM ${RUNTIME_IMAGE}
 COPY --from=fetch /fetch/opengrep /usr/local/bin/opengrep
+COPY --from=build --chown=0:0 --chmod=0555 /out/opengrepscan /usr/local/bin/opengrepscan
 # Rules and their test files, read-only for the job's user.
 COPY --from=rules --chown=0:0 --chmod=a=rX . /rules
 USER 65532:65532
 WORKDIR /
+# For the rule tests of `make check`; scan jobs start opengrepscan.
 ENTRYPOINT ["/usr/local/bin/opengrep"]

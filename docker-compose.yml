@@ -254,7 +254,8 @@ services:
         limits: {cpus: "1", memory: 256m, pids: 128}
     restart: unless-stopped
 
-  # Build only: the Opengrep tool image, with the project's rules in it.
+  # Build only: the Opengrep tool image, with the project's rules and the
+  # program that runs it.
   # Its containers are started by the worker through docker-proxy, never by
   # compose (the profile keeps `up` from running it).
   opengrep-image:
@@ -262,6 +263,7 @@ services:
       context: ./tools/opengrep
       additional_contexts:
         rules: ./rules
+        backend: ./backend
     image: whisker-opengrep:local
     pull_policy: never
     profiles: [tools]

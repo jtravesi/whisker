@@ -105,6 +105,10 @@ func TestSpec(t *testing.T) {
 	if len(spec.Mounts) != 1 || spec.Mounts[0].Volume != job.CodeVolume || spec.Mounts[0].Target != scans.CodePath || !spec.Mounts[0].ReadOnly {
 		t.Fatalf("mounts: %+v", spec.Mounts)
 	}
+	if !slices.Equal(spec.Entrypoint, []string{"/usr/local/bin/opengrepscan"}) ||
+		!slices.Equal(spec.Cmd[:9], []string{"-root", "/src", "-timeout", "30m0s", "-max-output", "33554432", "-max-kept", "67108864", "--"}) {
+		t.Fatalf("command: %v %v", spec.Entrypoint, spec.Cmd)
+	}
 	args := strings.Join(spec.Cmd, " ")
 	for _, want := range []string{
 		"scan --json --verbose", "--config /rules", "--no-rewrite-rule-ids", "--project-root /src",
@@ -230,6 +234,44 @@ func TestParseTakesMetadataFromRules(t *testing.T) {
 	}
 }
 
+func TestParseCodeAround(t *testing.T) {
+	r := func(line int) string { return res("py-code-injection-eval", "/src/a.py", line, 1, line, 5, "eval(x)") }
+	parse := func(added string) []scans.Finding {
+		t.Helper()
+		out, err := newTestTool(t).Parse(context.Background(), testJob(),
+			jobResult(fakeOutput(res("not-a-rule", "/src/a.py", 1, 1, 1, 2, "x"), r(3), r(9))+added))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := scans.CheckOutcome(out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Findings) != 2 || out.Findings[0].Snippet != "eval(x)" {
+			t.Fatalf("findings: %+v", out.Findings)
+		}
+		return out.Findings
+	}
+	fs := parse("\n" + `{"context":[{"r":1,"b":"a\n<b>\u0000\n","a":""}]}` + "\n")
+	if c := fs[0].Context; c == nil || !slices.Equal(c.Before, []string{"a", "<b>"}) || len(c.After) != 0 {
+		t.Fatalf("around the first: %+v", c)
+	}
+	if fs[1].Context != nil {
+		t.Fatalf("lines of another result: %+v", fs[1].Context)
+	}
+	for name, added := range map[string]string{
+		"none":               "\n",
+		"cut":                "\n" + `{"context":[{"r":1,"b":"a`,
+		"another result":     "\n" + `{"context":[{"r":7,"b":"a\n","a":""}]}`,
+		"more than there is": "\n" + `{"context":[{"r":1,"b":"a\nb\nc\n","a":""}]}`,
+	} {
+		for _, f := range parse(added) {
+			if f.Context != nil {
+				t.Errorf("%s: %+v", name, f.Context)
+			}
+		}
+	}
+}
+
 func TestParseFailures(t *testing.T) {
 	tool := newTestTool(t)
 	tooMany := make([]string, scans.MaxFindings+1)
@@ -285,6 +327,7 @@ func FuzzParse(f *testing.F) {
 		f.Add(b)
 	}
 	f.Add([]byte(fakeOutput(res("py-code-injection-eval", "/src/a.py", 1, 1, 1, 2, "x"))))
+	f.Add([]byte(fakeOutput(res("py-code-injection-eval", "/src/a.py", 2, 1, 2, 2, "x")) + "\n" + `{"context":[{"r":0,"b":"a\n","a":"b\nc\n"}]}` + "\n"))
 	f.Add([]byte(`{"version":"x","results":[{"check_id":"py-cmdi-shell","path":"/src/../x"}]}`))
 	tool, err := New(testCfg, slog.New(slog.DiscardHandler))
 	if err != nil {

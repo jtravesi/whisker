@@ -154,7 +154,7 @@ Tokens added to `tokens.json` (dark / light):
 The handoff names the triage status tokens `status-open`, `status-confirmed`...; they are the existing `status` group. Scan status and verdict chips reuse `chip-*`, `success-*`, `danger-*` and `violet-*`. The light sources use the same four off-palette values listed for iteration 1b; the existing tokens are kept.
 
 Notes for implementation, from comparing the 0.1 frames with what 0.1 stores:
-- Code snippets hold only the lines the tool matched (start to end line), not the surrounding lines the design shows. The code panel shows the stored lines, numbered from the start line, all highlighted.
+- The code panel shows up to 5 lines before and 5 after the matched ones, and highlights only the matched ones. A line around with a secret says "Hidden: this line has a secret" (not drawn), in italics and the colour of the line numbers. Findings of scans made before 0.3 have only the matched lines.
 - The uploaded-code bar shows the number of archives, their total size and the retention days, from `GET /projects/{id}/code`, which also gives New scan the archive size limit for its drop zone and its "Refused before sending" check.
 - Tool names, versions and rule IDs in the designs are illustrative (e.g. "Opengrep 1.9.2", `js.express.sqli.string-concat`); the app shows what the finding carries.
 

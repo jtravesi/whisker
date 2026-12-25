@@ -112,6 +112,8 @@ type Finding struct {
 	EndLine   int
 	EndCol    int
 	Snippet   string
+	// Context is the code around it, or nil. For CategorySAST only.
+	Context *CodeContext
 	// Dependency is set for CategorySCA only.
 	Dependency *Dependency
 	// SecretType is set for CategorySecrets only. The secret itself, and
@@ -119,6 +121,12 @@ type Finding struct {
 	SecretType string
 	// HTTP is set for CategoryDAST only.
 	HTTP *HTTP
+}
+
+// CodeContext is the lines just before and after a finding's, without line
+// breaks. They are plain text, and not part of what identifies it.
+type CodeContext struct {
+	Before, After []string
 }
 
 // HTTP is where a dynamic scan found something, and the request and response
@@ -650,6 +658,11 @@ func (s *Scheduler) record(ctx context.Context, log *slog.Logger, job ToolJob, r
 					return err
 				}
 			}
+			if job.Target == nil {
+				if _, err := q.HideSecretLines(octx, job.ScanID); err != nil {
+					return err
+				}
+			}
 		}
 		if out != nil {
 			changes, err = vulns.Group(octx, q, vulns.Job{
@@ -725,6 +738,10 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) ([]sqlc.InsertFinding
 		case CategorySAST:
 			r.StartCol, r.EndCol = new(int32(f.StartCol)), new(int32(f.EndCol)) //nolint:gosec // checked by CheckOutcome
 			r.Snippet = new(f.Snippet)
+			if c := f.Context; c != nil {
+				// Not nil, which would be stored as "not known".
+				r.ContextBefore, r.ContextAfter = append([]string{}, c.Before...), append([]string{}, c.After...)
+			}
 		case CategorySCA:
 			d := *f.Dependency
 			r.Package, r.InstalledVersion, r.Ecosystem = &d.Package, &d.InstalledVersion, &d.Ecosystem

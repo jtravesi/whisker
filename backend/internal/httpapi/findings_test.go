@@ -71,6 +71,7 @@ func cannedFinding(scanID uuid.UUID) findings.Finding {
 		Severity: findings.SeverityCritical, Confidence: "medium",
 		File: "app/views.py", StartLine: new(int32(12)), StartCol: new(int32(5)), EndLine: new(int32(12)), EndCol: new(int32(20)),
 		Snippet: new(`eval("<script>" + x)`), CreatedAt: time.Now(),
+		Context: &findings.CodeContext{Before: []string{"<b>", ""}, After: []string{}, Hidden: []int32{11}},
 	}
 }
 
@@ -280,6 +281,16 @@ func TestGetVulnerability(t *testing.T) {
 		v.Advisories == nil || len(v.Advisories) != 0 || v.OccurrencesTotal != 120 || len(v.Occurrences) != 1 ||
 		v.Occurrences[0].Scan.Number != 5 || v.Occurrences[0].Tool != Opengrep || v.Occurrences[0].Location.File == nil || *v.Occurrences[0].Location.File != "app/views.py" {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body)
+	}
+	if c := v.Location.Context; c == nil || !slices.Equal(c.Before, []string{"<b>", ""}) || c.After == nil || len(c.After) != 0 ||
+		!slices.Equal(c.HiddenLines, []int64{11}) || strings.Contains(rec.Body.String(), "<b>") {
+		t.Errorf("lines around: %+v", c)
+	}
+	if v.Occurrences[0].Location.Context != nil {
+		t.Error("an occurrence has the lines around")
+	}
+	if list := serve(w.h, http.MethodGet, w.vulnerabilitiesPath(), "", w.as("viewer")...); list.Code != http.StatusOK || strings.Contains(list.Body.String(), `"context"`) {
+		t.Errorf("list: %d %s", list.Code, list.Body)
 	}
 	if w := v.Weaknesses; len(w) != 2 || w[0].Id != 95 || w[0].Name == nil || !strings.Contains(*w[0].Name, "Directives") || w[1].Id != 94 {
 		t.Errorf("weaknesses: %+v", w)
@@ -597,6 +608,7 @@ func TestEstimatedFrom(t *testing.T) {
 func TestVulnerabilityOfTargetShape(t *testing.T) {
 	lead := cannedFinding(uuid.New())
 	lead.Category, lead.Tool, lead.File, lead.StartLine, lead.StartCol, lead.EndLine, lead.EndCol, lead.Snippet = "dast", "zap", "", nil, nil, nil, nil, nil
+	lead.Context = nil
 	lead.HTTP = &findings.HTTP{Method: "GET", URL: "http://a.example/<b>", Param: new("q")}
 	out := toVulnerabilityDetail(findings.Detail{Vulnerability: cannedVulnerability(lead), Evidence: &findings.Evidence{
 		Request: findings.Message{Text: "GET /"}, Response: findings.Message{Text: "HTTP/1.1 200", Cut: true, BinaryType: "image/png", BinarySize: 9},

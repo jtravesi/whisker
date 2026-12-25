@@ -201,10 +201,34 @@ export function rating(score: number): Severity {
   return "none";
 }
 
-/** The snippet's lines, numbered from the finding's first line. */
-export function snippetLines(l: FindingLocation): { n: number; text: string }[] {
+export interface CodeLine {
+  n: number;
+  text: string;
+  /** The tool matched it; the others are around. */
+  hit: boolean;
+  /** Its text is not kept, because it has a secret. */
+  hidden: boolean;
+}
+
+/** The snippet's lines and those around it, with their numbers in the file. */
+export function snippetLines(l: FindingLocation): CodeLine[] {
   const first = l.start_line;
   const text = l.snippet?.replace(/\r?\n$/, "");
   if (!text || first === undefined) return [];
-  return text.split(/\r?\n/).map((line, i) => ({ n: first + i, text: line }));
+  const { before = [], after = [], hidden_lines = [] } = l.context ?? {};
+  const around = (lines: string[], from: number) =>
+    lines.map((line, i) => ({
+      n: from + i,
+      text: line,
+      hit: false,
+      hidden: hidden_lines.includes(from + i),
+    }));
+  return [
+    ...around(before, first - before.length),
+    ...text
+      .split(/\r?\n/)
+      .map((line, i) => ({ n: first + i, text: line, hit: true, hidden: false })),
+    // A long match is cut, so its lines may end before the finding does.
+    ...around(after, (l.end_line ?? first) + 1),
+  ];
 }

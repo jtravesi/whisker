@@ -111,10 +111,20 @@ type Finding struct {
 	// code. Snippet is code from the scanned project: plain text (SEC-16).
 	StartLine, StartCol, EndLine, EndCol *int32
 	Snippet                              *string
-	Dependency                           *Dependency
+	// Context is the code around it, or nil if it is not known.
+	Context    *CodeContext
+	Dependency *Dependency
 	// SecretType is set for secrets, whose value is never stored.
 	SecretType *string
 	CreatedAt  time.Time
+}
+
+// CodeContext is the lines just before and after a code finding's: plain text
+// too. Hidden has the numbers of those left empty because the scan found a
+// secret in them (SEC-42).
+type CodeContext struct {
+	Before, After []string
+	Hidden        []int32
 }
 
 // HTTP is where a scan of a target found something. It comes from the scanned
@@ -527,6 +537,10 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 			ID: r.ID, Project: Project{ID: projectID, CVSSVersion: displayed(by31)}, Status: r.Status, Lead: fromRow(r.Finding, by31),
 			First: ScanRef{ID: r.FirstScanID, Number: r.FirstScanNumber}, Last: ScanRef{ID: r.LastScanID, Number: r.LastScanNumber},
 		}}
+		if !r.LastScanFinished {
+			// Its secrets may not be known yet, so nor which lines have one.
+			vs[0].Lead.Context = nil
+		}
 		last, err := complete(ctx, q, vs)
 		if err != nil {
 			return err
@@ -695,6 +709,9 @@ func fromRow(r sqlc.Finding, by31 bool) Finding {
 	}
 	if r.FilePath != nil {
 		f.File = *r.FilePath
+	}
+	if r.ContextBefore != nil && r.ContextAfter != nil {
+		f.Context = &CodeContext{Before: r.ContextBefore, After: r.ContextAfter, Hidden: r.ContextHidden}
 	}
 	if r.HttpMethod != nil && r.Url != nil {
 		f.HTTP = &HTTP{Method: *r.HttpMethod, URL: *r.Url, Param: r.Param}

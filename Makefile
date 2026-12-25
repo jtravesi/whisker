@@ -65,7 +65,7 @@ check-backend:
 # Runs the rule tests (`ruleid:` / `ok:` annotations) in the image the
 # worker uses, sandboxed like a scan job.
 check-rules:
-	@docker build -q --build-context rules=./rules -t whisker-opengrep:local tools/opengrep >/dev/null
+	@docker build -q --build-context rules=./rules --build-context backend=./backend -t whisker-opengrep:local tools/opengrep >/dev/null
 	@docker run --rm --read-only --network none --cap-drop ALL \
 		--security-opt no-new-privileges:true \
 		whisker-opengrep:local scan --test /rules
@@ -182,7 +182,7 @@ E2E_CLEAN = E2E_SECRETS_KEY=x E2E_ADMIN_PASSWORD=x E2E_DB_PASSWORD=x $(E2E) down
 
 e2e: ## Browser end-to-end tests (Playwright) on a throwaway stack
 	@docker build -q --target runtime -t whisker-backend:local backend >/dev/null
-	@docker build -q --build-context rules=./rules -t whisker-opengrep:local tools/opengrep >/dev/null
+	@docker build -q --build-context rules=./rules --build-context backend=./backend -t whisker-opengrep:local tools/opengrep >/dev/null
 	@docker build -q --build-context backend=./backend --build-context taxonomy=./taxonomy \
 		-t whisker-trivy:local tools/trivy >/dev/null
 	@docker build -q --build-context backend=./backend -t whisker-zap:local tools/zap >/dev/null

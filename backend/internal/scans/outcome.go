@@ -21,15 +21,18 @@ const (
 	MaxCWEs        = 16
 	MaxFilePath    = 1024
 	MaxSnippet     = 4096
-	MaxPackage     = 256
-	MaxVersion     = 128
-	MaxFixed       = 512
-	MaxSecretType  = 128
-	MaxURL         = 2048
-	MaxParam       = 256
-	MaxEvidence    = 1024
-	MaxMessage     = 16 << 10
-	MaxURLs        = 500
+	// MaxContextLines is for each side, and MaxContextLine for each line.
+	MaxContextLines = 10
+	MaxContextLine  = 1024
+	MaxPackage      = 256
+	MaxVersion      = 128
+	MaxFixed        = 512
+	MaxSecretType   = 128
+	MaxURL          = 2048
+	MaxParam        = 256
+	MaxEvidence     = 1024
+	MaxMessage      = 16 << 10
+	MaxURLs         = 500
 )
 
 var (
@@ -104,6 +107,16 @@ func checkFinding(f Finding) error {
 		return errors.New("bad CVSS vector")
 	case !score(f.CVSS31Score) || !score(f.CVSS40Score):
 		return errors.New("CVSS score out of range")
+	}
+	if c := f.Context; c != nil {
+		if f.Category != CategorySAST || len(c.Before) > MaxContextLines || len(c.After) > MaxContextLines || len(c.Before) >= f.StartLine {
+			return errors.New("bad lines around the code")
+		}
+		for _, l := range slices.Concat(c.Before, c.After) {
+			if err := text("line around the code", l, 0, MaxContextLine); err != nil || strings.Contains(l, "\n") {
+				return errors.Join(errors.New("bad line around the code"), err)
+			}
+		}
 	}
 	// Each category has its own location and nothing of the others.
 	lines := f.StartLine >= 1 && f.EndLine >= f.StartLine && f.EndLine <= math.MaxInt32
