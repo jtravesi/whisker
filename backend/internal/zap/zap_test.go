@@ -20,6 +20,8 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/scans"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/signin"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/zap/report"
 )
 
@@ -94,7 +96,7 @@ func TestSpec(t *testing.T) {
 	tool, _ := newTool(t)
 	policy := dockerproxy.Policy{
 		Images: []string{"whisker-zap:local"}, UploadsVolume: "whisker_uploads", GatewayScansVolume: "whisker_gateway-scans",
-		MaxMemory: 8 << 30, MaxNanoCPUs: 4e9, MaxPids: 1024, MaxLogBytes: 512 << 20,
+		MaxMemory: 8 << 30, MaxNanoCPUs: 4e9, MaxPids: 1536, MaxLogBytes: 512 << 20,
 	}
 	settings := func(target *scans.Target) report.Config {
 		t.Helper()
@@ -133,6 +135,13 @@ func TestSpec(t *testing.T) {
 	}
 	if cfg := settings(long); len(cfg.Allowed) != 0 || len(cfg.Excluded) != 0 || len(cfg.Hosts) != 1 {
 		t.Errorf("long = %+v", cfg)
+	}
+	long.SignIn = &scans.SignIn{Config: engine.Config{Method: signin.MethodHTTP, Scope: long.Scope}}
+	if cfg := settings(long); cfg.SignIn == nil || cfg.SignIn.Method != signin.MethodHTTP || len(cfg.SignIn.Scope.Allowed) != 0 || len(cfg.SignIn.Scope.Hosts) != 1 {
+		t.Errorf("long, signing in = %+v", cfg.SignIn)
+	}
+	if len(long.SignIn.Config.Scope.Allowed) == 0 {
+		t.Error("the target changed")
 	}
 	for _, bad := range []*scans.Target{nil, {StartURL: "http://a.example/"}} {
 		if _, err := tool.Spec(scans.ToolJob{Target: bad}); err == nil {
@@ -270,6 +279,9 @@ func TestPassiveRules(t *testing.T) {
 
 func TestProgress(t *testing.T) {
 	zap := &tool{}
+	if got := zap.Codes([]byte(`{"start":{}}` + "\n" + `{"code":7}` + "\n" + `{"progress":{"phase":"active","urls":4}}` + "\n" + `{"code":9}` + "\n" + `{"code":"x"}` + "\n")); !slices.Equal(got, []int64{7, 9}) {
+		t.Errorf("codes = %v", got)
+	}
 	if p, ok := zap.Progress([]byte(`{"progress":{"phase":"active","urls":4}}` + "\n")); !ok || p != (scans.Progress{Phase: "active", URLs: 4}) {
 		t.Errorf("progress = %+v, %v", p, ok)
 	}

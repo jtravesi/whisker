@@ -81,7 +81,7 @@ func TestListTestUsers(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.TestUsers) != 1 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if u := got.TestUsers[0]; len(u) != 4 || u["name"] != "Customer" || u["method"] != "login_page" || u["credentials_readable"] != true || u["id"] == nil {
+	if u := got.TestUsers[0]; len(u) != 5 || u["in_use"] != false || u["name"] != "Customer" || u["method"] != "login_page" || u["credentials_readable"] != true || u["id"] == nil {
 		t.Errorf("test user = %v", u)
 	}
 }
@@ -174,7 +174,7 @@ func TestTestUserErrors(t *testing.T) {
 		code   string
 	}{
 		{testusers.ErrNotFound, 404, "not found"}, {targets.ErrNotFound, 404, "not found"}, {testusers.ErrNameTaken, 409, "name_taken"}, {testusers.ErrLimit, 409, "test_user_limit"},
-		{testusers.ErrChanged, 409, "test_user_changed"}, {projects.ErrArchived, 409, "archived"}, {signin.ErrBusy, 503, "busy"},
+		{testusers.ErrChanged, 409, "test_user_changed"}, {testusers.ErrInUse, 409, "test_user_in_use"}, {projects.ErrArchived, 409, "archived"}, {signin.ErrBusy, 503, "busy"},
 		{fmt.Errorf("db: %+v", signin.Credentials{Password: "Password-Value-1"}), 500, "internal error"},
 	} {
 		w.fv.err = tt.err

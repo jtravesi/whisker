@@ -144,12 +144,12 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 		return err
 	}
 	access := gateway.NewControl(gateway.ControlSocket)
-	targetScheduler, err := scans.NewTargetScheduler(pool, runner, access, []scans.Tool{zapTool},
-		scans.SchedulerConfig{Concurrency: z.Concurrency}, logger)
+	box, err := secrets.New(cfg.SecretsKey)
 	if err != nil {
 		return err
 	}
-	box, err := secrets.New(cfg.SecretsKey)
+	targetScheduler, err := scans.NewTargetScheduler(pool, runner, access, box, []scans.Tool{zapTool},
+		scans.SchedulerConfig{Concurrency: z.Concurrency}, logger)
 	if err != nil {
 		return err
 	}

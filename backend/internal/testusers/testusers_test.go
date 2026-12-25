@@ -317,6 +317,30 @@ func TestOtherRowsAndKeys(t *testing.T) {
 	}
 }
 
+// The number of a one-time code is of no use with another period: all the next
+// ones would look as if they had been used.
+func TestAnotherPeriodForgetsTheLastCode(t *testing.T) {
+	f := newFixture(t)
+	in := page("Customer")
+	in.Settings.TOTP.Period = 30
+	u := f.add(t, in, nil)
+	if _, err := f.pool.Exec(f.ctx, "UPDATE target_test_users SET last_code = 100"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		period int
+		want   int64
+	}{{"Shopper", 30, 100}, {"Shopper", 60, 0}} {
+		in.Name, in.Settings.TOTP.Period = c.name, c.period
+		got, err := f.update(u, in, nil)
+		if err != nil || got.LastCode != c.want {
+			t.Errorf("%+v: last code %d, %v", c, got.LastCode, err)
+		}
+		u = got
+	}
+}
+
 func TestLimitAndNames(t *testing.T) {
 	f := newFixture(t)
 	a := f.add(t, page("Customer"), nil)

@@ -58,6 +58,7 @@ export const ZAP_STEPS: Record<ScanIntensity, string> = {
 };
 
 export const PHASE_LABELS: Record<ScanPhase, string> = {
+  signing_in: "Signing in",
   crawling: "Crawling",
   passive: "Passive scan",
   active: "Active scan",
@@ -71,6 +72,7 @@ export function phasesOf(intensity: ScanIntensity): ScanPhase[] {
 /** " during the active scan", to end a sentence; nothing before the first phase. */
 export function phaseText(phase: ScanPhase | undefined): string {
   if (!phase) return "";
+  if (phase === "signing_in") return " while signing in";
   return phase === "crawling" ? " during the crawl" : ` during the ${phase} scan`;
 }
 
@@ -123,6 +125,11 @@ export const JOB_FAILURES: Record<ScanJobFailReason, { label: string; hint: stri
   address_not_allowed: {
     label: "Address not allowed",
     hint: "The target now resolves to an address that is not approved.",
+  },
+  sign_in_failed: { label: "Could not sign in", hint: "Nothing was crawled." },
+  session_lost: {
+    label: "Session lost",
+    hint: "ZAP stopped so it would not go on without a session.",
   },
 };
 

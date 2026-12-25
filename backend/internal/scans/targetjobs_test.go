@@ -22,6 +22,8 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/secrets"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/targets"
 )
 
@@ -99,11 +101,15 @@ func (a *fakeAccess) set(change func()) {
 	change()
 }
 
-// targetTool returns the outcome or the error of the test.
+// targetTool returns the outcome or the error of the test. session is what it
+// says while it runs, and codes the numbers of its one-time codes.
 type targetTool struct {
 	fakeTool
-	out *Outcome
-	err error
+	out     *Outcome
+	err     error
+	jobs    []ToolJob
+	session *engine.Session
+	codes   []int64
 }
 
 func (t *targetTool) Spec(job ToolJob) (jobs.Spec, error) {
@@ -113,19 +119,24 @@ func (t *targetTool) Spec(job ToolJob) (jobs.Spec, error) {
 	}, nil
 }
 
-func (t *targetTool) Parse(context.Context, ToolJob, jobs.Result) (Outcome, error) {
+func (t *targetTool) Parse(_ context.Context, job ToolJob, _ jobs.Result) (Outcome, error) {
+	t.jobs = append(t.jobs, job)
 	return *t.out, t.err
 }
 
 func (t *targetTool) Progress(stdout []byte) (Progress, bool) {
-	return Progress{Phase: string(stdout), URLs: 7}, true
+	return Progress{Phase: string(stdout), URLs: 7, Session: t.session}, true
 }
+
+func (t *targetTool) Codes([]byte) []int64 { return t.codes }
 
 type targetFixture struct {
 	*schedFixture
 	targets *targets.Service
 	access  *fakeAccess
 	tool    *targetTool
+	// key is the one of the credentials.
+	key *secrets.Box
 	// as is the test user of the next scans of scan.
 	as *uuid.UUID
 	// ticking is the clock while a job runs, which reads it.
@@ -139,14 +150,24 @@ func (f *targetFixture) tick(d time.Duration) {
 	f.clock = f.clock.Add(d)
 }
 
+func testKey(t *testing.T, b byte) *secrets.Box {
+	t.Helper()
+	k, err := secrets.New(slices.Repeat([]byte{b}, secrets.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
 func newTargetFixture(t *testing.T) *targetFixture {
 	t.Helper()
 	f := &targetFixture{
+		key:          testKey(t, 1),
 		schedFixture: newSchedFixture(t), access: &fakeAccess{open: map[uuid.UUID]bool{}, closed: make(chan uuid.UUID, 10)},
 		tool: &targetTool{fakeTool: fakeTool{name: "zap", timeout: 4 * time.Hour}, out: &Outcome{Dynamic: &Dynamic{}}},
 	}
 	f.targets = targets.NewService(f.pool, fakeDNS{})
-	f.svc.cfg.OnTargets = []string{"zap"}
+	f.svc.cfg.OnTargets, f.svc.cfg.Box = []string{"zap"}, f.key
 	f.sched = f.scheduler()
 	f.box.returns(jobs.Result{}, nil)
 	f.access.state = gateway.State{Sent: 12, BlockedTotal: 3}
@@ -156,7 +177,7 @@ func newTargetFixture(t *testing.T) *targetFixture {
 // scheduler returns one of a worker that has just started.
 func (f *targetFixture) scheduler() *Scheduler {
 	f.t.Helper()
-	s, err := NewTargetScheduler(f.pool, f.box, f.access, []Tool{f.tool}, SchedulerConfig{Concurrency: 1}, slog.New(slog.DiscardHandler))
+	s, err := NewTargetScheduler(f.pool, f.box, f.access, f.key, []Tool{f.tool}, SchedulerConfig{Concurrency: 1}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -891,7 +912,7 @@ func TestTargetsTakeTurns(t *testing.T) {
 	if j, ok, err := onCode.Claim(f.ctx); err != nil || !ok || j.ScanID != code.ID || j.CodeVolume != docker.CodeVolumeName(code.UploadID) {
 		t.Errorf("code: %+v, %v, %v", j, ok, err)
 	}
-	if _, err := NewTargetScheduler(f.pool, f.box, nil, nil, SchedulerConfig{}, nil); err == nil {
+	if _, err := NewTargetScheduler(f.pool, f.box, nil, nil, nil, SchedulerConfig{}, nil); err == nil {
 		t.Error("a scheduler without a gateway")
 	}
 }
@@ -959,11 +980,14 @@ func (f *targetFixture) scan(tg targets.Target, partial bool, rules string, answ
 	f.t.Helper()
 	s := f.launchOn(tg, IntensityFull)
 	if f.as != nil {
-		// Nothing launches these yet.
+		// Without a login test, which these tests are not about.
 		f.exec(`UPDATE scans s SET mode = 'gray_box', test_user_id = u.id, test_user_name = u.name, test_user_method = u.method
 			FROM target_test_users u WHERE s.id = $1 AND u.id = $2`, s.ID, *f.as)
 	}
 	*f.tool.out = Outcome{Findings: fs, Dynamic: &Dynamic{Rules: strings.Fields(rules)}}
+	if f.as != nil {
+		f.tool.out.Dynamic.Session = &engine.Session{State: engine.SessionSignedIn}
+	}
 	if partial {
 		f.tool.out.Dynamic.Partial = JobFailTimeout
 	}
@@ -1111,7 +1135,7 @@ func TestTargetsMigrationDownAndUp(t *testing.T) {
 	v.scan("trivy-sca", found(cve("CVE-1", 7, 6)))
 	before := v.state(v.project)
 	f := &targetFixture{
-		schedFixture: v.schedFixture, access: &fakeAccess{open: map[uuid.UUID]bool{}, closed: make(chan uuid.UUID, 10)},
+		key: testKey(t, 1), schedFixture: v.schedFixture, access: &fakeAccess{open: map[uuid.UUID]bool{}, closed: make(chan uuid.UUID, 10)},
 		tool: &targetTool{fakeTool: fakeTool{name: "zap", timeout: time.Hour}, out: &Outcome{}},
 	}
 	f.targets, f.svc.cfg.OnTargets = targets.NewService(f.pool, fakeDNS{}), []string{"zap"}

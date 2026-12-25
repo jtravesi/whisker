@@ -139,8 +139,8 @@ func TestLoginTestErrors(t *testing.T) {
 		code   string
 	}{
 		{testusers.ErrNotFound, 404, "not found"}, {targets.ErrNotFound, 404, "not found"}, {logintests.ErrNotTested, 404, "not found"}, {projects.ErrArchived, 409, "archived"},
-		{logintests.ErrActive, 409, "login_test_active"}, {logintests.ErrFinished, 409, "login_test_finished"}, {logintests.ErrOutdated, 409, "test_user_outdated"},
-		{logintests.ErrUnreadable, 409, "credentials_unreadable"}, {logintests.ErrExpired, 409, "certificate_expired"},
+		{testusers.ErrInUse, 409, "test_user_in_use"}, {logintests.ErrActive, 409, "login_test_active"}, {logintests.ErrFinished, 409, "login_test_finished"}, {testusers.ErrOutdated, 409, "test_user_outdated"},
+		{testusers.ErrUnreadable, 409, "credentials_unreadable"}, {testusers.ErrExpired, 409, "certificate_expired"},
 		{targets.ErrNotAuthorised, 409, "target_not_authorised"}, {targets.ErrNotChecked, 409, "target_not_checked"}, {targets.ErrNotApproved, 409, "address_not_approved"},
 		{errors.New("db"), 500, "internal error"},
 	} {

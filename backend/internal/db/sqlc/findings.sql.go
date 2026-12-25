@@ -13,7 +13,7 @@ import (
 )
 
 const getFindingEvidence = `-- name: GetFindingEvidence :one
-SELECT finding_id, evidence, request, request_cut, request_binary_type, request_binary_size, response, response_cut, response_binary_type, response_binary_size, urls, urls_total FROM finding_evidence WHERE finding_id = $1
+SELECT finding_id, evidence, request, request_cut, request_binary_type, request_binary_size, response, response_cut, response_binary_type, response_binary_size, urls, urls_total, session_lost FROM finding_evidence WHERE finding_id = $1
 `
 
 // The caller may see the finding.
@@ -33,6 +33,7 @@ func (q *Queries) GetFindingEvidence(ctx context.Context, findingID uuid.UUID) (
 		&i.ResponseBinarySize,
 		&i.Urls,
 		&i.UrlsTotal,
+		&i.SessionLost,
 	)
 	return i, err
 }
@@ -102,6 +103,7 @@ type InsertFindingEvidenceParams struct {
 	ResponseBinarySize int64
 	Urls               []string
 	UrlsTotal          int32
+	SessionLost        bool
 }
 
 type InsertFindingsParams struct {

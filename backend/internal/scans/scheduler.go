@@ -2,6 +2,7 @@ package scans
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,8 +20,10 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/secrets"
 	"github.com/jtravesi/whisker/backend/internal/signin"
 	"github.com/jtravesi/whisker/backend/internal/signin/engine"
+	"github.com/jtravesi/whisker/backend/internal/testusers"
 	"github.com/jtravesi/whisker/backend/internal/vulns"
 )
 
@@ -84,8 +87,13 @@ type Target struct {
 	LaunchedBy         uuid.UUID
 	// TestUser is who a gray box scan signs in as.
 	TestUser *uuid.UUID
-	// SignIn is how to sign in, in a gray box scan.
+	// SignInRequests are those that a passive gray box scan may send besides
+	// GET, HEAD and OPTIONS.
+	SignInRequests []gateway.Request
+	// SignIn is how to sign in, in a gray box scan, once it starts.
 	SignIn *SignIn
+
+	account testusers.Account
 }
 
 // SignIn is a test user, for a job that signs in as it (F-008).
@@ -260,8 +268,10 @@ var toolName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 type Scheduler struct {
 	pool    *pgxpool.Pool
 	sandbox Sandbox
-	// access is set for scans of targets, and nil for those of code.
+	// access is set for scans of targets, and nil for those of code. box reads
+	// the credentials of their test users.
 	access Access
+	box    *secrets.Box
 	tools  map[string]Tool
 	names  []string
 	lease  time.Duration
@@ -491,6 +501,10 @@ func (s *Scheduler) reachable(ctx context.Context, log *slog.Logger) {
 // failed.
 func (s *Scheduler) outcome(ctx context.Context, log *slog.Logger, t Tool, job ToolJob, res jobs.Result) (*Outcome, string) {
 	stderr := string(res.Stderr[:min(len(res.Stderr), maxLoggedStderr)])
+	if job.Target != nil && job.Target.SignIn != nil {
+		// Hidden before it is cut: half a credential would not be found.
+		stderr = engine.Cut(job.Target.SignIn.Hide.Hide(string(res.Stderr)), maxLoggedStderr)
+	}
 
 	switch {
 	case res.TimedOut:
@@ -590,6 +604,10 @@ type result struct {
 	out *Outcome
 	// access is what the job did through the scope-gateway, if it had one.
 	access *gateway.State
+	// session is how the one of a gray box scan ended, if it is known, and
+	// signIn why it could not sign in.
+	session *engine.Session
+	signIn  *engine.Result
 }
 
 // finish records the job's outcome, and returns false if its claim is gone.
@@ -625,6 +643,14 @@ func (s *Scheduler) record(ctx context.Context, log *slog.Logger, job ToolJob, r
 	octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	var recorded, settled bool
+	session, err := stored(r.session)
+	if err != nil {
+		return false, err
+	}
+	signIn, err := stored(r.signIn)
+	if err != nil {
+		return false, err
+	}
 	var findings *int32
 	var files Files
 	var changes vulns.Changes
@@ -634,7 +660,7 @@ func (s *Scheduler) record(ctx context.Context, log *slog.Logger, job ToolJob, r
 			files = *out.Files
 		}
 	}
-	err := pgx.BeginFunc(octx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(octx, s.pool, func(tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		if _, err := q.LockScanByID(octx, job.ScanID); err != nil {
 			return err
@@ -642,6 +668,7 @@ func (s *Scheduler) record(ctx context.Context, log *slog.Logger, job ToolJob, r
 		now := s.now()
 		params := sqlc.FinishScanJobParams{
 			ID: job.ID, StartedAt: job.StartedAt, Status: status, FailReason: reason, Findings: findings, Now: now,
+			Session: session, SignIn: signIn,
 		}
 		if out != nil && out.Files != nil {
 			params.FilesScanned = new(int32(files.Scanned)) //nolint:gosec // checked by CheckOutcome
@@ -707,6 +734,14 @@ func (s *Scheduler) record(ctx context.Context, log *slog.Logger, job ToolJob, r
 			"vulnerabilities", changes.Found, "reopened", changes.Reopened, "fixed", changes.Fixed, "scores_ended", changes.Unadjusted, "scan_settled", settled)
 	}
 	return recorded, nil
+}
+
+// stored is v as the database keeps it, or nil.
+func stored[T any](v *T) ([]byte, error) {
+	if v == nil {
+		return nil, nil
+	}
+	return json.Marshal(v)
 }
 
 func findingRows(job ToolJob, fs []Finding, now time.Time) ([]sqlc.InsertFindingsParams, []sqlc.InsertFindingEvidenceParams) {
@@ -780,6 +815,7 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) ([]sqlc.InsertFinding
 				Request: h.Request.Text, RequestCut: h.Request.Cut, RequestBinaryType: h.Request.BinaryType, RequestBinarySize: h.Request.BinarySize,
 				Response: h.Response.Text, ResponseCut: h.Response.Cut, ResponseBinaryType: h.Response.BinaryType, ResponseBinarySize: h.Response.BinarySize,
 				Urls: h.URLs, UrlsTotal: int32(h.URLTotal), //nolint:gosec // checked by CheckOutcome
+				SessionLost: h.Unsure,
 			})
 		}
 	}

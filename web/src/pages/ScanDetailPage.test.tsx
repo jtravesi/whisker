@@ -404,6 +404,15 @@ describe("ScanDetailPage of a black box scan", () => {
     expect(screen.getByText(/ZAP found nothing because it did not finish/)).toBeTruthy();
   });
 
+  it("keeps the partial results of a scan that lost its session", async () => {
+    const lost = zap({ status: "failed", fail_reason: "session_lost", partial: true, findings: 1 });
+    open(targetScan({ status: "failed", fail_reason: "tool_failed", jobs: [lost] }));
+    const notice = (await screen.findByText("Session lost, partial findings.")).parentElement;
+    expect(notice?.textContent).toBe(
+      "Session lost, partial findings. ZAP stopped so it would not go on without a session. The 1 finding found so far is kept.",
+    );
+  });
+
   it("keeps the partial results of the time limit", async () => {
     const partial = zap({
       status: "failed",

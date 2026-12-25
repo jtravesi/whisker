@@ -167,14 +167,15 @@ WHERE a.id = @id AND h.target_id = a.target_id AND h.host = a.host AND h.port = 
 SELECT EXISTS (SELECT 1 FROM scans WHERE target_id = sqlc.arg(target_id)::uuid AND status IN ('queued', 'running'))::bool;
 
 -- Cancels those scans, in the order that locks them like the rest. With
--- only_host, those that attack it: a scan keeps the scope it started with, so
--- a host that is now only for signing in may still be in it.
+-- only_host, those that attack it or use it to sign in: a scan keeps the scope
+-- it started with, so a host that is now only for signing in may still be in it.
 -- name: CancelTargetScans :many
 UPDATE scans SET status = 'cancelled', cancelled_by = @cancelled_by, finished_at = sqlc.arg(now)::timestamptz
 WHERE id IN (
     SELECT s.id FROM scans s
     WHERE s.target_id = sqlc.arg(target_id)::uuid AND s.status IN ('queued', 'running')
-      AND (sqlc.narg(only_host)::text IS NULL OR s.target->'scope'->'hosts' @>
+      AND (sqlc.narg(only_host)::text IS NULL OR
+           (s.target->'scope'->'hosts') || COALESCE(s.target->'scope'->'sign_in_hosts', '[]') @>
            jsonb_build_array(jsonb_build_object('host', sqlc.narg(only_host)::text, 'port', sqlc.narg(only_port)::int)))
     ORDER BY s.number
     FOR UPDATE)

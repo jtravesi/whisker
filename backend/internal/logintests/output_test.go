@@ -16,6 +16,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/scope"
 	"github.com/jtravesi/whisker/backend/internal/signin"
 	"github.com/jtravesi/whisker/backend/internal/signin/engine"
+	"github.com/jtravesi/whisker/backend/internal/testusers"
 )
 
 func write(ls ...engine.Line) []byte {
@@ -103,12 +104,15 @@ func TestCodeWithoutSeed(t *testing.T) {
 }
 
 func TestCodes(t *testing.T) {
+	with := func(t *signin.TOTP) job {
+		return job{account: testusers.Account{TestUser: testusers.TestUser{Settings: signin.Settings{TOTP: t}}}}
+	}
 	now := time.Unix(30*1000+5, 0)
 	out := write(engine.Line{Code: 995}, engine.Line{Code: 1000}, engine.Line{Code: 1000}, engine.Line{Code: 1001}, engine.Line{Code: 9_000_000}, engine.Line{Code: 3}, engine.Line{Code: -1})
-	if got := codes(&signin.TOTP{Algorithm: "SHA1", Digits: 6, Period: 30}, out, now); !slices.Equal(got, []int64{995, 1000, 1001}) {
+	if got := with(&signin.TOTP{Algorithm: "SHA1", Digits: 6, Period: 30}).codes(out, now); !slices.Equal(got, []int64{995, 1000, 1001}) {
 		t.Errorf("codes = %v", got)
 	}
-	if got := codes(nil, out, now); got != nil {
+	if got := with(nil).codes(out, now); got != nil {
 		t.Errorf("without a seed: %v", got)
 	}
 }

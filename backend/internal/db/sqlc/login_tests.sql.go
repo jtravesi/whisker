@@ -47,7 +47,7 @@ func (q *Queries) DeleteLoginTest(ctx context.Context, id uuid.UUID) error {
 }
 
 const findLoginTest = `-- name: FindLoginTest :one
-SELECT l.test_user_id, l.id, l.status, l.started_by, l.created_at, l.started_at, l.finished_at, l.seen_at, l.steps, l.result, t.name AS test_user_name, t.method, t.last_code, g.id AS target_id, g.name AS target_name, p.id AS project_id, p.name AS project_name
+SELECT l.test_user_id, l.id, l.status, l.started_by, l.created_at, l.started_at, l.finished_at, l.seen_at, l.steps, l.result, t.name AS test_user_name, t.method, g.id AS target_id, g.name AS target_name, p.id AS project_id, p.name AS project_name
 FROM login_tests l
 JOIN target_test_users t ON t.id = l.test_user_id
 JOIN targets g ON g.id = t.target_id
@@ -62,7 +62,6 @@ type FindLoginTestRow struct {
 	LoginTest    LoginTest
 	TestUserName string
 	Method       string
-	LastCode     int64
 	TargetID     uuid.UUID
 	TargetName   string
 	ProjectID    uuid.UUID
@@ -86,7 +85,6 @@ func (q *Queries) FindLoginTest(ctx context.Context) (FindLoginTestRow, error) {
 		&i.LoginTest.Result,
 		&i.TestUserName,
 		&i.Method,
-		&i.LastCode,
 		&i.TargetID,
 		&i.TargetName,
 		&i.ProjectID,
@@ -175,6 +173,18 @@ func (q *Queries) GetLoginTestPicture(ctx context.Context, testUserID uuid.UUID)
 	var png []byte
 	err := row.Scan(&png)
 	return png, err
+}
+
+const getLoginTestResult = `-- name: GetLoginTestResult :one
+SELECT result FROM login_tests WHERE test_user_id = $1 AND result IS NOT NULL
+`
+
+// How the last login test of a test user ended, if it did.
+func (q *Queries) GetLoginTestResult(ctx context.Context, testUserID uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getLoginTestResult, testUserID)
+	var result []byte
+	err := row.Scan(&result)
+	return result, err
 }
 
 const keepLoginTest = `-- name: KeepLoginTest :execrows
@@ -358,7 +368,7 @@ func (q *Queries) PutLoginTestPicture(ctx context.Context, arg PutLoginTestPictu
 }
 
 const setLastCode = `-- name: SetLastCode :exec
-UPDATE target_test_users SET last_code = $1 WHERE id = $2
+UPDATE target_test_users SET last_code = GREATEST(last_code, $1) WHERE id = $2
 `
 
 type SetLastCodeParams struct {
@@ -366,6 +376,7 @@ type SetLastCodeParams struct {
 	ID       uuid.UUID
 }
 
+// It never goes back: a code of before would be used again.
 func (q *Queries) SetLastCode(ctx context.Context, arg SetLastCodeParams) error {
 	_, err := q.db.Exec(ctx, setLastCode, arg.LastCode, arg.ID)
 	return err

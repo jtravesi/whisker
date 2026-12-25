@@ -1,9 +1,15 @@
 -- F-008 (0.4). The caller has checked access to the project and that the
 -- target is one of its own.
 
--- One test user, or all of the target's when id is null.
+-- One test user, or all of the target's when id is null. A cancelled scan uses
+-- it until its worker stops the job, or says nothing for a while.
 -- name: ListTestUsers :many
 SELECT sqlc.embed(t), u.username AS created_by_username,
+       EXISTS (
+           SELECT 1 FROM scans g WHERE g.test_user_id = t.id AND (g.status IN ('queued', 'running') OR EXISTS (
+               SELECT 1 FROM scan_jobs j WHERE j.scan_id = g.id AND j.status = 'cancelled' AND j.seen_at >= sqlc.arg(unseen_since)::timestamptz
+           ))
+       )::bool AS in_use,
        l.status AS login_test_status, s.username AS login_test_by, l.created_at AS login_test_asked_at, l.finished_at AS login_test_ended_at
 FROM target_test_users t
 JOIN users u ON u.id = t.created_by
@@ -26,9 +32,12 @@ INSERT INTO target_test_users (id, target_id, slot, name, method, settings, crea
 SELECT @id, @target_id, CASE WHEN EXISTS (SELECT 1 FROM target_test_users o WHERE o.target_id = @target_id AND o.slot = 1) THEN 2 ELSE 1 END,
        @name, @method, @settings, @created_by, sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz;
 
+-- The number of a one-time code depends on its period: with another one, those
+-- of before say nothing.
 -- name: UpdateTestUser :exec
 UPDATE target_test_users
-SET name = @name, method = @method, settings = @settings, version = version + 1, updated_at = sqlc.arg(now)::timestamptz
+SET last_code = CASE WHEN settings->'totp'->'period' IS NOT DISTINCT FROM sqlc.arg(settings)::jsonb->'totp'->'period' THEN last_code ELSE 0 END,
+    name = @name, method = @method, settings = sqlc.arg(settings)::jsonb, version = version + 1, updated_at = sqlc.arg(now)::timestamptz
 WHERE id = @id;
 
 -- name: DeleteTestUser :exec

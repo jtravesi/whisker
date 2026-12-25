@@ -52,10 +52,10 @@ WHERE f.id = hits.id;
 -- name: InsertFindingEvidence :copyfrom
 INSERT INTO finding_evidence (
     finding_id, evidence, request, request_cut, request_binary_type, request_binary_size,
-    response, response_cut, response_binary_type, response_binary_size, urls, urls_total
+    response, response_cut, response_binary_type, response_binary_size, urls, urls_total, session_lost
 ) VALUES (
     @finding_id, @evidence, @request, @request_cut, @request_binary_type, @request_binary_size,
-    @response, @response_cut, @response_binary_type, @response_binary_size, @urls, @urls_total
+    @response, @response_cut, @response_binary_type, @response_binary_size, @urls, @urls_total, @session_lost
 );
 
 -- The caller may see the finding.

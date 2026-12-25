@@ -109,24 +109,31 @@ func (q *Queries) ListTestUserCredentials(ctx context.Context, testUserIds []uui
 const listTestUsers = `-- name: ListTestUsers :many
 
 SELECT t.id, t.target_id, t.slot, t.name, t.method, t.settings, t.version, t.created_by, t.created_at, t.updated_at, t.last_code, u.username AS created_by_username,
+       EXISTS (
+           SELECT 1 FROM scans g WHERE g.test_user_id = t.id AND (g.status IN ('queued', 'running') OR EXISTS (
+               SELECT 1 FROM scan_jobs j WHERE j.scan_id = g.id AND j.status = 'cancelled' AND j.seen_at >= $1::timestamptz
+           ))
+       )::bool AS in_use,
        l.status AS login_test_status, s.username AS login_test_by, l.created_at AS login_test_asked_at, l.finished_at AS login_test_ended_at
 FROM target_test_users t
 JOIN users u ON u.id = t.created_by
 LEFT JOIN login_tests l ON l.test_user_id = t.id
 LEFT JOIN users s ON s.id = l.started_by
-WHERE t.target_id = $1
-  AND ($2::uuid IS NULL OR t.id = $2::uuid)
+WHERE t.target_id = $2
+  AND ($3::uuid IS NULL OR t.id = $3::uuid)
 ORDER BY t.slot
 `
 
 type ListTestUsersParams struct {
-	TargetID uuid.UUID
-	ID       *uuid.UUID
+	UnseenSince time.Time
+	TargetID    uuid.UUID
+	ID          *uuid.UUID
 }
 
 type ListTestUsersRow struct {
 	TargetTestUser    TargetTestUser
 	CreatedByUsername string
+	InUse             bool
 	LoginTestStatus   *string
 	LoginTestBy       *string
 	LoginTestAskedAt  *time.Time
@@ -135,9 +142,10 @@ type ListTestUsersRow struct {
 
 // F-008 (0.4). The caller has checked access to the project and that the
 // target is one of its own.
-// One test user, or all of the target's when id is null.
+// One test user, or all of the target's when id is null. A cancelled scan uses
+// it until its worker stops the job, or says nothing for a while.
 func (q *Queries) ListTestUsers(ctx context.Context, arg ListTestUsersParams) ([]ListTestUsersRow, error) {
-	rows, err := q.db.Query(ctx, listTestUsers, arg.TargetID, arg.ID)
+	rows, err := q.db.Query(ctx, listTestUsers, arg.UnseenSince, arg.TargetID, arg.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +166,7 @@ func (q *Queries) ListTestUsers(ctx context.Context, arg ListTestUsersParams) ([
 			&i.TargetTestUser.UpdatedAt,
 			&i.TargetTestUser.LastCode,
 			&i.CreatedByUsername,
+			&i.InUse,
 			&i.LoginTestStatus,
 			&i.LoginTestBy,
 			&i.LoginTestAskedAt,
@@ -200,23 +209,26 @@ func (q *Queries) PutTestUserCredential(ctx context.Context, arg PutTestUserCred
 
 const updateTestUser = `-- name: UpdateTestUser :exec
 UPDATE target_test_users
-SET name = $1, method = $2, settings = $3, version = version + 1, updated_at = $4::timestamptz
+SET last_code = CASE WHEN settings->'totp'->'period' IS NOT DISTINCT FROM $1::jsonb->'totp'->'period' THEN last_code ELSE 0 END,
+    name = $2, method = $3, settings = $1::jsonb, version = version + 1, updated_at = $4::timestamptz
 WHERE id = $5
 `
 
 type UpdateTestUserParams struct {
+	Settings []byte
 	Name     string
 	Method   string
-	Settings []byte
 	Now      time.Time
 	ID       uuid.UUID
 }
 
+// The number of a one-time code depends on its period: with another one, those
+// of before say nothing.
 func (q *Queries) UpdateTestUser(ctx context.Context, arg UpdateTestUserParams) error {
 	_, err := q.db.Exec(ctx, updateTestUser,
+		arg.Settings,
 		arg.Name,
 		arg.Method,
-		arg.Settings,
 		arg.Now,
 		arg.ID,
 	)

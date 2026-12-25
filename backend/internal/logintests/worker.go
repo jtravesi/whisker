@@ -38,8 +38,6 @@ const (
 	memory = 1536 << 20
 	tmp    = 384 << 20
 	pids   = 512
-	// spare is the time to start the container, out of the limit.
-	spare = 10 * time.Second
 
 	// unseenFor is how long the worker of a test may say nothing before the
 	// test is over. By then the gateway has closed its access, which nobody
@@ -142,10 +140,8 @@ type job struct {
 	projectName string
 	startedBy   uuid.UUID
 	target      targets.Target
-	user        testusers.TestUser
-	creds       map[signin.Kind]signin.Secret
+	account     testusers.Account
 	approved    []gateway.Approval
-	lastCode    int64
 	steps       []Step
 }
 
@@ -186,7 +182,7 @@ func (w *Worker) next(ctx context.Context) (j *job, more bool, err error) {
 		if err != nil {
 			return err
 		}
-		if err := ready(j.target, j.user, now); err != nil {
+		if err := ready(j.target, j.account.TestUser, now); err != nil {
 			// It could when somebody asked for it.
 			w.logger.InfoContext(ctx, "login test cancelled: the test user cannot sign in any more", "login_test_id", j.ID, "reason", err)
 			if err := record(ctx, q, *j, "cancelled", "", now); err != nil {
@@ -196,7 +192,7 @@ func (w *Worker) next(ctx context.Context) (j *job, more bool, err error) {
 			j = nil
 			return err
 		}
-		if j.creds, err = testusers.Reveal(ctx, q, w.box, j.TestUserID); err != nil {
+		if j.account, err = testusers.Open(ctx, q, w.box, j.account.TestUser); err != nil {
 			return err
 		}
 		return q.StartLoginTest(ctx, sqlc.StartLoginTestParams{ID: j.ID, Now: now})
@@ -213,7 +209,7 @@ func (w *Worker) next(ctx context.Context) (j *job, more bool, err error) {
 func (w *Worker) load(ctx context.Context, q *sqlc.Queries, r sqlc.FindLoginTestRow) (*job, error) {
 	j := &job{
 		LoginTest: targets.LoginTest{ID: r.LoginTest.ID, TargetID: r.TargetID, Target: r.TargetName, TestUserID: r.LoginTest.TestUserID, TestUser: r.TestUserName, Method: r.Method},
-		project:   r.ProjectID, projectName: r.ProjectName, startedBy: r.LoginTest.StartedBy, lastCode: r.LastCode,
+		project:   r.ProjectID, projectName: r.ProjectName, startedBy: r.LoginTest.StartedBy,
 	}
 	var err error
 	if err = json.Unmarshal(r.LoginTest.Steps, &j.steps); err != nil {
@@ -222,7 +218,7 @@ func (w *Worker) load(ctx context.Context, q *sqlc.Queries, r sqlc.FindLoginTest
 	if j.target, err = targets.Load(ctx, q, j.project, j.TargetID); err != nil {
 		return nil, err
 	}
-	if j.user, err = testusers.Load(ctx, q, w.box, j.TargetID, j.TestUserID); err != nil {
+	if j.account.TestUser, err = testusers.Load(ctx, q, w.box, j.TargetID, j.TestUserID, w.now()); err != nil {
 		return nil, err
 	}
 	rows, err := q.ListAddressesToSignIn(ctx, j.TargetID)
@@ -239,28 +235,16 @@ func (w *Worker) load(ctx context.Context, q *sqlc.Queries, r sqlc.FindLoginTest
 // permission is what the scope-gateway lets the test do, with what only it
 // and the job may have.
 func (j job) permission() (gateway.Scan, error) {
-	handover, err := engine.Handover(j.creds)
-	if err != nil {
-		return gateway.Scan{}, err
-	}
-	s := j.user.Settings
 	out := gateway.Scan{
 		Target: j.TargetID, Mode: gateway.LoginTest, Scope: j.target.Scope, RequestsPerSecond: j.target.MaxRequestsPerSec,
 		AcceptInvalidCertificates: j.target.AcceptInvalidCerts, Approved: j.approved,
-		OwnConnections: s.HTTP != nil && s.HTTP.Scheme == signin.SchemeNTLM, Handover: handover,
 	}
-	if s.Certificate != nil {
-		out.ClientCertificate = &gateway.ClientCertificate{Hosts: s.Certificate.Hosts, PEM: gateway.Secret(j.creds[signin.KindCertificate].Reveal())}
-	}
-	return out, nil
+	return out, j.account.Allow(&out)
 }
 
 // spec is the container. It has no credential: they come from the gateway.
 func (w *Worker) spec(j job) (jobs.Spec, error) {
-	cfg := engine.Config{
-		Method: j.user.Method, Settings: j.user.Settings, StartURL: j.target.StartURL, Scope: j.target.Scope, LastCode: j.lastCode,
-		Seconds: int64((TimeLimit - spare) / time.Second),
-	}
+	cfg := j.account.Config(j.target.StartURL, j.target.Scope)
 	b, err := json.Marshal(cfg)
 	if err == nil && inRequest(b) > maxSettings {
 		cfg.Scope.Allowed, cfg.Scope.Excluded = nil, nil
@@ -299,14 +283,12 @@ func (w *Worker) process(ctx context.Context, j job) {
 		w.finish(ctx, log, j, problem(j.steps, ReasonTool), nil)
 		return
 	}
-	var hide signin.Hider
-	engine.ForJob(j.creds).HideIn(&hide)
 	r := w.run(ctx, log, j)
 	final, closed := w.close(ctx, log, j.ID)
-	used := codes(j.user.Settings.TOTP, r.out.Stdout, w.now())
-	if r.err != nil && j.user.Settings.TOTP != nil {
+	used := j.codes(r.out.Stdout, w.now())
+	if t := j.account.Settings.TOTP; r.err != nil && t != nil {
 		// Its last lines are lost: it may have just used the code of now.
-		used = append(used, j.user.Settings.TOTP.Counter(w.now()))
+		used = append(used, t.Counter(w.now()))
 	}
 	w.saveCode(ctx, log, j, used)
 	if r.voided {
@@ -314,12 +296,7 @@ func (w *Worker) process(ctx context.Context, j job) {
 		return
 	}
 	j.steps = withCode(r.steps, r.out.Stdout)
-	for _, n := range used {
-		if c, err := j.user.Settings.TOTP.Code(j.creds[signin.KindTOTPSeed], n); err == nil {
-			hide.Add(c.Reveal())
-		}
-	}
-	outcome, picture := w.judge(ctx, log, j, r, &hide, final, closed)
+	outcome, picture := w.judge(ctx, log, j, r, j.account.Hider(used), final, closed)
 	w.finish(ctx, log, j, outcome, picture)
 }
 
@@ -349,7 +326,7 @@ func (w *Worker) run(ctx context.Context, log *slog.Logger, j job) ran {
 		follow(steps, out)
 		mu.Unlock()
 		// Before the job ends: the worker may not get that far.
-		if used := codes(j.user.Settings.TOTP, out, w.now()); len(used) > saved {
+		if used := j.codes(out, w.now()); len(used) > saved {
 			w.saveCode(runCtx, log, j, used)
 			saved = len(used)
 		}
@@ -420,15 +397,14 @@ func (w *Worker) every(ctx context.Context, wait time.Duration, do func(ctx cont
 	}
 }
 
-// saveCode stores the number of the last one-time code that was used, so that
-// no other login repeats it.
+// saveCode stores which one-time codes were used.
 func (w *Worker) saveCode(ctx context.Context, log *slog.Logger, j job, used []int64) {
 	if len(used) == 0 {
 		return
 	}
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
 	defer cancel()
-	if err := sqlc.New(w.pool).SetLastCode(dctx, sqlc.SetLastCodeParams{ID: j.TestUserID, LastCode: slices.Max(used)}); err != nil {
+	if err := j.account.SaveCodes(dctx, sqlc.New(w.pool), used); err != nil {
 		log.ErrorContext(ctx, "store the number of a one-time code", "error", err)
 	}
 }

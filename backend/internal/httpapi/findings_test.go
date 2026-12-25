@@ -623,7 +623,7 @@ func TestVulnerabilityOfTargetShape(t *testing.T) {
 	out := toVulnerabilityDetail(findings.Detail{Vulnerability: v, Occurrences: []findings.Occurrence{{Finding: lead}, {Finding: lead, FoundAs: "Ana"}}, Evidence: &findings.Evidence{
 		FoundAs: "Ana",
 		Request: findings.Message{Text: "GET /"}, Response: findings.Message{Text: "HTTP/1.1 200", Cut: true, BinaryType: "image/png", BinarySize: 9},
-		URLs: []string{"http://a.example/<b>"}, URLTotal: 600,
+		URLs: []string{"http://a.example/<b>"}, URLTotal: 600, SessionLost: true,
 	}})
 	b, err := json.Marshal(struct {
 		L FindingLocation
@@ -636,7 +636,7 @@ func TestVulnerabilityOfTargetShape(t *testing.T) {
 	}
 	want := `{"L":{"http":{"method":"GET","parameter":"q","url":"http://a.example/\u003cb\u003e"}},` +
 		`"E":{"found_as":{"signed_in":true,"test_user":"Ana"},"request":{"cut":false,"text":"GET /"},"response":{"binary":{"size":9,"type":"image/png"},"cut":true,"text":"HTTP/1.1 200"},` +
-		`"urls":["http://a.example/\u003cb\u003e"],"urls_total":600},` +
+		`"session_lost":true,"urls":["http://a.example/\u003cb\u003e"],"urls_total":600},` +
 		`"F":[{"signed_in":false},{"signed_in":true,"test_user":"Ana"}],"O":[{"signed_in":false},{"signed_in":true,"test_user":"Ana"}]}`
 	if string(b) != want {
 		t.Errorf("got  %s\nwant %s", b, want)

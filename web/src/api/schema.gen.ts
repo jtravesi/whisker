@@ -590,11 +590,14 @@ export interface paths {
         get: operations["getTestUser"];
         /**
          * Edit a test user
-         * @description A change leaves it as not tested, and cancels its login test if it waits or runs. A credential that is left out stays as it was. If the method, an address or host that receives it, or the steps change, it is refused with `required_again` until it is sent again. Its body can have up to 2 MB, for a recorded script.
+         * @description A change leaves it as not tested, and cancels its login test if it waits or runs. It is refused with `test_user_in_use` while a scan that uses it is queued or running, or was cancelled and has not stopped yet. A credential that is left out stays as it was. If the method, an address or host that receives it, or the steps change, it is refused with `required_again` until it is sent again. Its body can have up to 2 MB, for a recorded script.
          */
         put: operations["updateTestUser"];
         post?: never;
-        /** Delete a test user with its credentials */
+        /**
+         * Delete a test user with its credentials
+         * @description Refused with `test_user_in_use` while a scan that uses it is queued or running, or was cancelled and has not stopped yet.
+         */
         delete: operations["deleteTestUser"];
         options?: never;
         head?: never;
@@ -831,9 +834,10 @@ export interface paths {
         put?: never;
         /**
          * Launch a scan on one of the project's uploads or targets
-         * @description Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). A `sast` scan needs an upload, and a `black_box` one a target.
+         * @description Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). A `sast` scan needs an upload, a `black_box` one a target, and a `gray_box` one a target and one of its test users.
          *     An upload is used by one scan only. A scan launched on an upload that is still being extracted waits for it, and fails with `upload_rejected` if the archive is rejected.
          *     A scan of a target keeps a copy of it, so later changes to the target do not affect it (F-007). It is refused with 404 when the target is not in the project, and with 409 when testing the target is not authorised (`target_not_authorised`), its hosts were never looked up (`target_not_checked`: saving it again does), it has a private address without approval (`address_not_approved`) or it is no longer in the version the person saw (`target_changed`). Scans of one target take turns.
+         *     A `gray_box` scan is also refused with 404 when the test user is not one of the target, and with 409 when its last login test did not pass (`login_test_not_passed`), its settings no longer match the target (`test_user_outdated`), its credentials cannot be read (`credentials_unreadable`) or its client certificate expired (`certificate_expired`). The address of a sign-in host needs approval too.
          *     Scans on archived projects are refused.
          */
         post: operations["launchScan"];
@@ -1577,6 +1581,8 @@ export interface components {
          */
         SignInMethod: "login_page" | "login_request" | "oauth2" | "http_auth" | "token" | "client_certificate" | "recorded_script";
         TestUserSummary: {
+            /** @description A scan that uses it is queued or running: until it ends, it cannot be edited, deleted or tested */
+            in_use: boolean;
             /** Format: uuid */
             id: string;
             name: string;
@@ -1819,12 +1825,13 @@ export interface components {
          * @enum {string}
          */
         LoginTestStatus: "queued" | "running" | "passed" | "not_confirmed" | "failed";
+        /**
+         * @description `send_request` is the login request, the one to the token URL, or the first one with HTTP authentication, a token or a certificate. `steps` are those of a person in a login page.
+         * @enum {string}
+         */
+        LoginStep: "open_page" | "username" | "password" | "code" | "send_request" | "steps" | "script" | "check_session";
         LoginTestStep: {
-            /**
-             * @description `send_request` is the login request, the one to the token URL, or the first one with HTTP authentication, a token or a certificate. `steps` are those of a person in a login page.
-             * @enum {string}
-             */
-            step: "open_page" | "username" | "password" | "code" | "send_request" | "steps" | "script" | "check_session";
+            step: components["schemas"]["LoginStep"];
             /**
              * @description `skipped`: it was not needed
              * @enum {string}
@@ -1837,10 +1844,15 @@ export interface components {
             milliseconds?: number;
         };
         /**
-         * @description Why it failed or was not confirmed. `person_needed`: a CAPTCHA, a code by SMS or something else that needs a person. `nothing_changes`: no page changes with the session. `check_always_same`: the check that a person set says the same with and without it: its text is always there, or never. `address_not_approved`: a host has a new private address, which the admins were asked for. `tool_error`: whisker could not run the test, or stopped in the middle.
+         * @description Why a request did not reach the target
          * @enum {string}
          */
-        LoginTestReason: "page_not_reached" | "field_not_found" | "credentials_refused" | "code_refused" | "certificate_refused" | "person_needed" | "host_out_of_scope" | "no_session" | "timeout" | "nothing_changes" | "check_always_same" | "address_not_approved" | "tool_error";
+        LoginTestConnectionProblem: "path_not_allowed" | "path_ambiguous" | "host_mismatch" | "protocol_not_allowed" | "malformed" | "too_large" | "address_not_allowed" | "address_not_approved" | "sign_in_limit" | "unresolved" | "unreachable" | "invalid_certificate" | "no_response" | "client_certificate_refused" | "gateway_not_ready";
+        /**
+         * @description Why it failed or was not confirmed. `person_needed`: a CAPTCHA, a code by SMS or something else that needs a person. `nothing_changes`: no page changes with the session. `check_always_same`: the check that a person set says the same with and without it: its text is always there, or never. `address_not_approved`: a host has a new private address, which the admins were asked for. `tool_error`: whisker could not run the test, or stopped in the middle. `certificate_expired` and `credentials_unreadable` are only of scans: it happened after launching them, and they sent no request.
+         * @enum {string}
+         */
+        LoginTestReason: "page_not_reached" | "field_not_found" | "credentials_refused" | "code_refused" | "certificate_refused" | "person_needed" | "host_out_of_scope" | "no_session" | "timeout" | "nothing_changes" | "check_always_same" | "address_not_approved" | "tool_error" | "certificate_expired" | "credentials_unreadable";
         /** @description Texts and addresses that come from the target have `[hidden]` in the place of the credentials and the session. */
         LoginTest: {
             /** Format: uuid */
@@ -1864,11 +1876,7 @@ export interface components {
             position?: number;
             /** @description What the target said, or what was not found */
             detail?: string;
-            /**
-             * @description Why a request did not reach the target
-             * @enum {string}
-             */
-            connection_problem?: "path_not_allowed" | "path_ambiguous" | "host_mismatch" | "protocol_not_allowed" | "malformed" | "too_large" | "address_not_allowed" | "address_not_approved" | "sign_in_limit" | "unresolved" | "unreachable" | "invalid_certificate" | "no_response" | "client_certificate_refused" | "gateway_not_ready";
+            connection_problem?: components["schemas"]["LoginTestConnectionProblem"];
             /** @description The page that failed, or the last one */
             url?: string;
             /** @description With `host_out_of_scope`, the one to add as a sign-in host */
@@ -2058,12 +2066,11 @@ export interface components {
          */
         ScanJobStatus: "queued" | "running" | "done" | "failed" | "cancelled";
         /**
-         * @description Why the job failed; details go to the server log only (SEC-53). `address_not_allowed`: a host of the target now has an address that is not approved. If it can be, the admins were asked.
+         * @description Why the job failed; details go to the server log only (SEC-53). `address_not_allowed`: a host of the target now has an address that is not approved. If it can be, the admins were asked. `sign_in_failed`: `sign_in_problem` says why, and there are no findings. `session_lost`: it could not sign in again. What it had found is kept.
          * @enum {string}
          */
-        ScanJobFailReason: "timeout" | "out_of_memory" | "tool_error" | "output_too_large" | "target_unreachable" | "invalid_certificate" | "address_not_allowed";
+        ScanJobFailReason: "timeout" | "out_of_memory" | "tool_error" | "output_too_large" | "target_unreachable" | "invalid_certificate" | "address_not_allowed" | "sign_in_failed" | "session_lost";
         LaunchScanRequest: {
-            /** @description `gray_box` cannot be launched yet: it is refused with 400 */
             mode: components["schemas"]["ScanMode"];
             /**
              * Format: uuid
@@ -2072,17 +2079,22 @@ export interface components {
             upload_id?: string;
             /**
              * Format: uuid
-             * @description For `black_box`, which needs it, and only for it
+             * @description For `black_box` and `gray_box`, which need it, and only for them
              */
             target_id?: string;
             /**
              * Format: int32
-             * @description The version of the target the person saw, only for `black_box`. Refused with `target_changed` if it is another. Without it, the scan uses the current one.
+             * @description The version of the target the person saw, only with `target_id`. Refused with `target_changed` if it is another. Without it, the scan uses the current one.
              */
             target_version?: number;
-            /** @description Only for `black_box`. Without it, `passive`. */
+            /**
+             * Format: uuid
+             * @description Who the scan signs in as, for `gray_box`, which needs it, and only for it
+             */
+            test_user_id?: string;
+            /** @description Only with `target_id`. Without it, `passive`. */
             intensity?: components["schemas"]["ScanIntensity"];
-            /** @description The person confirms that data in the target can change. A `full` scan without it is refused with `confirmation_required`. */
+            /** @description The person confirms that data in the target can change, and in a `gray_box` scan also the test user's own account. A `full` scan without it is refused with `confirmation_required`. */
             accept_data_changes?: boolean;
             tools: components["schemas"]["ScanTool"][];
         };
@@ -2095,13 +2107,15 @@ export interface components {
              * @description Findings the job produced, once done or `partial`
              */
             findings?: number;
-            /** @description It ran out of time, and what it had found until then is kept. Only for scans of a target. */
+            /** @description It ran out of time or lost its session, and what it had found until then is kept. Only for scans of a target. */
             partial?: boolean;
             /**
-             * @description What the scan of a target is doing, or was doing when it ended. A passive scan has no `active` phase.
+             * @description What the scan of a target is doing, or was doing when it ended. Only `gray_box` scans have `signing_in`, and only full ones `active`.
              * @enum {string}
              */
-            phase?: "crawling" | "passive" | "active";
+            phase?: "signing_in" | "crawling" | "passive" | "active";
+            session?: components["schemas"]["ScanSession"];
+            sign_in_problem?: components["schemas"]["ScanSignInProblem"];
             /**
              * Format: int64
              * @description URLs found in the target's scope, so far or in all
@@ -2155,6 +2169,54 @@ export interface components {
             /** Format: date-time */
             finished_at?: string;
         };
+        /** @description How the session of a `gray_box` scan goes, or how it was when the job ended (F-008) */
+        ScanSession: {
+            /**
+             * @description `signing_in`: for the first time, or again. `lost`: it could not sign in again, and the scan stops.
+             * @enum {string}
+             */
+            state: "signing_in" | "signed_in" | "lost";
+            /** @description Which one of the 3 attempts to sign in again this is, if it is one */
+            attempt?: number;
+            /**
+             * Format: date-time
+             * @description When it was last seen to work
+             */
+            checked_at?: string;
+            /** @description How many times whisker signed in again */
+            renewals: number;
+            /**
+             * Format: date-time
+             * @description When it ends, if it says so. whisker renews it a little before, if it can
+             */
+            ends_at?: string;
+            /**
+             * Format: int64
+             * @description For how long the target answered without a session and whisker could not repeat the requests. Some pages may have been tested as a visitor.
+             */
+            lost_seconds?: number;
+            /** @description Why the last attempt to sign in again did not work */
+            reason?: components["schemas"]["LoginTestReason"];
+        };
+        /** @description Why a `gray_box` scan could not sign in. Texts and addresses that come from the target have `[hidden]` in the place of the credentials. */
+        ScanSignInProblem: {
+            reason: components["schemas"]["LoginTestReason"];
+            step?: components["schemas"]["LoginStep"];
+            /** @description The step of the test user, or the statement of its script, from 0 */
+            position?: number;
+            /** @description What the target said, or what was not found */
+            detail?: string;
+            url?: string;
+            connection_problem?: components["schemas"]["LoginTestConnectionProblem"];
+            host?: components["schemas"]["TargetHost"];
+        };
+        /** @description The test user of a `gray_box` scan as it was at launch. It may not exist any more */
+        ScanTestUser: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            method: components["schemas"]["SignInMethod"];
+        };
         /** @description The target of a scan as it was when the scan was launched. It may have changed or been deleted since then. */
         ScanTarget: {
             /** Format: uuid */
@@ -2199,7 +2261,7 @@ export interface components {
             /** @description The reasons of all the groups, without the filter. Values for `reason`. */
             reasons: components["schemas"]["BlockedReason"][];
         };
-        /** @description It has an `upload` or, when its mode is `black_box`, a `target` and an `intensity` */
+        /** @description It has an `upload` or, when its mode is not `sast`, a `target` and an `intensity`. A `gray_box` one also has a `test_user`. */
         Scan: {
             /** Format: uuid */
             id: string;
@@ -2225,6 +2287,7 @@ export interface components {
             };
             target?: components["schemas"]["ScanTarget"];
             intensity?: components["schemas"]["ScanIntensity"];
+            test_user?: components["schemas"]["ScanTestUser"];
             tools: components["schemas"]["ScanTool"][];
             launched_by: components["schemas"]["UserRef"];
             cancelled_by?: components["schemas"]["UserRef"];
@@ -2519,6 +2582,8 @@ export interface components {
              * @description How many URLs are affected
              */
             urls_total: number;
+            /** @description Its request was sent while the scan had lost its session, so it may show what a visitor sees. Only there when it is so. */
+            session_lost?: boolean;
         };
         /** @description One CVE or advisory of a vulnerable dependency */
         Advisory: {
@@ -2748,7 +2813,7 @@ export interface components {
                 "application/json": components["schemas"]["LoginTest"];
             };
         };
-        /** @description Codes: `archived`, `login_test_active` (this test user has one that waits or runs), `target_not_authorised`, `target_not_checked`, `address_not_approved` (also of a sign-in host), `test_user_outdated` (the target changed, and the credentials would go somewhere else: they have to be typed again), `credentials_unreadable` (the key of whisker changed), `certificate_expired` and, when cancelling, `login_test_finished`. */
+        /** @description Codes: `archived`, `login_test_active` (this test user has one that waits or runs), `test_user_in_use` (a scan that uses it is queued or running), `target_not_authorised`, `target_not_checked`, `address_not_approved` (also of a sign-in host), `test_user_outdated` (the target changed, and the credentials would go somewhere else: they have to be typed again), `credentials_unreadable` (the key of whisker changed), `certificate_expired` and, when cancelling, `login_test_finished`. */
         LoginTestConflict: {
             headers: {
                 [name: string]: unknown;
@@ -2766,7 +2831,7 @@ export interface components {
                 "application/json": components["schemas"]["TestUserError"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `archived`, `name_taken`, `test_user_limit` (the target has two already) and `test_user_changed` (someone else edited it). */
+        /** @description The change conflicts with the current state. Codes: `archived`, `name_taken`, `test_user_limit` (the target has two already), `test_user_changed` (someone else edited it) and `test_user_in_use` (a scan that uses it is queued or running). */
         TestUserConflict: {
             headers: {
                 [name: string]: unknown;
@@ -2793,7 +2858,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `target_not_authorised`, `target_not_checked`, `target_changed`, `address_not_approved`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is no longer waiting, or no longer approved). */
+        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `target_not_authorised`, `target_not_checked`, `target_changed`, `address_not_approved`, `login_test_not_passed`, `test_user_outdated`, `credentials_unreadable`, `certificate_expired`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is no longer waiting, or no longer approved). */
         Conflict: {
             headers: {
                 [name: string]: unknown;

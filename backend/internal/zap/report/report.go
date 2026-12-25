@@ -8,6 +8,7 @@
 package report
 
 import (
+	"bytes"
 	"encoding/json"
 	"mime"
 	"slices"
@@ -349,6 +350,19 @@ func binaryType(head, body string) (string, bool) {
 		return kind, true
 	}
 	return "", false
+}
+
+// Codes returns the numbers of the one-time codes that an output says that the
+// job used.
+func Codes(output []byte) []int64 {
+	var out []int64
+	for line := range bytes.Lines(output) {
+		var l Line
+		if bytes.HasPrefix(line, []byte(`{"code":`)) && json.Unmarshal(line, &l) == nil {
+			out = append(out, l.Code)
+		}
+	}
+	return out
 }
 
 // Last returns the last progress and the last state of the session in the

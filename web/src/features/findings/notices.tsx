@@ -22,6 +22,8 @@ const FAILURE_PHRASES: Record<NonNullable<ScanJob["fail_reason"]>, string> = {
   target_unreachable: "could not reach the target",
   invalid_certificate: "found an invalid certificate",
   address_not_allowed: "found an address that is not approved",
+  sign_in_failed: "could not sign in",
+  session_lost: "lost its session",
 };
 
 /**
@@ -65,13 +67,18 @@ function EndNotice({ scan, earlier }: { scan: Scan; earlier: boolean }) {
       </Notice>
     );
   }
-  // The time limit of a scan of a target keeps what was found until then.
-  const partial = scan.jobs.filter((j) => j.partial).map((j) => TOOLS[j.tool].label);
+  // The time limit and a lost session keep what was found until then.
+  const partial = scan.jobs
+    .filter((j) => j.partial)
+    .map(
+      (j) =>
+        `${TOOLS[j.tool].label} ${j.fail_reason === "session_lost" ? FAILURE_PHRASES.session_lost : "reached the time limit"}`,
+    );
   if (partial.length > 0) {
     return (
       <Notice tone="warning" icon="alert">
-        <strong>Scan #{scan.number} has partial results.</strong> {listNames(partial)} reached the
-        time limit. The findings until then are kept.
+        <strong>Scan #{scan.number} has partial results.</strong> {listNames(partial)}. The findings
+        until then are kept.
       </Notice>
     );
   }

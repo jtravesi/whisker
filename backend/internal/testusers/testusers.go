@@ -43,6 +43,8 @@ var (
 	ErrLimit = errors.New("too many test users")
 	// ErrChanged: the test user is not in the version the person saw.
 	ErrChanged = errors.New("test user has changed")
+	// ErrInUse: a scan that signs in as it is queued or running.
+	ErrInUse = errors.New("test user is used by a scan")
 )
 
 // TestUser is an account of a target, without its credentials.
@@ -63,6 +65,10 @@ type TestUser struct {
 
 	// LastTest is nil when it is not tested.
 	LastTest *LastTest
+	// InUse: a scan that signs in as it is queued or running.
+	InUse bool
+	// LastCode is the number of the last one-time code that was used.
+	LastCode int64
 
 	kinds map[signin.Kind]bool
 }
@@ -190,30 +196,16 @@ func (s *Service) get(ctx context.Context, q *sqlc.Queries, targetID, id uuid.UU
 }
 
 // Load returns a test user of a target that the caller may see.
-func Load(ctx context.Context, q *sqlc.Queries, box *secrets.Box, targetID, id uuid.UUID) (TestUser, error) {
-	return (&Service{box: box}).get(ctx, q, targetID, id)
+func Load(ctx context.Context, q *sqlc.Queries, box *secrets.Box, targetID, id uuid.UUID, now time.Time) (TestUser, error) {
+	return (&Service{box: box, now: func() time.Time { return now }}).get(ctx, q, targetID, id)
 }
 
-// Reveal returns the credentials of a test user, for what signs in.
-func Reveal(ctx context.Context, q *sqlc.Queries, box *secrets.Box, id uuid.UUID) (map[signin.Kind]signin.Secret, error) {
-	rows, err := q.ListTestUserCredentials(ctx, []uuid.UUID{id})
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[signin.Kind]signin.Secret, len(rows))
-	for _, r := range rows {
-		k := signin.Kind(r.TargetTestUserCredential.Kind)
-		v, err := box.Open(r.TargetTestUserCredential.Value, boundTo(id, k))
-		if err != nil {
-			return nil, err
-		}
-		out[k] = signin.Secret(v)
-	}
-	return out, nil
-}
+// stopFor is how long a cancelled scan may still use its test user, if its
+// worker does not say that it has stopped. The gateway ends its access before.
+const stopFor = 2 * time.Minute
 
 func (s *Service) load(ctx context.Context, q *sqlc.Queries, targetID uuid.UUID, id *uuid.UUID) ([]TestUser, error) {
-	rows, err := q.ListTestUsers(ctx, sqlc.ListTestUsersParams{TargetID: targetID, ID: id})
+	rows, err := q.ListTestUsers(ctx, sqlc.ListTestUsersParams{TargetID: targetID, ID: id, UnseenSince: s.now().Add(-stopFor)})
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +215,7 @@ func (s *Service) load(ctx context.Context, q *sqlc.Queries, targetID uuid.UUID,
 		t := r.TargetTestUser
 		out[i] = TestUser{
 			ID: t.ID, Name: t.Name, Method: signin.Method(t.Method), Readable: true, Version: t.Version,
-			CreatedBy: r.CreatedByUsername, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, kinds: map[signin.Kind]bool{},
+			CreatedBy: r.CreatedByUsername, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, InUse: r.InUse, LastCode: t.LastCode, kinds: map[signin.Kind]bool{},
 		}
 		if err := json.Unmarshal(t.Settings, &out[i].Settings); err != nil {
 			return nil, fmt.Errorf("settings of a test user: %w", err)
@@ -288,13 +280,13 @@ func (s *Service) open(ctx context.Context, p auth.Principal, projectID, targetI
 	return &c, nil
 }
 
-// SignInTarget is what signing in has to know about a target.
-func SignInTarget(t targets.Target) (signin.Target, error) {
-	start, err := scope.ParseURL(t.StartURL)
+// signInTarget is what signing in has to know about a target.
+func signInTarget(startURL string, sc scope.Scope) (signin.Target, error) {
+	start, err := scope.ParseURL(startURL)
 	if err != nil {
 		return signin.Target{}, fmt.Errorf("start URL of the target: %w", err)
 	}
-	return signin.Target{Start: start.Host, Secure: strings.HasPrefix(start.Text, "https:"), Scope: t.Scope}, nil
+	return signin.Target{Start: start.Host, Secure: strings.HasPrefix(start.Text, "https:"), Scope: sc}, nil
 }
 
 func event(p auth.Principal, a projects.Access, action audit.Action, meta auth.RequestMeta, t targets.Target, u TestUser, fields []string) audit.Event {
@@ -316,7 +308,7 @@ func (s *Service) Add(ctx context.Context, p auth.Principal, projectID, targetID
 	}
 	var out TestUser
 	err = s.change(ctx, p, projectID, targetID, func(q *sqlc.Queries, a projects.Access, t targets.Target) error {
-		st, err := SignInTarget(t)
+		st, err := signInTarget(t.StartURL, t.Scope)
 		if err != nil {
 			return err
 		}
@@ -381,7 +373,7 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, targe
 	}
 	var out TestUser
 	err = s.change(ctx, p, projectID, targetID, func(q *sqlc.Queries, a projects.Access, t targets.Target) error {
-		st, err := SignInTarget(t)
+		st, err := signInTarget(t.StartURL, t.Scope)
 		if err != nil {
 			return err
 		}
@@ -391,6 +383,9 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, targe
 		}
 		if cur.Version != version {
 			return ErrChanged
+		}
+		if cur.InUse {
+			return ErrInUse
 		}
 		r, err := in.Normalise(st, cert, &signin.Saved{Method: cur.Method, Settings: cur.Settings, Kinds: cur.kinds})
 		if err != nil {
@@ -485,6 +480,9 @@ func (s *Service) Delete(ctx context.Context, p auth.Principal, projectID, targe
 		u, err := s.get(ctx, q, targetID, id)
 		if err != nil {
 			return err
+		}
+		if u.InUse {
+			return ErrInUse
 		}
 		if _, err := targets.DropLoginTests(ctx, q, p, a, targets.LoginTests{Target: targetID, TestUser: &id}, s.now(), meta); err != nil {
 			return err

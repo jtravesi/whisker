@@ -44,6 +44,8 @@ type CancelScanJobsParams struct {
 
 // Stops the scan's unfinished jobs. Clearing started_at voids the running
 // job's claim: its worker notices, kills the job and records nothing.
+// The worker of one that runs may take a few seconds to stop it (see
+// ReleaseScanJob).
 func (q *Queries) CancelScanJobs(ctx context.Context, arg CancelScanJobsParams) error {
 	_, err := q.db.Exec(ctx, cancelScanJobs, arg.Now, arg.ScanID)
 	return err
@@ -323,8 +325,10 @@ WHERE j.tool = ANY($1::text[])
   AND NOT EXISTS (
     SELECT 1 FROM scans os
     JOIN scan_jobs oj ON oj.scan_id = os.id
-    WHERE os.target_id = s.target_id AND os.number < s.number AND os.status IN ('queued', 'running')
-      AND oj.tool = j.tool AND oj.status IN ('queued', 'running')
+    WHERE os.target_id = s.target_id AND oj.tool = j.tool
+      AND ((os.number < s.number AND os.status IN ('queued', 'running') AND oj.status IN ('queued', 'running'))
+        -- Cancelled, but its worker has not stopped it yet.
+        OR (oj.status = 'cancelled' AND oj.seen_at >= $3::timestamptz))
   )
 ORDER BY j.created_at, j.id
 LIMIT 1
@@ -381,8 +385,9 @@ UPDATE scan_jobs SET status = $1, fail_reason = $2, findings = $3,
     files_errored = $6,
     manifests = $7, database_updated_at = $8,
     partial = $9, urls = COALESCE($10, urls),
-    started_at = NULL, finished_at = $11::timestamptz
-WHERE id = $12 AND status = 'running' AND started_at = $13::timestamptz
+    session = COALESCE($11, session), sign_in = $12,
+    started_at = NULL, finished_at = $13::timestamptz
+WHERE id = $14 AND status = 'running' AND started_at = $15::timestamptz
 `
 
 type FinishScanJobParams struct {
@@ -396,6 +401,8 @@ type FinishScanJobParams struct {
 	DatabaseUpdatedAt *time.Time
 	Partial           bool
 	Urls              *int32
+	Session           []byte
+	SignIn            []byte
 	Now               time.Time
 	ID                uuid.UUID
 	StartedAt         time.Time
@@ -414,6 +421,8 @@ func (q *Queries) FinishScanJob(ctx context.Context, arg FinishScanJobParams) (i
 		arg.DatabaseUpdatedAt,
 		arg.Partial,
 		arg.Urls,
+		arg.Session,
+		arg.SignIn,
 		arg.Now,
 		arg.ID,
 		arg.StartedAt,
@@ -543,18 +552,19 @@ func (q *Queries) KeepScanJob(ctx context.Context, arg KeepScanJobParams) (int64
 }
 
 const listApprovedAddresses = `-- name: ListApprovedAddresses :many
-SELECT host, port, address FROM target_addresses WHERE target_id = $1 AND status = 'approved' AND NOT sign_in_only
+SELECT host, port, address, sign_in_only FROM target_addresses WHERE target_id = $1 AND status = 'approved'
 ORDER BY host, port, address
 `
 
 type ListApprovedAddressesRow struct {
-	Host    string
-	Port    int32
-	Address netip.Addr
+	Host       string
+	Port       int32
+	Address    netip.Addr
+	SignInOnly bool
 }
 
-// The private addresses that a scan of the target may test now, not those
-// approved only to sign in.
+// The private addresses that a scan of the target may reach now. It may not
+// test those approved only to sign in.
 func (q *Queries) ListApprovedAddresses(ctx context.Context, targetID uuid.UUID) ([]ListApprovedAddressesRow, error) {
 	rows, err := q.db.Query(ctx, listApprovedAddresses, targetID)
 	if err != nil {
@@ -564,7 +574,12 @@ func (q *Queries) ListApprovedAddresses(ctx context.Context, targetID uuid.UUID)
 	var items []ListApprovedAddressesRow
 	for rows.Next() {
 		var i ListApprovedAddressesRow
-		if err := rows.Scan(&i.Host, &i.Port, &i.Address); err != nil {
+		if err := rows.Scan(
+			&i.Host,
+			&i.Port,
+			&i.Address,
+			&i.SignInOnly,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -627,7 +642,7 @@ func (q *Queries) ListBlockedRequests(ctx context.Context, arg ListBlockedReques
 }
 
 const listScanJobs = `-- name: ListScanJobs :many
-SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored, j.manifests, j.database_updated_at, j.seen_at, j.phase, j.urls, j.requests_sent, j.requests_blocked, j.partial, j.start_error FROM scan_jobs j
+SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored, j.manifests, j.database_updated_at, j.seen_at, j.phase, j.urls, j.requests_sent, j.requests_blocked, j.partial, j.start_error, j.session, j.sign_in FROM scan_jobs j
 JOIN scans s ON s.id = j.scan_id
 WHERE j.scan_id = ANY($1::uuid[])
 ORDER BY j.scan_id, array_position(s.tools, j.tool)
@@ -666,6 +681,8 @@ func (q *Queries) ListScanJobs(ctx context.Context, scanIds []uuid.UUID) ([]Scan
 			&i.RequestsBlocked,
 			&i.Partial,
 			&i.StartError,
+			&i.Session,
+			&i.SignIn,
 		); err != nil {
 			return nil, err
 		}
@@ -893,9 +910,19 @@ func (q *Queries) NextScanNumber(ctx context.Context, projectID uuid.UUID) (int3
 	return column_1, err
 }
 
+const releaseScanJob = `-- name: ReleaseScanJob :exec
+UPDATE scan_jobs SET seen_at = NULL WHERE id = $1 AND status = 'cancelled'
+`
+
+// The worker of a cancelled job has stopped it.
+func (q *Queries) ReleaseScanJob(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, releaseScanJob, id)
+	return err
+}
+
 const requeueScanJob = `-- name: RequeueScanJob :execrows
-UPDATE scan_jobs SET status = 'queued', started_at = NULL, run_after = $1::timestamptz,
-    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL
+UPDATE scan_jobs SET status = 'queued', started_at = NULL, seen_at = NULL, run_after = $1::timestamptz,
+    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL, session = NULL
 WHERE id = $2 AND status = 'running' AND started_at = $3::timestamptz
 `
 
@@ -964,8 +991,9 @@ func (q *Queries) SetScanJobFigures(ctx context.Context, arg SetScanJobFiguresPa
 const setScanJobProgress = `-- name: SetScanJobProgress :exec
 UPDATE scan_jobs SET phase = COALESCE($1, phase), urls = COALESCE($2, urls),
     requests_sent = COALESCE($3, requests_sent),
-    requests_blocked = COALESCE($4, requests_blocked)
-WHERE id = $5 AND status = 'running' AND started_at = $6::timestamptz
+    requests_blocked = COALESCE($4, requests_blocked),
+    session = COALESCE($5, session)
+WHERE id = $6 AND status = 'running' AND started_at = $7::timestamptz
 `
 
 type SetScanJobProgressParams struct {
@@ -973,6 +1001,7 @@ type SetScanJobProgressParams struct {
 	Urls            *int32
 	RequestsSent    *int64
 	RequestsBlocked *int64
+	Session         []byte
 	ID              uuid.UUID
 	StartedAt       time.Time
 }
@@ -984,6 +1013,7 @@ func (q *Queries) SetScanJobProgress(ctx context.Context, arg SetScanJobProgress
 		arg.Urls,
 		arg.RequestsSent,
 		arg.RequestsBlocked,
+		arg.Session,
 		arg.ID,
 		arg.StartedAt,
 	)
@@ -1045,7 +1075,7 @@ func (q *Queries) StartScan(ctx context.Context, arg StartScanParams) error {
 
 const startScanJob = `-- name: StartScanJob :exec
 UPDATE scan_jobs SET status = 'running', started_at = $1::timestamptz, seen_at = $1::timestamptz,
-    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL
+    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL, session = NULL
 WHERE id = $2
 `
 

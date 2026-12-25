@@ -212,14 +212,24 @@ function StateNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }
     const failed = scan.jobs.filter((j) => j.status === "failed").map((j) => TOOLS[j.tool].label);
     const done = scan.jobs.filter((j) => j.status === "done").map((j) => TOOLS[j.tool].label);
     const total = scan.jobs.length;
-    // The time limit of a scan of a target keeps what was found until then.
+    // The time limit and a lost session keep what was found until then.
     const partial = scan.jobs.find((j) => j.partial);
     if (partial) {
       const found = partial.findings ?? 0;
+      const tool = TOOLS[partial.tool].label;
       return (
         <Notice tone="warning" icon="alert">
-          <strong>Partial results.</strong> {TOOLS[partial.tool].label} reached the time limit
-          {phaseText(partial.phase)}.{" "}
+          {partial.fail_reason === "session_lost" ? (
+            <>
+              <strong>Session lost, partial findings.</strong> {tool} stopped so it would not go on
+              without a session.
+            </>
+          ) : (
+            <>
+              <strong>Partial results.</strong> {tool} reached the time limit
+              {phaseText(partial.phase)}.
+            </>
+          )}{" "}
           {found === 0
             ? "It had found nothing until then."
             : `The ${formatCount(found)} ${found === 1 ? "finding" : "findings"} found so far ${found === 1 ? "is" : "are"} kept.`}

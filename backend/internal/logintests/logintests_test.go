@@ -402,7 +402,7 @@ func TestStartRefusals(t *testing.T) {
 	next.Scope.SignIn = nil
 	_, err = f.targets.Update(f.ctx, f.manager, f.project, tg.ID, tg.Version, next, false, meta)
 	f.ok(err)
-	wantErr(t, "outdated", start(f.analyst, f.project, tg.ID, u.ID), ErrOutdated)
+	wantErr(t, "outdated", start(f.analyst, f.project, tg.ID, u.ID), testusers.ErrOutdated)
 	next.Scope.SignIn = []scope.Host{login}
 	_, err = f.targets.Update(f.ctx, f.manager, f.project, tg.ID, tg.Version+1, next, true, meta)
 	f.ok(err)
@@ -410,7 +410,7 @@ func TestStartRefusals(t *testing.T) {
 	_, err = f.targets.Authorise(f.ctx, f.manager, f.project, tg.ID, tg.Version+2, "Contract 15", meta)
 	f.ok(err)
 	f.svc.box = key(t, 2)
-	wantErr(t, "another key", start(f.analyst, f.project, tg.ID, u.ID), ErrUnreadable)
+	wantErr(t, "another key", start(f.analyst, f.project, tg.ID, u.ID), testusers.ErrUnreadable)
 	f.svc.box = key(t, 1)
 
 	cert, err := f.users.Add(f.ctx, f.manager, f.project, tg.ID, signin.Input{
@@ -418,7 +418,7 @@ func TestStartRefusals(t *testing.T) {
 	}, &testusers.File{Content: []byte("p12")}, meta)
 	f.ok(err)
 	f.svc.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
-	wantErr(t, "expired", start(f.analyst, f.project, tg.ID, cert.ID), ErrExpired)
+	wantErr(t, "expired", start(f.analyst, f.project, tg.ID, cert.ID), testusers.ErrExpired)
 	f.svc.now = time.Now
 	_, err = f.projects.SetArchived(f.ctx, f.manager, f.project, true, meta)
 	f.ok(err)
@@ -643,6 +643,39 @@ func TestOneAtATime(t *testing.T) {
 	f.worker.process(f.ctx, *j)
 	if l, err := f.get(tg, u); err != nil || l.Status != Failed {
 		t.Errorf("came back = %+v, %v", l, err)
+	}
+}
+
+// What a job says cannot make whisker use an old code again.
+func TestLastCodeNeverGoesBack(t *testing.T) {
+	f := newFixture(t)
+	_, u := f.customer()
+	for _, c := range [][2]int64{{50, 50}, {40, 50}, {51, 51}} {
+		f.ok(sqlc.New(f.pool).SetLastCode(f.ctx, sqlc.SetLastCodeParams{ID: u.ID, LastCode: c[0]}))
+		var got int64
+		f.ok(f.pool.QueryRow(f.ctx, "SELECT last_code FROM target_test_users WHERE id = $1", u.ID).Scan(&got))
+		if got != c[1] {
+			t.Errorf("after %d: %d, want %d", c[0], got, c[1])
+		}
+	}
+}
+
+// A login test could end the session of a scan, or use its one-time code.
+func TestNotWhileAScanUsesIt(t *testing.T) {
+	f := newFixture(t)
+	tg, u := f.customer()
+	start := func() error { _, err := f.svc.Start(f.ctx, f.analyst, f.project, tg.ID, u.ID, meta); return err }
+	for _, c := range []struct {
+		status string
+		want   error
+	}{{"queued", testusers.ErrInUse}, {"running", testusers.ErrInUse}, {"cancelled", nil}} {
+		_, err := f.pool.Exec(f.ctx, `INSERT INTO scans (id, project_id, number, mode, status, target_id, target, intensity, test_user_id, test_user_name, test_user_method, tools, launched_by, created_at, started_at, finished_at, cancelled_by)
+			VALUES ($1, $2, 1, 'gray_box', $3, $4, '{}', 'passive', $5, 'Customer', 'login_page', '{zap}', $6, now(), CASE $3 WHEN 'running' THEN now() END, CASE $3 WHEN 'cancelled' THEN now() END, CASE $3 WHEN 'cancelled' THEN $6::uuid END)`,
+			uuid.New(), f.project, c.status, tg.ID, u.ID, f.analyst.UserID)
+		f.ok(err)
+		wantErr(t, c.status, start(), c.want)
+		_, err = f.pool.Exec(f.ctx, "DELETE FROM scans")
+		f.ok(err)
 	}
 }
 
