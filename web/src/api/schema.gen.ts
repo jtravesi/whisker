@@ -2017,7 +2017,7 @@ export interface components {
          * @description Why a request was not let through. `path_ambiguous`: servers could read its path in different ways. `host_mismatch`: inside HTTPS, it was for a host other than the one of the connection. `protocol_not_allowed`: WebSocket or another protocol. `address_not_allowed`: the host has an address that no scan may reach.
          * @enum {string}
          */
-        BlockedReason: "host_not_allowed" | "path_not_allowed" | "path_ambiguous" | "method_not_allowed" | "host_mismatch" | "protocol_not_allowed" | "malformed" | "too_large" | "address_not_allowed" | "address_not_approved";
+        BlockedReason: "host_not_allowed" | "path_not_allowed" | "path_ambiguous" | "method_not_allowed" | "host_mismatch" | "protocol_not_allowed" | "malformed" | "too_large" | "address_not_allowed" | "address_not_approved" | "sign_in_limit";
         /** @description A group of equal requests */
         BlockedRequest: {
             /** @description Empty when the request could not be read */

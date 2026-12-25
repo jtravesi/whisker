@@ -43,6 +43,8 @@ type record struct {
 	order    []group
 	problems map[problem][]netip.Addr
 	answered map[scope.Host]bool
+	alerts   map[scope.Host]string
+	needed   []Request
 	// pages are those asked for, and whether they gave a response.
 	pages map[string]bool
 	// start has the start URL and those it redirects to. watch: there is one.
@@ -55,7 +57,8 @@ type record struct {
 func newRecord(pages []string, start string) *record {
 	r := &record{
 		start:  map[string]bool{},
-		groups: map[group]int64{}, problems: map[problem][]netip.Addr{}, answered: map[scope.Host]bool{}, pages: make(map[string]bool, len(pages)),
+		groups: map[group]int64{}, problems: map[problem][]netip.Addr{}, answered: map[scope.Host]bool{},
+		alerts: map[scope.Host]string{}, pages: make(map[string]bool, len(pages)),
 	}
 	for _, p := range pages {
 		r.pages[p] = false
@@ -96,6 +99,25 @@ func (r *record) problem(h scope.Host, why Reason, addrs ...netip.Addr) {
 		}
 	}
 	r.problems[k] = known
+}
+
+// refusedCertificate records that a host did not take the client certificate.
+func (r *record) refusedCertificate(h scope.Host, alert string) {
+	r.problem(h, ReasonClientCertificate)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.alerts[h] = alert
+}
+
+// need records a request that signing in needed.
+func (r *record) need(method string, u url.URL) {
+	u.RawQuery, u.ForceQuery = "", false
+	n := Request{Method: cut(method, maxMethod), URL: cut(u.String(), maxRecordedURL)}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.needed) < maxNeeded && !slices.Contains(r.needed, n) {
+		r.needed = append(r.needed, n)
+	}
 }
 
 func (r *record) request() {
@@ -174,10 +196,15 @@ func (r *record) state(hosts []scope.Host, final bool) State {
 			out.Answered = append(out.Answered, h)
 		}
 		for _, why := range []Reason{
-			ReasonAddress, ReasonAddressNotApproved, ReasonUnresolved, ReasonUnreachable, ReasonCertificate, ReasonNoResponse, ReasonGateway,
+			ReasonAddress, ReasonAddressNotApproved, ReasonUnresolved, ReasonUnreachable, ReasonCertificate,
+			ReasonClientCertificate, ReasonNoResponse, ReasonGateway,
 		} {
 			if addrs, ok := r.problems[problem{h, why}]; ok {
-				out.Problems = append(out.Problems, Problem{Host: h, Reason: why, Addresses: slices.Clone(addrs)})
+				p := Problem{Host: h, Reason: why, Addresses: slices.Clone(addrs)}
+				if why == ReasonClientCertificate {
+					p.Alert = r.alerts[h]
+				}
+				out.Problems = append(out.Problems, p)
 			}
 		}
 	}
@@ -194,6 +221,7 @@ func (r *record) state(hosts []scope.Host, final bool) State {
 			}
 		}
 		slices.Sort(out.Pages)
+		out.Needed = slices.Clone(r.needed)
 	}
 	return out
 }

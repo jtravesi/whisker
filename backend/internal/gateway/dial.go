@@ -76,11 +76,26 @@ func (p *proxy) dial(ctx context.Context, _, address string) (net.Conn, error) {
 		conn, err := p.network.Dial(one, "tcp", netip.AddrPortFrom(a, uint16(n)).String())
 		cancel()
 		if err == nil {
-			return conn, nil
+			// At once when the scan ends: saying goodbye to a target that no
+			// longer reads would hold up the others.
+			stop := context.AfterFunc(p.ctx, func() { _ = conn.Close() })
+			return &dialled{conn, stop}, nil
 		}
 		errs = append(errs, err)
 	}
 	return nil, &refusal{reason: ReasonUnreachable, err: errors.Join(errs...)}
+}
+
+// dialled is a connection that no longer waits for the end of its scan once it
+// is closed.
+type dialled struct {
+	net.Conn
+	stop func() bool
+}
+
+func (d *dialled) Close() error {
+	d.stop()
+	return d.Conn.Close()
 }
 
 // addresses returns the addresses to connect to for a host, only if the
