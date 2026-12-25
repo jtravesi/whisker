@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -10,9 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jtravesi/whisker/backend/internal/scope"
 	"github.com/jtravesi/whisker/backend/internal/stack"
 )
 
@@ -99,7 +102,21 @@ func TestResolve(t *testing.T) {
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("socket mode = %v, %v", info.Mode(), err)
 	}
-	if _, err := c.Resolve(t.Context(), make([]string, 21)); !errors.Is(err, ErrUnavailable) {
+}
+
+// A target with both of its lists full can be saved.
+func TestResolveLimit(t *testing.T) {
+	c, _ := serve(t, func(context.Context, string, string) ([]netip.Addr, error) {
+		return nil, &net.DNSError{IsNotFound: true}
+	}, fakeOwn("172.20.0.0/16"))
+	full := make([]string, scope.MaxHosts+scope.MaxSignInHosts)
+	for i := range full {
+		full[i] = fmt.Sprintf("%d.%s.example", i, strings.Repeat("a", 60))
+	}
+	if ans, err := c.Resolve(t.Context(), full); err != nil || len(ans.Addresses) != len(full) {
+		t.Errorf("as many hosts as a target may have: %d, %v", len(ans.Addresses), err)
+	}
+	if _, err := c.Resolve(t.Context(), append(full, "one.more.example")); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("too many hosts: %v", err)
 	}
 }

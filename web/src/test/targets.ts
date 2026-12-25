@@ -23,6 +23,7 @@ export function target(overrides: Partial<Target> = {}): Target {
     name: "staging-shop",
     start_url: "https://staging.example.com/",
     hosts: [host("staging.example.com"), host("api.staging.example.com")],
+    sign_in_hosts: [],
     allowed_paths: [],
     excluded_paths: ["/logout"],
     max_requests_per_second: 10,
@@ -43,6 +44,7 @@ export function authorisation(
     id: "7a1c2b1e-0000-4000-8000-0000000000c1",
     scope: {
       hosts: [{ host: "staging.example.com", port: 443 }],
+      sign_in_hosts: [],
       allowed_paths: [],
       excluded_paths: ["/logout"],
     },
@@ -60,6 +62,7 @@ export function address(overrides: Partial<PrivateAddress> = {}): PrivateAddress
     target: { id: TARGET_ID, name: "intranet-portal" },
     host: "portal.internal.example.com",
     port: 8080,
+    sign_in: false,
     address: "10.20.4.15",
     this_computer: false,
     status: "pending",

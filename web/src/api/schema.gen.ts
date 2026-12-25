@@ -1260,6 +1260,8 @@ export interface components {
         TargetScope: {
             /** @description 1 to 20 */
             hosts: components["schemas"]["TargetHost"][];
+            /** @description At most 10, none of them also in `hosts`. Scans use them only to sign in, never to crawl or attack. */
+            sign_in_hosts: components["schemas"]["TargetHost"][];
             /** @description At most 50. For all the hosts, with everything below each one. Empty means every path. */
             allowed_paths: string[];
             /** @description At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones. */
@@ -1272,6 +1274,8 @@ export interface components {
             start_url: string;
             /** @description 1 to 20 */
             hosts: components["schemas"]["TargetHost"][];
+            /** @description At most 10, none of them also in `hosts`. Scans use them only to sign in, never to crawl or attack. */
+            sign_in_hosts: components["schemas"]["TargetHost"][];
             /** @description At most 50. For all the hosts, with everything below each one. Empty means every path. */
             allowed_paths: string[];
             /** @description At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones. */
@@ -1297,6 +1301,8 @@ export interface components {
             start_url: string;
             /** @description 1 to 20 */
             hosts: components["schemas"]["TargetHost"][];
+            /** @description At most 10, none of them also in `hosts`. Scans use them only to sign in, never to crawl or attack. */
+            sign_in_hosts: components["schemas"]["TargetHost"][];
             /** @description At most 50. For all the hosts, with everything below each one. Empty means every path. */
             allowed_paths: string[];
             /** @description At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones. */
@@ -1317,7 +1323,7 @@ export interface components {
         /** @description Something a scan can reach since a change and could not before */
         TargetScopeChange: {
             /** @enum {string} */
-            kind: "host_added" | "allowed_path_added" | "allowed_paths_removed" | "excluded_path_removed";
+            kind: "host_added" | "sign_in_host_added" | "allowed_path_added" | "allowed_paths_removed" | "excluded_path_removed";
             host?: components["schemas"]["TargetHost"];
             path?: string;
         };
@@ -1377,6 +1383,8 @@ export interface components {
             /** @description http or https, inside the target's own scope */
             start_url: string;
             hosts: components["schemas"]["TargetHostState"][];
+            /** @description Only to sign in (F-008). Black box scans do not use them. */
+            sign_in_hosts: components["schemas"]["TargetHostState"][];
             /** @description At most 50. For all the hosts, with everything below each one. Empty means every path. */
             allowed_paths: string[];
             /** @description At most 50. For all the hosts, with everything below each one, ignoring case. They win over the allowed ones. */
@@ -1406,6 +1414,8 @@ export interface components {
             target: components["schemas"]["TargetRef"];
             host: string;
             port: number;
+            /** @description Scans use the host only to sign in */
+            sign_in: boolean;
             address: string;
             /** @description The approval is for the computer where whisker runs, whatever its address is */
             this_computer: boolean;
@@ -1442,7 +1452,7 @@ export interface components {
         };
         TargetFieldError: {
             /** @enum {string} */
-            field: "name" | "start_url" | "hosts" | "allowed_paths" | "excluded_paths" | "max_requests_per_second" | "reference";
+            field: "name" | "start_url" | "hosts" | "sign_in_hosts" | "allowed_paths" | "excluded_paths" | "max_requests_per_second" | "reference";
             /** @description Position in the list, from 0, for the fields that are lists */
             index?: number;
             /**

@@ -249,6 +249,31 @@ describe("TargetPage", () => {
     expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
   });
 
+  it("shows the sign-in hosts apart, with what was found about them", async () => {
+    const t = target({
+      sign_in_hosts: [host("login.example.com"), privateHost("pending")],
+      authorisation: authorisation({
+        scope: {
+          ...authorisation().scope,
+          sign_in_hosts: [{ host: "login.example.com", port: 443 }],
+        },
+      }),
+    });
+    const { user } = setup(`/${TARGET_ID}`, project(), [t]);
+    const title = await screen.findByRole("heading", { name: "Sign-in hosts · sign-in only" });
+    const card = within(title.closest("section") as HTMLElement);
+    expect(card.getByText("login.example.com:443")).toBeTruthy();
+    expect(card.getByRole("link", { name: "Edit sign-in hosts" }).getAttribute("href")).toBe(
+      `/projects/acme-webshop/targets/${TARGET_ID}/edit`,
+    );
+    expect(screen.getByText("Private address · waiting for an admin")).toBeTruthy();
+    expect(screen.getByText(/portal.internal.example.com:8080 resolves to a private/)).toBeTruthy();
+    expect(screen.getByText("1 host · 1 sign-in host · 1 excluded path")).toBeTruthy();
+    // Who records the authorisation sees them too.
+    await user.click(screen.getByRole("button", { name: "Record authorisation" }));
+    expect(within(screen.getByRole("dialog")).getByText("login.example.com:443")).toBeTruthy();
+  });
+
   it("lets a Manager ask again after a refusal", async () => {
     let t = target({ hosts: [privateHost("refused", "Production network")] });
     const { api, user } = setup(path, project(), [t], {

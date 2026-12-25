@@ -98,6 +98,33 @@
   font-size: 15px;
   font-weight: 700;
 }
+.cardHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+/* Hosts that scans use only to sign in, unlike those they test. */
+.signIn {
+  gap: 12px;
+  border: 1.5px dashed var(--color-border-strong);
+}
+.signIn .cardTitle,
+.signIn .sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.signIn .cardTitle svg,
+.signIn .sectionTitle svg,
+.signIn .list svg {
+  flex: none;
+  color: var(--color-link);
+}
+.signIn .sectionHint {
+  padding-left: 24px;
+}
 .fact {
   display: flex;
   flex-direction: column;

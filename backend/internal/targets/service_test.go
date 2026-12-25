@@ -182,6 +182,20 @@ func TestInvalidTarget(t *testing.T) {
 		"other port":         {func(in *Input) { in.StartURL = "http://staging.example.com/" }, "start_url:out_of_scope"},
 		"excluded start":     {func(in *Input) { in.StartURL += "Logout/x" }, "start_url:out_of_scope"},
 		"start not allowed":  {func(in *Input) { in.Scope.Allowed = []string{"/shop"} }, "start_url:out_of_scope"},
+		"sign-in host that is allowed": {func(in *Input) {
+			in.Scope.SignIn = []scope.Host{{Name: "login.example.com", Port: 443}, {Name: "Staging.example.com.", Port: 443}, {Name: "staging.example.com", Port: 8443}}
+		}, "sign_in_hosts[1]:duplicate"},
+		"wrong sign-in hosts": {func(in *Input) {
+			in.Scope.SignIn = []scope.Host{{Name: "login.example.com", Port: 443}, {Name: "LOGIN.example.com", Port: 443}, {Name: "*.example.com", Port: 443}, {Name: "a.example", Port: 0}}
+		}, "sign_in_hosts[1]:duplicate sign_in_hosts[2]:invalid sign_in_hosts[3]:invalid"},
+		"too many sign-in hosts": {func(in *Input) {
+			for i := range scope.MaxSignInHosts + 1 {
+				in.Scope.SignIn = append(in.Scope.SignIn, scope.Host{Name: "login.example.com", Port: i + 1})
+			}
+		}, "sign_in_hosts:out_of_range"},
+		"start URL on a sign-in host": {func(in *Input) {
+			in.StartURL, in.Scope.SignIn = "https://login.example.com/", []scope.Host{{Name: "login.example.com", Port: 443}}
+		}, "start_url:out_of_scope"},
 		"everything at once": {func(in *Input) {
 			in.StartURL = "htp//staging"
 			in.Scope.Hosts = append(in.Scope.Hosts, scope.Host{Name: "STAGING.example.com", Port: 443}, scope.Host{Name: "*.example.com", Port: 443})
@@ -263,6 +277,53 @@ func TestWideningEndsAuthorisation(t *testing.T) {
 	}
 	want := "added staging-shop|authorised staging-shop|updated shop [name start_url excluded_paths max_requests_per_second accept_invalid_certificates]|" +
 		"updated shop [hosts excluded_paths]|authorisation_ended shop|updated shop [hosts excluded_paths]|updated shop [excluded_paths]|authorised shop"
+	if got := strings.Join(f.audits(t), "|"); got != want {
+		t.Errorf("audit = %q", got)
+	}
+}
+
+// A new sign-in host ends the authorisation too (F-008).
+func TestSignInHostsWiden(t *testing.T) {
+	f := newFixture(t)
+	login, api := scope.Host{Name: "login.example.com", Port: 443}, scope.Host{Name: "api.example.com", Port: 443}
+	first := input()
+	first.Scope.Hosts = append(first.Scope.Hosts, api)
+	tg := f.authorise(t, f.add(t, first))
+	update := func(end bool, hosts, signIn []scope.Host) error {
+		in := tg.Input
+		in.Scope.Hosts, in.Scope.SignIn = hosts, signIn
+		got, err := f.svc.Update(f.ctx, f.manager, f.project, tg.ID, tg.Version, in, end, meta)
+		if err == nil {
+			tg = got
+		}
+		return err
+	}
+	both, one := tg.Scope.Hosts, tg.Scope.Hosts[:1]
+
+	var widened *WidenedError
+	if err := update(false, both, []scope.Host{login}); !errors.As(err, &widened) || len(widened.Changes) != 1 ||
+		widened.Changes[0].Kind != scope.SignInHostAdded || *widened.Changes[0].Host != login {
+		t.Fatalf("widening = %+v, %v", widened, err)
+	}
+	if err := update(true, both, []scope.Host{login}); err != nil || tg.Authorised() || !slices.Equal(tg.Scope.SignIn, []scope.Host{login}) || len(tg.SignInChecks) != 1 {
+		t.Fatalf("widened = %+v, %v", tg, err)
+	}
+	tg = f.authorise(t, tg)
+	if got := tg.Authorisation.Scope; !slices.Equal(got.SignIn, []scope.Host{login}) || !slices.Equal(got.Hosts, both) {
+		t.Errorf("authorised scope = %+v", got)
+	}
+	// An allowed host that is now only for signing in is less than before.
+	if err := update(false, one, []scope.Host{login, api}); err != nil || !tg.Authorised() || !slices.Equal(tg.Scope.SignIn, []scope.Host{login, api}) {
+		t.Fatalf("narrowed = %+v, %v", tg, err)
+	}
+	if err := update(false, both, []scope.Host{login}); !errors.As(err, &widened) || len(widened.Changes) != 1 || widened.Changes[0].Kind != scope.HostAdded {
+		t.Fatalf("allowed again = %+v, %v", widened, err)
+	}
+	if err := update(false, one, nil); err != nil || !tg.Authorised() || len(tg.Scope.SignIn) != 0 {
+		t.Fatalf("removed = %+v, %v", tg, err)
+	}
+	want := "added staging-shop|authorised staging-shop|updated staging-shop [sign_in_hosts]|authorisation_ended staging-shop|authorised staging-shop|" +
+		"updated staging-shop [hosts sign_in_hosts]|updated staging-shop [sign_in_hosts]"
 	if got := strings.Join(f.audits(t), "|"); got != want {
 		t.Errorf("audit = %q", got)
 	}

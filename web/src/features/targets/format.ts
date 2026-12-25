@@ -16,6 +16,7 @@ export type PrivateAddress = components["schemas"]["PrivateAddress"];
 export type Approval = NonNullable<HostState["approval"]>;
 
 export const MAX_HOSTS = 20;
+export const MAX_SIGN_IN_HOSTS = 10;
 export const MAX_PATHS = 50;
 
 interface Label {
@@ -95,14 +96,16 @@ export const isAddress = (host: string) => host.includes(":") || /^[\d.]+$/.test
 
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
-/** "2 hosts · 1 excluded path" (design: Targets). */
+/** "2 hosts · 1 sign-in host · 1 excluded path" (design: Targets). */
 export function scopeSummary(s: {
   hosts: unknown[];
+  sign_in_hosts: unknown[];
   allowed_paths: string[];
   excluded_paths: string[];
 }): string {
   return [
     count(s.hosts.length, "host"),
+    ...(s.sign_in_hosts.length ? [count(s.sign_in_hosts.length, "sign-in host")] : []),
     ...(s.allowed_paths.length ? [count(s.allowed_paths.length, "allowed path")] : []),
     ...(s.excluded_paths.length ? [count(s.excluded_paths.length, "excluded path")] : []),
   ].join(" · ");
@@ -113,6 +116,8 @@ export function changeText(c: ScopeChange): { text: string; what: string } {
   switch (c.kind) {
     case "host_added":
       return { text: "Added host", what: c.host ? hostText(c.host) : "" };
+    case "sign_in_host_added":
+      return { text: "Added sign-in host", what: c.host ? hostText(c.host) : "" };
     case "allowed_path_added":
       return { text: "Added allowed path", what: c.path ?? "" };
     case "allowed_paths_removed":
@@ -132,9 +137,13 @@ export function changesText(changes: ScopeChange[]): string {
     .join(", ");
 }
 
-export function scopeOf(t: Pick<Target, "hosts" | "allowed_paths" | "excluded_paths">): Scope {
+export function scopeOf(
+  t: Pick<Target, "hosts" | "sign_in_hosts" | "allowed_paths" | "excluded_paths">,
+): Scope {
+  const hosts = (list: HostState[]) => list.map(({ host, port }) => ({ host, port }));
   return {
-    hosts: t.hosts.map(({ host, port }) => ({ host, port })),
+    hosts: hosts(t.hosts),
+    sign_in_hosts: hosts(t.sign_in_hosts),
     allowed_paths: t.allowed_paths,
     excluded_paths: t.excluded_paths,
   };
@@ -180,6 +189,21 @@ export function fieldErrorText({ field, reason }: FieldError, value: string): st
           return `${value} is whisker itself, which can never be scanned.`;
         case "out_of_range":
           return `A target has 1 to ${MAX_HOSTS} hosts.`;
+        default:
+          return "Enter an exact host name or address, and a port from 1 to 65535.";
+      }
+    case "sign_in_hosts":
+      switch (reason) {
+        case "duplicate":
+          return `${value} is already a host of this target.`;
+        case "address_not_allowed":
+          return isAddress(value.replace(/:\d+$/, ""))
+            ? `${value} can never be used.`
+            : `${value} has an address that can never be used.`;
+        case "whisker_itself":
+          return `${value} is whisker itself, which can never be used.`;
+        case "out_of_range":
+          return `A target has up to ${MAX_SIGN_IN_HOSTS} sign-in hosts.`;
         default:
           return "Enter an exact host name or address, and a port from 1 to 65535.";
       }

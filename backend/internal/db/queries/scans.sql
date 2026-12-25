@@ -224,9 +224,10 @@ WHERE scan_id = @scan_id
 GROUP BY reason
 ORDER BY reason;
 
--- The private addresses that a scan of the target may reach now.
+-- The private addresses that a scan of the target may test now, not those
+-- approved only to sign in.
 -- name: ListApprovedAddresses :many
-SELECT host, port, address FROM target_addresses WHERE target_id = @target_id AND status = 'approved'
+SELECT host, port, address FROM target_addresses WHERE target_id = @target_id AND status = 'approved' AND NOT sign_in_only
 ORDER BY host, port, address;
 
 -- Records a job's outcome while the claim still holds.

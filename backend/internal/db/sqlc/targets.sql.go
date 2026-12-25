@@ -18,6 +18,8 @@ UPDATE scans SET status = 'cancelled', cancelled_by = $1, finished_at = $2::time
 WHERE id IN (
     SELECT s.id FROM scans s
     WHERE s.target_id = $3::uuid AND s.status IN ('queued', 'running')
+      AND ($4::text IS NULL OR s.target->'scope'->'hosts' @>
+           jsonb_build_array(jsonb_build_object('host', $4::text, 'port', $5::int)))
     ORDER BY s.number
     FOR UPDATE)
 RETURNING id, number
@@ -27,6 +29,8 @@ type CancelTargetScansParams struct {
 	CancelledBy *uuid.UUID
 	Now         time.Time
 	TargetID    uuid.UUID
+	OnlyHost    *string
+	OnlyPort    *int32
 }
 
 type CancelTargetScansRow struct {
@@ -34,9 +38,17 @@ type CancelTargetScansRow struct {
 	Number int32
 }
 
-// Cancels those scans, in the order that locks them like the rest.
+// Cancels those scans, in the order that locks them like the rest. With
+// only_host, those that attack it: a scan keeps the scope it started with, so
+// a host that is now only for signing in may still be in it.
 func (q *Queries) CancelTargetScans(ctx context.Context, arg CancelTargetScansParams) ([]CancelTargetScansRow, error) {
-	rows, err := q.db.Query(ctx, cancelTargetScans, arg.CancelledBy, arg.Now, arg.TargetID)
+	rows, err := q.db.Query(ctx, cancelTargetScans,
+		arg.CancelledBy,
+		arg.Now,
+		arg.TargetID,
+		arg.OnlyHost,
+		arg.OnlyPort,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -153,9 +165,10 @@ func (q *Queries) CreateTargetAuthorisation(ctx context.Context, arg CreateTarge
 }
 
 const decidePrivateAddress = `-- name: DecidePrivateAddress :exec
-UPDATE target_addresses
-SET status = $1, reason = $2, decided_by = $3, decided_at = $4::timestamptz
-WHERE id = $5
+UPDATE target_addresses a
+SET status = $1, reason = $2, decided_by = $3, decided_at = $4::timestamptz, sign_in_only = h.sign_in
+FROM target_hosts h
+WHERE a.id = $5 AND h.target_id = a.target_id AND h.host = a.host AND h.port = a.port
 `
 
 type DecidePrivateAddressParams struct {
@@ -166,6 +179,7 @@ type DecidePrivateAddressParams struct {
 	ID        uuid.UUID
 }
 
+// The decision is about what the host is for now.
 func (q *Queries) DecidePrivateAddress(ctx context.Context, arg DecidePrivateAddressParams) error {
 	_, err := q.db.Exec(ctx, decidePrivateAddress,
 		arg.Status,
@@ -247,9 +261,10 @@ func (q *Queries) EndTargetAuthorisation(ctx context.Context, arg EndTargetAutho
 }
 
 const getPrivateAddress = `-- name: GetPrivateAddress :one
-SELECT a.id, a.target_id, a.host, a.port, a.address, a.current, a.status, a.requested_by, a.requested_at, a.decided_by, a.decided_at, a.reason, t.name AS target_name, p.id AS project_id, p.name AS project_name,
+SELECT a.id, a.target_id, a.host, a.port, a.address, a.current, a.status, a.requested_by, a.requested_at, a.decided_by, a.decided_at, a.reason, a.sign_in_only, h.sign_in, t.name AS target_name, p.id AS project_id, p.name AS project_name,
        r.username AS requested_by_username, d.username AS decided_by_username
 FROM target_addresses a
+JOIN target_hosts h ON h.target_id = a.target_id AND h.host = a.host AND h.port = a.port
 JOIN targets t ON t.id = a.target_id
 JOIN projects p ON p.id = t.project_id
 JOIN users r ON r.id = a.requested_by
@@ -259,6 +274,7 @@ WHERE a.id = $1
 
 type GetPrivateAddressRow struct {
 	TargetAddress       TargetAddress
+	SignIn              bool
 	TargetName          string
 	ProjectID           uuid.UUID
 	ProjectName         string
@@ -282,6 +298,8 @@ func (q *Queries) GetPrivateAddress(ctx context.Context, id uuid.UUID) (GetPriva
 		&i.TargetAddress.DecidedBy,
 		&i.TargetAddress.DecidedAt,
 		&i.TargetAddress.Reason,
+		&i.TargetAddress.SignInOnly,
+		&i.SignIn,
 		&i.TargetName,
 		&i.ProjectID,
 		&i.ProjectName,
@@ -426,9 +444,10 @@ func (q *Queries) ListCurrentTargetAddresses(ctx context.Context, targetIds []uu
 }
 
 const listPrivateAddresses = `-- name: ListPrivateAddresses :many
-SELECT a.id, a.target_id, a.host, a.port, a.address, a.current, a.status, a.requested_by, a.requested_at, a.decided_by, a.decided_at, a.reason, t.name AS target_name, p.id AS project_id, p.name AS project_name,
+SELECT a.id, a.target_id, a.host, a.port, a.address, a.current, a.status, a.requested_by, a.requested_at, a.decided_by, a.decided_at, a.reason, a.sign_in_only, h.sign_in, t.name AS target_name, p.id AS project_id, p.name AS project_name,
        r.username AS requested_by_username, d.username AS decided_by_username
 FROM target_addresses a
+JOIN target_hosts h ON h.target_id = a.target_id AND h.host = a.host AND h.port = a.port
 JOIN targets t ON t.id = a.target_id
 JOIN projects p ON p.id = t.project_id
 JOIN users r ON r.id = a.requested_by
@@ -448,6 +467,7 @@ type ListPrivateAddressesParams struct {
 
 type ListPrivateAddressesRow struct {
 	TargetAddress       TargetAddress
+	SignIn              bool
 	TargetName          string
 	ProjectID           uuid.UUID
 	ProjectName         string
@@ -485,6 +505,8 @@ func (q *Queries) ListPrivateAddresses(ctx context.Context, arg ListPrivateAddre
 			&i.TargetAddress.DecidedBy,
 			&i.TargetAddress.DecidedAt,
 			&i.TargetAddress.Reason,
+			&i.TargetAddress.SignInOnly,
+			&i.SignIn,
 			&i.TargetName,
 			&i.ProjectID,
 			&i.ProjectName,
@@ -558,9 +580,9 @@ func (q *Queries) ListTargetAuthorisations(ctx context.Context, arg ListTargetAu
 }
 
 const listTargetHosts = `-- name: ListTargetHosts :many
-SELECT target_id, host, port, position, checked_at, resolved FROM target_hosts
+SELECT target_id, host, port, position, checked_at, resolved, sign_in FROM target_hosts
 WHERE target_id = ANY($1::uuid[])
-ORDER BY target_id, position
+ORDER BY target_id, sign_in, position
 `
 
 func (q *Queries) ListTargetHosts(ctx context.Context, targetIds []uuid.UUID) ([]TargetHost, error) {
@@ -579,6 +601,7 @@ func (q *Queries) ListTargetHosts(ctx context.Context, targetIds []uuid.UUID) ([
 			&i.Position,
 			&i.CheckedAt,
 			&i.Resolved,
+			&i.SignIn,
 		); err != nil {
 			return nil, err
 		}
@@ -734,16 +757,17 @@ func (q *Queries) MarkTargetAddresses(ctx context.Context, arg MarkTargetAddress
 }
 
 const putTargetHost = `-- name: PutTargetHost :exec
-INSERT INTO target_hosts (target_id, host, port, position, checked_at, resolved)
-VALUES ($1, $2, $3, $4, $5::timestamptz, $6)
+INSERT INTO target_hosts (target_id, host, port, sign_in, position, checked_at, resolved)
+VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7)
 ON CONFLICT (target_id, host, port) DO UPDATE
-SET position = excluded.position, checked_at = excluded.checked_at, resolved = excluded.resolved
+SET sign_in = excluded.sign_in, position = excluded.position, checked_at = excluded.checked_at, resolved = excluded.resolved
 `
 
 type PutTargetHostParams struct {
 	TargetID uuid.UUID
 	Host     string
 	Port     int32
+	SignIn   bool
 	Position int32
 	Now      time.Time
 	Resolved bool
@@ -755,6 +779,7 @@ func (q *Queries) PutTargetHost(ctx context.Context, arg PutTargetHostParams) er
 		arg.TargetID,
 		arg.Host,
 		arg.Port,
+		arg.SignIn,
 		arg.Position,
 		arg.Now,
 		arg.Resolved,

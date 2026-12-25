@@ -21,10 +21,12 @@ import (
 
 // Limits of one scope (F-002).
 const (
-	MaxHosts     = 20
-	MaxPaths     = 50
-	MaxPathBytes = 1024
-	MaxURLBytes  = 2048
+	MaxHosts = 20
+	// MaxSignInHosts: F-008.
+	MaxSignInHosts = 10
+	MaxPaths       = 50
+	MaxPathBytes   = 1024
+	MaxURLBytes    = 2048
 )
 
 var (
@@ -63,6 +65,9 @@ type Scope struct {
 	Allowed []string `json:"allowed_paths"`
 	// Excluded paths, for all the hosts. They win over the allowed ones.
 	Excluded []string `json:"excluded_paths"`
+	// SignIn has the hosts that scans use only to sign in (F-008, SEC-06),
+	// none of them also in Hosts. Allows and Check do not let them through.
+	SignIn []Host `json:"sign_in_hosts,omitempty"`
 }
 
 // Labels of a host name. The underscore is not valid in host names, but it
@@ -343,6 +348,8 @@ type ChangeKind string
 // Ways to widen a scope.
 const (
 	HostAdded ChangeKind = "host_added"
+	// SignInHostAdded: a host that scans could not reach at all.
+	SignInHostAdded ChangeKind = "sign_in_host_added"
 	// AllowedPathAdded: a path that no allowed one covered.
 	AllowedPathAdded ChangeKind = "allowed_path_added"
 	// AllowedPathsRemoved: without allowed paths, every path is allowed.
@@ -354,7 +361,7 @@ const (
 // Change is one thing that widens a scope.
 type Change struct {
 	Kind ChangeKind `json:"kind"`
-	// Host is set for HostAdded, and Path for the kinds about one path.
+	// Host is set for HostAdded and SignInHostAdded, and Path for the kinds about one path.
 	Host *Host  `json:"host,omitempty"`
 	Path string `json:"path,omitempty"`
 }
@@ -366,6 +373,11 @@ func (s Scope) Widened(next Scope) []Change {
 	for _, h := range next.Hosts {
 		if !slices.Contains(s.Hosts, h) {
 			out = append(out, Change{Kind: HostAdded, Host: &h})
+		}
+	}
+	for _, h := range next.SignIn {
+		if !slices.Contains(s.SignIn, h) && !slices.Contains(s.Hosts, h) {
+			out = append(out, Change{Kind: SignInHostAdded, Host: &h})
 		}
 	}
 	if len(s.Allowed) > 0 && !slices.Contains(s.Allowed, "/") {

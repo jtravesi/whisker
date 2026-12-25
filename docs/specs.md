@@ -447,7 +447,9 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 **Sign-in hosts**
 - For logins on another host, such as a company's single sign-on, a target has up to 10 sign-in hosts: exact names or addresses with their port, none of which is also an allowed host.
 - Scans talk to them only to sign in. They are never crawled or attacked, and results about them are dropped.
-- They are part of the scope that is authorised: adding one ends the authorisation (SEC-03). Private addresses need an admin's approval, as for any host (SEC-02).
+- They are part of the scope that is authorised: adding one ends the authorisation (SEC-03), unless it was an allowed host until then. Private addresses need an admin's approval, as for any host (SEC-02).
+- An approval to sign in is not one to test: a sign-in host that becomes an allowed one needs a new approval, and a scan launched while the host was allowed cannot use it.
+- Black box scans do not use them. One that waits for approval does not stop these scans, and revoking its approval only cancels the scans launched while it was an allowed host.
 - The gateway caps the requests to them: 300 in any 5 minutes, enough to sign in again during a long scan but not to crawl them. Over the cap they are blocked, and recorded like the others.
 - The screen says that some providers refuse automated browsers, and that Token or cookie is then the way in.
 

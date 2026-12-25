@@ -110,6 +110,53 @@ test("recording the authorisation, and a wider scope that ends it", async () => 
   await shots(page, "target-page-ended");
 });
 
+test("a sign-in host ends the authorisation, and is shown apart from what is scanned", async () => {
+  const page = taniaPage;
+  const LOGIN = `${HOST}:9443`;
+  const dialog = page.getByRole("dialog");
+  const panel = page.getByRole("region", { name: "Sign-in hosts · sign-in only" });
+  const authorise = async () => {
+    await page.getByRole("button", { name: "Record authorisation" }).click();
+    await dialog.getByRole("checkbox").check();
+    await dialog.getByRole("button", { name: "Record authorisation" }).click();
+    await expect(page.getByText("Authorisation recorded for portal.")).toBeVisible();
+  };
+  await authorise();
+
+  await page.getByRole("button", { name: "Edit" }).click();
+  const add = page.getByRole("button", { name: "Add sign-in host" });
+  await add.click();
+  await page.getByLabel("Sign-in host", { exact: true }).fill(HOST);
+  await page.getByLabel("Port", { exact: true }).last().fill("8080");
+  await page.getByRole("button", { name: "Save target" }).click();
+  await expect(page.getByText(`${HOST}:8080 is already a host of this target.`)).toBeVisible();
+  await page.getByLabel("Port", { exact: true }).last().fill("9443");
+  await expect(page.getByText("Adding a sign-in host ends the authorisation.")).toBeVisible();
+  await expect(panel.getByText(LOGIN)).toBeVisible();
+  await shots(page, "target-form-sign-in-host");
+  await page.getByRole("button", { name: "Save target" }).click();
+  await expect(dialog.getByText(`Added sign-in host ${LOGIN}`)).toBeVisible();
+  await dialog.getByRole("button", { name: "Save and end authorisation" }).click();
+
+  await expect(page.getByText("Scope changed · record again").first()).toBeVisible();
+  await expect(panel.getByText(LOGIN)).toBeVisible();
+  await expect(page.getByText(`${LOGIN} resolves to a private address.`)).toBeVisible();
+  await page.getByRole("button", { name: "Record authorisation" }).click();
+  await expect(dialog.getByText(LOGIN)).toBeVisible();
+  await shots(page, "target-authorise-sign-in-host");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await authorise();
+  await expect(page.getByText("1 host · 1 sign-in host")).toBeVisible();
+  await shots(page, "target-page-sign-in-host");
+
+  // Without it the scope is smaller, so the authorisation stays.
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: `Remove sign-in host ${HOST}` }).click();
+  await page.getByRole("button", { name: "Save target" }).click();
+  await expect(page.getByText("Authorised", { exact: true }).first()).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});
+
 test("an admin approves the address and revokes it, and the Manager asks again", async () => {
   await adminPage.goto("/dashboard");
   await adminPage.getByRole("link", { name: /Review in Users/ }).click();

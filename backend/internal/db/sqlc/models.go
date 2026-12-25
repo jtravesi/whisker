@@ -216,6 +216,7 @@ type TargetAddress struct {
 	DecidedBy   *uuid.UUID
 	DecidedAt   *time.Time
 	Reason      string
+	SignInOnly  bool
 }
 
 type TargetAuthorisation struct {
@@ -238,6 +239,7 @@ type TargetHost struct {
 	Position  int32
 	CheckedAt *time.Time
 	Resolved  bool
+	SignIn    bool
 }
 
 type User struct {

@@ -16,7 +16,7 @@ SELECT count(*) FROM targets WHERE project_id = @project_id;
 -- name: ListTargetHosts :many
 SELECT * FROM target_hosts
 WHERE target_id = ANY(@target_ids::uuid[])
-ORDER BY target_id, position;
+ORDER BY target_id, sign_in, position;
 
 -- The newest authorisation of each target: the one that counts.
 -- name: LatestTargetAuthorisations :many
@@ -65,10 +65,10 @@ DELETE FROM targets WHERE project_id = @project_id AND id = @id;
 
 -- Keeps the row of a host that was there already, with its addresses.
 -- name: PutTargetHost :exec
-INSERT INTO target_hosts (target_id, host, port, position, checked_at, resolved)
-VALUES (@target_id, @host, @port, @position, sqlc.arg(now)::timestamptz, @resolved)
+INSERT INTO target_hosts (target_id, host, port, sign_in, position, checked_at, resolved)
+VALUES (@target_id, @host, @port, @sign_in, @position, sqlc.arg(now)::timestamptz, @resolved)
 ON CONFLICT (target_id, host, port) DO UPDATE
-SET position = excluded.position, checked_at = excluded.checked_at, resolved = excluded.resolved;
+SET sign_in = excluded.sign_in, position = excluded.position, checked_at = excluded.checked_at, resolved = excluded.resolved;
 
 -- name: DeleteTargetHost :exec
 DELETE FROM target_hosts WHERE target_id = @target_id AND host = @host AND port = @port;
@@ -121,9 +121,10 @@ ORDER BY target_id, host, port, address;
 -- projects are left out: nothing can be decided about them.
 -- Of one target, or of all of them when target_id is null.
 -- name: ListPrivateAddresses :many
-SELECT sqlc.embed(a), t.name AS target_name, p.id AS project_id, p.name AS project_name,
+SELECT sqlc.embed(a), h.sign_in, t.name AS target_name, p.id AS project_id, p.name AS project_name,
        r.username AS requested_by_username, d.username AS decided_by_username
 FROM target_addresses a
+JOIN target_hosts h ON h.target_id = a.target_id AND h.host = a.host AND h.port = a.port
 JOIN targets t ON t.id = a.target_id
 JOIN projects p ON p.id = t.project_id
 JOIN users r ON r.id = a.requested_by
@@ -143,31 +144,38 @@ WHERE a.status IN ('pending', 'approved')
   AND (sqlc.narg(target_id)::uuid IS NULL OR a.target_id = sqlc.narg(target_id)::uuid);
 
 -- name: GetPrivateAddress :one
-SELECT sqlc.embed(a), t.name AS target_name, p.id AS project_id, p.name AS project_name,
+SELECT sqlc.embed(a), h.sign_in, t.name AS target_name, p.id AS project_id, p.name AS project_name,
        r.username AS requested_by_username, d.username AS decided_by_username
 FROM target_addresses a
+JOIN target_hosts h ON h.target_id = a.target_id AND h.host = a.host AND h.port = a.port
 JOIN targets t ON t.id = a.target_id
 JOIN projects p ON p.id = t.project_id
 JOIN users r ON r.id = a.requested_by
 LEFT JOIN users d ON d.id = a.decided_by
 WHERE a.id = @id;
 
+-- The decision is about what the host is for now.
 -- name: DecidePrivateAddress :exec
-UPDATE target_addresses
-SET status = @status, reason = @reason, decided_by = @decided_by, decided_at = sqlc.arg(now)::timestamptz
-WHERE id = @id;
+UPDATE target_addresses a
+SET status = @status, reason = @reason, decided_by = @decided_by, decided_at = sqlc.arg(now)::timestamptz, sign_in_only = h.sign_in
+FROM target_hosts h
+WHERE a.id = @id AND h.target_id = a.target_id AND h.host = a.host AND h.port = a.port;
 
 -- Whether a scan of the target is queued or running. Runs under the project
 -- lock, which launching a scan also takes.
 -- name: TargetInUse :one
 SELECT EXISTS (SELECT 1 FROM scans WHERE target_id = sqlc.arg(target_id)::uuid AND status IN ('queued', 'running'))::bool;
 
--- Cancels those scans, in the order that locks them like the rest.
+-- Cancels those scans, in the order that locks them like the rest. With
+-- only_host, those that attack it: a scan keeps the scope it started with, so
+-- a host that is now only for signing in may still be in it.
 -- name: CancelTargetScans :many
 UPDATE scans SET status = 'cancelled', cancelled_by = @cancelled_by, finished_at = sqlc.arg(now)::timestamptz
 WHERE id IN (
     SELECT s.id FROM scans s
     WHERE s.target_id = sqlc.arg(target_id)::uuid AND s.status IN ('queued', 'running')
+      AND (sqlc.narg(only_host)::text IS NULL OR s.target->'scope'->'hosts' @>
+           jsonb_build_array(jsonb_build_object('host', sqlc.narg(only_host)::text, 'port', sqlc.narg(only_port)::int)))
     ORDER BY s.number
     FOR UPDATE)
 RETURNING id, number;

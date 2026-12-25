@@ -30,6 +30,7 @@ import {
   Fact,
   Person,
   ScopeView,
+  SignInHosts,
   TargetActions,
 } from "../features/targets/parts.tsx";
 import {
@@ -104,6 +105,16 @@ export function TargetPage() {
           <Card title="Scope">
             <ScopeView scope={scopeOf(t)} limits={t} />
           </Card>
+          <SignInHosts
+            hosts={t.sign_in_hosts}
+            action={
+              editable && (
+                <Link to={`${base}/${t.id}/edit`} aria-label="Edit sign-in hosts">
+                  Edit
+                </Link>
+              )
+            }
+          />
           <RecentScans projectId={project.id} projectName={project.name} targetId={t.id} />
         </div>
         <AuthorisationCard
@@ -272,7 +283,9 @@ function Record({ record: r }: { record: Authorisation }) {
         {r.reference ? <span className={s.code}>{r.reference}</span> : "None"}
       </Fact>
       <Fact label="Scope recorded">
-        <span title={r.scope.hosts.map(hostText).join("\n")}>{scopeSummary(r.scope)}</span>
+        <span title={[...r.scope.hosts, ...r.scope.sign_in_hosts].map(hostText).join("\n")}>
+          {scopeSummary(r.scope)}
+        </span>
       </Fact>
     </div>
   );

@@ -17,7 +17,7 @@ import {
   type PrivateAddress,
   type Target,
 } from "./format.ts";
-import { Card, ChangeItem, Fact, HostName, ScopeView } from "./parts.tsx";
+import { Card, ChangeItem, Fact, HostName, ScopeView, SignInHosts } from "./parts.tsx";
 import type { ScopeChange } from "./scope.ts";
 import s from "./targets.module.css";
 
@@ -174,6 +174,7 @@ export function AuthoriseDialog({
         <Card title="Scope being authorised">
           <ScopeView scope={scopeOf(target)} limits={target} />
         </Card>
+        <SignInHosts hosts={target.sign_in_hosts} />
         <label className={s.check}>
           <input
             type="checkbox"
@@ -353,6 +354,7 @@ export function ApproveDialog({
             </Fact>
             <Fact label="Host">
               <HostName of={a} />
+              {a.sign_in && " · sign-in only"}
             </Fact>
           </Fragment>
         ))}
@@ -464,8 +466,8 @@ export function DecisionDialog({
         460,
         <p className={p.dialogText}>
           From now on scans cannot reach {a.this_computer ? addressName(a) : "this address"}. The
-          queued and running scans of target {target} are cancelled. It shows “Revoked”, and a
-          Manager can ask for it again.
+          queued and running scans of target {target} {a.sign_in && "that use it "}are cancelled. It
+          shows “Revoked”, and a Manager can ask for it again.
         </p>,
         { confirm: "Revoke", icon: "ban", danger: true },
         () => api.POST("/api/v1/private-addresses/{addressId}/revoke", { params }),

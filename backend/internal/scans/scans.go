@@ -389,9 +389,10 @@ func useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams
 	if err := t.Scannable(); err != nil {
 		return nil, err
 	}
-	auth := t.Authorisation
+	auth, sc := t.Authorisation, t.Scope
+	sc.SignIn = nil // a black box scan does not sign in
 	scan.Target, err = json.Marshal(TargetCopy{
-		Name: t.Name, StartURL: t.StartURL, Scope: t.Scope, MaxRequestsPerSec: t.MaxRequestsPerSec, AcceptInvalidCerts: t.AcceptInvalidCerts,
+		Name: t.Name, StartURL: t.StartURL, Scope: sc, MaxRequestsPerSec: t.MaxRequestsPerSec, AcceptInvalidCerts: t.AcceptInvalidCerts,
 		Authorisation: Authorisation{
 			ID: auth.ID, Reference: auth.Reference, RecordedBy: User(auth.RecordedBy), RecordedAt: auth.RecordedAt,
 		},

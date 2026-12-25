@@ -164,7 +164,7 @@ func load(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, id *uuid.UU
 	}
 	for _, h := range hosts {
 		t := byID[h.TargetID]
-		t.Scope.Hosts = append(t.Scope.Hosts, scope.Host{Name: h.Host, Port: int(h.Port)})
+		host := scope.Host{Name: h.Host, Port: int(h.Port)}
 		c := HostCheck{Status: HostPublic}
 		switch {
 		case h.CheckedAt == nil:
@@ -172,7 +172,11 @@ func load(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, id *uuid.UU
 		case !h.Resolved:
 			c.Status = HostUnresolved
 		}
-		t.Checks = append(t.Checks, c)
+		if h.SignIn {
+			t.Scope.SignIn, t.SignInChecks = append(t.Scope.SignIn, host), append(t.SignInChecks, c)
+		} else {
+			t.Scope.Hosts, t.Checks = append(t.Scope.Hosts, host), append(t.Checks, c)
+		}
 	}
 	addrs, err := q.ListCurrentTargetAddresses(ctx, ids)
 	if err != nil {
@@ -180,7 +184,13 @@ func load(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, id *uuid.UU
 	}
 	for _, a := range addrs {
 		t := byID[a.TargetID]
-		c := &t.Checks[slices.Index(t.Scope.Hosts, scope.Host{Name: a.Host, Port: int(a.Port)})]
+		host := scope.Host{Name: a.Host, Port: int(a.Port)}
+		var c *HostCheck
+		if i := slices.Index(t.Scope.Hosts, host); i >= 0 {
+			c = &t.Checks[i]
+		} else {
+			c = &t.SignInChecks[slices.Index(t.Scope.SignIn, host)]
+		}
 		if c.Status == HostUnresolved {
 			continue // what it had before
 		}
@@ -245,7 +255,7 @@ func (s *Service) check(ctx context.Context, p auth.Principal, projectID uuid.UU
 	if err != nil {
 		return Input{}, nil, err
 	}
-	found, err := s.lookUp(ctx, in.Scope.Hosts)
+	found, err := s.lookUp(ctx, in.Scope)
 	return in, found, err
 }
 
@@ -298,6 +308,7 @@ func (in Input) changed(next Input) []string {
 		{"name", in.Name == next.Name},
 		{"start_url", in.StartURL == next.StartURL},
 		{"hosts", slices.Equal(in.Scope.Hosts, next.Scope.Hosts)},
+		{"sign_in_hosts", slices.Equal(in.Scope.SignIn, next.Scope.SignIn)},
 		{"allowed_paths", slices.Equal(in.Scope.Allowed, next.Scope.Allowed)},
 		{"excluded_paths", slices.Equal(in.Scope.Excluded, next.Scope.Excluded)},
 		{"max_requests_per_second", in.MaxRequestsPerSec == next.MaxRequestsPerSec},
@@ -352,10 +363,16 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, id uu
 		}); err != nil {
 			return err
 		}
+		// An allowed host that is now only for signing in keeps its approval,
+		// which covered more. The other way round it does not: an admin said
+		// yes to signing in, not to testing it.
+		gone := slices.DeleteFunc(slices.Clone(cur.Scope.SignIn), func(h scope.Host) bool { return slices.Contains(in.Scope.SignIn, h) })
 		for _, h := range cur.Scope.Hosts {
-			if slices.Contains(in.Scope.Hosts, h) {
-				continue
+			if !slices.Contains(in.Scope.Hosts, h) && !slices.Contains(in.Scope.SignIn, h) {
+				gone = append(gone, h)
 			}
+		}
+		for _, h := range gone {
 			if err := q.DeleteTargetHost(ctx, sqlc.DeleteTargetHostParams{TargetID: id, Host: h.Name, Port: int32(h.Port)}); err != nil { //nolint:gosec // G115: a stored port
 				return err
 			}

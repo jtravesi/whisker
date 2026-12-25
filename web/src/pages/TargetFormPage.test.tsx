@@ -63,9 +63,20 @@ describe("New target", () => {
     await user.click(screen.getByRole("button", { name: "Add excluded path" }));
     await user.type(screen.getByLabelText("Excluded path"), "/logout");
     await user.click(screen.getByRole("button", { name: "Add allowed path" }));
+    await user.click(screen.getByRole("button", { name: "Add sign-in host" }));
+    await user.click(screen.getByRole("button", { name: "Add sign-in host" }));
+    await user.type(
+      screen.getAllByLabelText("Sign-in host")[1] as HTMLElement,
+      "Login.example.com",
+    );
+    const port = screen.getAllByLabelText("Port").at(-1) as HTMLElement;
+    await user.clear(port);
+    await user.type(port, "8443");
     // The preview follows the form.
     expect(screen.getByText("api.example.com:443")).toBeTruthy();
     expect(screen.getByText("Whole host, every path")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Sign-in hosts · sign-in only" })).toBeTruthy();
+    expect(screen.getByText("login.example.com:8443")).toBeTruthy();
     await user.click(save());
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/projects/acme-webshop/targets/${TARGET_ID}`),
@@ -78,6 +89,7 @@ describe("New target", () => {
           { host: "shop.example.com", port: 443 },
           { host: "api.example.com", port: 443 },
         ],
+        sign_in_hosts: [{ host: "login.example.com", port: 8443 }],
         allowed_paths: [],
         excluded_paths: ["/logout"],
         max_requests_per_second: 10,
@@ -121,6 +133,31 @@ describe("New target", () => {
     await user.type(screen.getByLabelText("Name"), "x");
     await user.type(screen.getByLabelText("Start URL"), "a");
     expect(screen.getByText("Fix 3 fields before saving.")).toBeTruthy();
+  });
+
+  it("puts the errors of the sign-in hosts next to them", async () => {
+    const { user } = setup("new", {
+      [`POST ${base}`]: () =>
+        invalid("invalid_target", [
+          { field: "sign_in_hosts", index: 0, reason: "duplicate" },
+          { field: "sign_in_hosts", index: 1, reason: "address_not_allowed" },
+        ]),
+    });
+    await user.type(await screen.findByLabelText("Start URL"), "https://a.example/");
+    const add = screen.getByRole<HTMLButtonElement>("button", { name: "Add sign-in host" });
+    // An empty row first: the errors skip it.
+    for (let i = 0; i < 10; i++) await user.click(add);
+    expect(add.disabled).toBe(true);
+    const inputs = screen.getAllByLabelText("Sign-in host");
+    await user.type(inputs[1] as HTMLElement, "a.example");
+    await user.type(inputs[2] as HTMLElement, "169.254.169.254");
+    await user.click(save());
+    const wrong = async (text: string) =>
+      (await screen.findByText(text)).closest("div")?.querySelector("[aria-invalid=true]");
+    expect(await wrong("a.example:443 is already a host of this target.")).toBe(inputs[1]);
+    expect(await wrong("169.254.169.254:443 can never be used.")).toBe(inputs[2]);
+    await user.click(screen.getByRole("button", { name: "Remove sign-in host a.example" }));
+    expect(screen.getByText("Fix 1 field before saving.")).toBeTruthy();
   });
 
   it("asks for a valid URL once, without a host yet", async () => {
@@ -199,6 +236,21 @@ describe("Edit target", () => {
       { version: 1, end_authorisation: false },
       { version: 1, end_authorisation: true },
     ]);
+  });
+
+  it("warns that a sign-in host ends the authorisation, unless it was allowed already", async () => {
+    const { user } = setup(edit, {}, authorised);
+    await user.click(await screen.findByRole("button", { name: "Add sign-in host" }));
+    const input = screen.getByLabelText("Sign-in host");
+    await user.type(input, "login.example.com");
+    expect(screen.getByText("New sign-in host")).toBeTruthy();
+    expect(screen.queryByText("New host · widens the scope")).toBeNull();
+    expect(screen.getByText("Adding a sign-in host ends the authorisation.")).toBeTruthy();
+    expect(screen.getByText(/\(added sign-in host login.example.com:443\)/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Remove host api.staging.example.com" }));
+    await user.clear(input);
+    await user.type(input, "api.staging.example.com");
+    expect(screen.queryByText(/ends the authorisation|widens the scope/)).toBeNull();
   });
 
   it("keeps every host when the start URL moves to another one of them", async () => {

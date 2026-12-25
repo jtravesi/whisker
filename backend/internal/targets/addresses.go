@@ -49,7 +49,8 @@ func (s *Service) mayManage(ctx context.Context, p auth.Principal, projectID uui
 
 // lookUp finds the addresses of the hosts. A host with one that nobody can
 // approve makes the target invalid.
-func (s *Service) lookUp(ctx context.Context, hosts []scope.Host) (map[string]lookup, error) {
+func (s *Service) lookUp(ctx context.Context, sc scope.Scope) (map[string]lookup, error) {
+	hosts := slices.Concat(sc.Hosts, sc.SignIn)
 	names := make([]string, 0, len(hosts))
 	seen := make(map[string]bool, len(hosts))
 	for _, h := range hosts {
@@ -85,13 +86,17 @@ func (s *Service) lookUp(ctx context.Context, hosts []scope.Host) (map[string]lo
 	}
 	var bad InvalidError
 	for i, h := range hosts {
+		f := FieldHosts
+		if i >= len(sc.Hosts) {
+			f, i = FieldSignIn, i-len(sc.Hosts)
+		}
 		switch {
 		case scope.ThisComputer(h.Name):
 			if slices.Contains(ans.Ports, uint16(h.Port)) { //nolint:gosec // G115: bounded by normalise
-				bad.addAt(FieldHosts, i, ReasonWhisker)
+				bad.addAt(f, i, ReasonWhisker)
 			}
 		case never[h.Name]:
-			bad.addAt(FieldHosts, i, ReasonAddress)
+			bad.addAt(f, i, ReasonAddress)
 		}
 	}
 	if len(bad.Fields) > 0 {
@@ -107,10 +112,10 @@ func addressEvent(p auth.Principal, a projects.Access, action audit.Action, meta
 // putHosts stores the hosts of a target with what was found about them, and
 // asks for the private addresses nobody has asked for yet.
 func putHosts(ctx context.Context, q *sqlc.Queries, p auth.Principal, a projects.Access, id uuid.UUID, in Input, found map[string]lookup, now time.Time, meta auth.RequestMeta) error {
-	for i, h := range in.Scope.Hosts {
+	for i, h := range slices.Concat(in.Scope.Hosts, in.Scope.SignIn) {
 		l, port := found[h.Name], int32(h.Port) //nolint:gosec // G115: bounded by normalise
 		if err := q.PutTargetHost(ctx, sqlc.PutTargetHostParams{
-			TargetID: id, Host: h.Name, Port: port, Position: int32(i), Now: now, Resolved: l.resolved, //nolint:gosec // G115: bounded by normalise
+			TargetID: id, Host: h.Name, Port: port, SignIn: i >= len(in.Scope.Hosts), Position: int32(i), Now: now, Resolved: l.resolved, //nolint:gosec // G115: bounded by normalise
 		}); err != nil {
 			return err
 		}
@@ -178,6 +183,8 @@ type PrivateAddress struct {
 	TargetID    uuid.UUID
 	TargetName  string
 	Host        scope.Host
+	// SignIn: scans use the host only to sign in.
+	SignIn      bool
 	Address     netip.Addr
 	Status      Approval
 	RequestedBy User
@@ -202,7 +209,7 @@ func privateAddress(r sqlc.GetPrivateAddressRow) PrivateAddress {
 	a := r.TargetAddress
 	out := PrivateAddress{
 		ID: a.ID, ProjectID: r.ProjectID, ProjectName: r.ProjectName, TargetID: a.TargetID, TargetName: r.TargetName,
-		Host: scope.Host{Name: a.Host, Port: int(a.Port)}, Address: a.Address, Status: Approval(a.Status),
+		Host: scope.Host{Name: a.Host, Port: int(a.Port)}, SignIn: r.SignIn, Address: a.Address, Status: Approval(a.Status),
 		RequestedBy: User{ID: a.RequestedBy, Username: r.RequestedByUsername}, RequestedAt: a.RequestedAt,
 		DecidedAt: a.DecidedAt, Reason: a.Reason,
 	}
@@ -255,7 +262,7 @@ func (s *Service) Refuse(ctx context.Context, p auth.Principal, id uuid.UUID, re
 }
 
 // Revoke takes back an approval, in archived projects too, and cancels the
-// scans of the target.
+// scans of the target that use the host.
 func (s *Service) Revoke(ctx context.Context, p auth.Principal, id uuid.UUID, meta auth.RequestMeta) (PrivateAddress, error) {
 	return s.decide(ctx, p, id, ApprovalApproved, ApprovalRevoked, "", audit.ActionPrivateAddressRevoked, meta)
 }
@@ -306,7 +313,13 @@ func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, fr
 			return err
 		}
 		if to == ApprovalRevoked {
-			if err := cancelScans(ctx, q, p, a, cur.TargetID, now, meta); err != nil {
+			// Black box scans do not use a sign-in host, except those that
+			// started when it was an allowed one.
+			var only *scope.Host
+			if cur.SignIn {
+				only = &cur.Host
+			}
+			if err := cancelScans(ctx, q, p, a, cur.TargetID, only, now, meta); err != nil {
 				return err
 			}
 		}
@@ -319,10 +332,15 @@ func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, fr
 	return out, nil
 }
 
-// cancelScans cancels the queued and running scans of a target. The worker
-// notices, and ends their access.
-func cancelScans(ctx context.Context, q *sqlc.Queries, p auth.Principal, a projects.Access, target uuid.UUID, now time.Time, meta auth.RequestMeta) error {
-	rows, err := q.CancelTargetScans(ctx, sqlc.CancelTargetScansParams{TargetID: target, CancelledBy: &p.UserID, Now: now})
+// cancelScans cancels the queued and running scans of a target, or only those
+// that attack one host. The worker notices, and ends their access.
+func cancelScans(ctx context.Context, q *sqlc.Queries, p auth.Principal, a projects.Access, target uuid.UUID, only *scope.Host, now time.Time, meta auth.RequestMeta) error {
+	params := sqlc.CancelTargetScansParams{TargetID: target, CancelledBy: &p.UserID, Now: now}
+	if only != nil {
+		port := int32(only.Port) //nolint:gosec // G115: a stored port
+		params.OnlyHost, params.OnlyPort = &only.Name, &port
+	}
+	rows, err := q.CancelTargetScans(ctx, params)
 	if err != nil {
 		return err
 	}

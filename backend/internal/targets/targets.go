@@ -8,6 +8,7 @@ package targets
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -65,6 +66,7 @@ const (
 	FieldName      Field = "name"
 	FieldStartURL  Field = "start_url"
 	FieldHosts     Field = "hosts"
+	FieldSignIn    Field = "sign_in_hosts"
 	FieldAllowed   Field = "allowed_paths"
 	FieldExcluded  Field = "excluded_paths"
 	FieldSpeed     Field = "max_requests_per_second"
@@ -140,9 +142,16 @@ func (in Input) normalise() (Input, error) {
 		bad.add(FieldSpeed, ReasonOutOfRange)
 	}
 
-	out.Scope.Hosts = list(&bad, FieldHosts, in.Scope.Hosts, scope.MaxHosts, func(h scope.Host) (scope.Host, error) {
-		return scope.ParseHost(h.Name, h.Port)
-	})
+	parse := func(h scope.Host) (scope.Host, error) { return scope.ParseHost(h.Name, h.Port) }
+	out.Scope.Hosts = list(&bad, FieldHosts, in.Scope.Hosts, scope.MaxHosts, parse)
+	out.Scope.SignIn = list(&bad, FieldSignIn, in.Scope.SignIn, scope.MaxSignInHosts, parse)
+	if len(in.Scope.SignIn) <= scope.MaxSignInHosts {
+		for i, h := range in.Scope.SignIn {
+			if p, err := parse(h); err == nil && slices.Contains(out.Scope.Hosts, p) {
+				bad.addAt(FieldSignIn, i, ReasonDuplicate)
+			}
+		}
+	}
 	if len(in.Scope.Hosts) == 0 {
 		bad.add(FieldHosts, ReasonOutOfRange)
 	}
@@ -205,8 +214,10 @@ type Target struct {
 	CreatedBy User
 	CreatedAt time.Time
 	UpdatedAt time.Time
-	// Checks has what is known about each host of the scope, in its order.
-	Checks []HostCheck
+	// Checks has what is known about each host of the scope, in its order,
+	// and SignInChecks about each sign-in host.
+	Checks       []HostCheck
+	SignInChecks []HostCheck
 	// Authorisation is the newest record, valid or not; nil when testing
 	// the target was never authorised.
 	Authorisation *Authorisation
@@ -274,8 +285,9 @@ type HostCheck struct {
 // Authorised reports whether the current scope is authorised.
 func (t Target) Authorised() bool { return t.Authorisation != nil && t.Authorisation.End == nil }
 
-// Scannable says why a scan of the target cannot be launched, or nil. A host
-// that did not resolve is not a reason: it is looked up again then.
+// Scannable says why a black box scan of the target cannot be launched, or
+// nil. A host that did not resolve is not a reason: it is looked up again
+// then. Neither is a sign-in host, which these scans do not use.
 func (t Target) Scannable() error {
 	if !t.Authorised() {
 		return ErrNotAuthorised
