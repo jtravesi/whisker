@@ -7,6 +7,7 @@
 //	api healthcheck  probe the local /api/v1/health endpoint (container healthcheck)
 //	api users ...    manage accounts from the command line (see `api users help`)
 //	api secrets generate-key  print a new SECRETS_ENCRYPTION_KEY (needs no configuration)
+//	api open-certificate  read an uploaded certificate (only for the api itself)
 package main
 
 import (
@@ -36,12 +37,17 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scans"
 	"github.com/jtravesi/whisker/backend/internal/secrets"
+	"github.com/jtravesi/whisker/backend/internal/signin"
 	"github.com/jtravesi/whisker/backend/internal/targets"
+	"github.com/jtravesi/whisker/backend/internal/testusers"
 	"github.com/jtravesi/whisker/backend/internal/triage"
 	"github.com/jtravesi/whisker/backend/internal/trivy"
 	"github.com/jtravesi/whisker/backend/internal/uploads"
 	"github.com/jtravesi/whisker/backend/internal/zap"
 )
+
+// openCertificateCommand is the process where certificates are opened.
+const openCertificateCommand = "open-certificate"
 
 func main() {
 	cmd := "serve"
@@ -50,7 +56,7 @@ func main() {
 	}
 
 	switch cmd {
-	case "serve", "migrate", "healthcheck", "users", "secrets":
+	case "serve", "migrate", "healthcheck", "users", "secrets", openCertificateCommand:
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, migrate, healthcheck, users or secrets)\n", cmd)
 		os.Exit(2)
@@ -69,6 +75,16 @@ func main() {
 		// Needs no database settings: it only calls the local endpoint.
 		if err := healthcheck(os.Getenv("HTTP_ADDR")); err != nil {
 			fmt.Fprintln(os.Stderr, "healthcheck failed:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if cmd == openCertificateCommand {
+		// The api runs it for an uploaded file (signin.Opener), without any
+		// setting: it must not reach them.
+		if err := signin.ServeOpen(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
@@ -134,7 +150,16 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		OnTargets: []string{zap.Name},
 	})
 	findingSvc := findings.NewService(pool)
-	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc, uploadSvc, scanSvc, findingSvc, triage.NewService(pool), targets.NewService(pool, gateway.NewClient(gateway.Socket))), authSvc,
+	box, err := newBox(cfg)
+	if err != nil {
+		return err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find this program: %w", err)
+	}
+	testUserSvc := testusers.NewService(pool, box, signin.NewOpener(self, openCertificateCommand))
+	handler, err := httpapi.NewRouter(logger, httpapi.NewServer(authSvc, audit.NewReader(sqlc.New(pool)), projectSvc, uploadSvc, scanSvc, findingSvc, triage.NewService(pool), targets.NewService(pool, gateway.NewClient(gateway.Socket)), testUserSvc), authSvc,
 		httpapi.RouterConfig{TrustedProxies: cfg.TrustedProxies, Projects: projectSvc, MaxUploadBytes: cfg.Uploads.MaxArchiveBytes})
 	if err != nil {
 		return err
@@ -179,13 +204,22 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 // container's 256 MiB limit.
 const maxConcurrentHashes = 4
 
-func newAuthService(pool *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (*auth.Service, error) {
+// newBox returns what encrypts the values stored at rest (SEC-40).
+func newBox(cfg config.Config) (*secrets.Box, error) {
 	if err := cfg.RequireSecretsKey(); err != nil {
 		return nil, err
 	}
 	box, err := secrets.New(cfg.SecretsKey)
 	if err != nil {
 		return nil, fmt.Errorf("secrets: %w", err)
+	}
+	return box, nil
+}
+
+func newAuthService(pool *pgxpool.Pool, cfg config.Config, logger *slog.Logger) (*auth.Service, error) {
+	box, err := newBox(cfg)
+	if err != nil {
+		return nil, err
 	}
 	hasher, err := auth.NewHasher(maxConcurrentHashes)
 	if err != nil {

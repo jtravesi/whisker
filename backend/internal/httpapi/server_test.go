@@ -45,7 +45,7 @@ func assertSecurityHeaders(t *testing.T, rec *httptest.ResponseRecorder) {
 }
 
 func TestGetHealth(t *testing.T) {
-	h, _ := newTestRouter(t, NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil))
+	h, _ := newTestRouter(t, NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil, nil))
 	rec := do(h, http.MethodGet, "/api/v1/health", nil)
 
 	if rec.Code != http.StatusOK {
@@ -65,7 +65,7 @@ func TestGetHealth(t *testing.T) {
 }
 
 func TestUnknownRouteAndMethod(t *testing.T) {
-	h, _ := newTestRouter(t, NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil))
+	h, _ := newTestRouter(t, NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil, nil))
 	cases := []struct {
 		method, path string
 		status       int
@@ -99,7 +99,7 @@ type detailError struct{ s string }
 func (e *detailError) Error() string { return e.s }
 
 func TestHandlerErrorIsGeneric(t *testing.T) {
-	h, logs := newTestRouter(t, failingServer{NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil)})
+	h, logs := newTestRouter(t, failingServer{NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil, nil)})
 	rec := do(h, http.MethodGet, "/api/v1/health", nil)
 
 	if rec.Code != http.StatusInternalServerError {
@@ -123,7 +123,7 @@ func (panickingServer) GetHealth(context.Context, GetHealthRequestObject) (GetHe
 }
 
 func TestPanicIsRecovered(t *testing.T) {
-	h, logs := newTestRouter(t, panickingServer{NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil)})
+	h, logs := newTestRouter(t, panickingServer{NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil, nil)})
 	rec := do(h, http.MethodGet, "/api/v1/health", nil)
 
 	if rec.Code != http.StatusInternalServerError {
@@ -138,7 +138,7 @@ func TestPanicIsRecovered(t *testing.T) {
 }
 
 func TestBodyLimit(t *testing.T) {
-	h, _ := newTestRouter(t, NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil))
+	h, _ := newTestRouter(t, NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil, nil))
 	big := strings.NewReader(strings.Repeat("a", maxRequestBody+1))
 	rec := do(h, http.MethodGet, "/api/v1/health", big)
 	if rec.Code != http.StatusRequestEntityTooLarge {
@@ -147,7 +147,7 @@ func TestBodyLimit(t *testing.T) {
 }
 
 func TestAccessLogOmitsQueryString(t *testing.T) {
-	h, logs := newTestRouter(t, NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil))
+	h, logs := newTestRouter(t, NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil, nil))
 	do(h, http.MethodGet, "/api/v1/health?token=abc123", nil)
 	if strings.Contains(logs.String(), "abc123") {
 		t.Errorf("access log contains the query string: %s", logs.String())
@@ -158,7 +158,7 @@ func TestAccessLogOmitsQueryString(t *testing.T) {
 }
 
 func TestRequestIDIsServerGenerated(t *testing.T) {
-	h, logs := newTestRouter(t, NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil))
+	h, logs := newTestRouter(t, NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil, nil))
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/health", nil)
 	req.Header.Set("X-Request-Id", "forged-id")
@@ -209,7 +209,7 @@ func (partialThenPanic) VisitGetHealthResponse(w http.ResponseWriter) error {
 }
 
 func TestPanicAfterResponseStartedDoesNotAppendError(t *testing.T) {
-	h, logs := newTestRouter(t, partialPanicServer{NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil)})
+	h, logs := newTestRouter(t, partialPanicServer{NewServer(&fakeAuth{}, nil, &fakeProjects{}, nil, nil, nil, nil, nil, nil)})
 	rec := do(h, http.MethodGet, "/api/v1/health", nil)
 
 	if rec.Code != http.StatusOK {

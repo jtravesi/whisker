@@ -418,8 +418,9 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - A target has up to two test users. Each has a name of 1–64 characters, unique in the target ignoring case, one sign-in method with its settings, and its credentials.
 - Managers and admins add, edit and delete them. Analysts and Viewers see their name, method and last login test; only Managers and admins see the rest of the settings. In an archived project they are read-only.
 - The screen asks for accounts made for testing, never those of a real person.
-- Credentials are write-only (SEC-40, SEC-41): passwords, TOTP seeds, client secrets, the values of headers, cookies and extra fields, private keys of certificates with their passwords, and recorded scripts. They are stored encrypted, and nobody can read them again: the screen only says that they are set. Replacing one means typing it again.
-- Changing the method, an address or host that receives the credentials, or the steps asks for the credentials again, so that saved ones cannot be sent somewhere new.
+- Credentials are write-only (SEC-40, SEC-41): passwords, TOTP seeds, client secrets, the values of headers and cookies, those that the steps of a login page type, private keys of certificates, and recorded scripts. They are stored encrypted, and nobody can read them again: the screen only says which ones are set, by whom and when. Replacing one means typing it again.
+- Any value written in the body of a login request, besides the marks, is not a credential: Managers and admins can read it. The mark of the password is required, so that nobody writes the password there.
+- Changing the method, an address or host that receives the credentials, the steps, the body or a recorded script asks for the credentials again, so that saved ones cannot be sent somewhere new. Removing one of the hosts that receive a certificate or a token does not. With HTTP authentication, and with a token or cookie, they are also asked for again when the target's start URL is no longer HTTPS.
 - A test user that a queued or running scan uses cannot be edited or deleted. Deleting it deletes its credentials at once; its scans keep its name.
 
 **Sign-in methods**
@@ -437,11 +438,12 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - In **Login page**, when the fields are not found, the person can set up to 20 steps: click, type the user name, the password, the code or another value, press Enter, or wait. Each one finds its element with a CSS selector or an XPath.
 - **TOTP**: the Login page, Login request and Recorded script methods can have a seed, as text or as an `otpauth://` address. SHA-1, SHA-256 and SHA-512, 6 or 8 digits, and periods of 30 or 60 seconds. A code is never used twice: whisker waits for the next one.
 - **Client certificate**: any method can also have one, for applications that ask for it besides the login.
-  - It is a PKCS#12 file (`.p12`, `.pfx`) or a PEM file with the certificate and its private key, up to 100 KB, with its password if it has one. A file that cannot be opened, or that has no private key, is refused with the reason.
+  - It is a PKCS#12 file (`.p12`, `.pfx`), with its password if it has one, or a PEM file with the certificate and its private key, up to 100 KB. A file that cannot be opened, or that has no private key, is refused with the reason. So is a PEM file whose key has a password: a `.p12` is the way then.
+  - The password only opens the file and is not stored. Files are opened in a process apart, with 5 seconds at most (SEC-15).
   - The person chooses which allowed hosts and sign-in hosts receive it: by default, only the start URL's host.
   - The gateway presents it, never ZAP: the key does not reach ZAP's container.
   - The screen shows who it was issued to, who issued it and when it expires. It warns 30 days before that. With an expired one, neither a login test nor a scan can start.
-- A **recorded script** can only drive the browser. One with any other kind of statement, such as running another script or writing a file, is refused with the name of the statement.
+- A **recorded script** can only drive the browser. One with any other kind of statement, such as running another script or writing a file, is refused with the name of the statement. It is stored without its comments and without what whisker does not know, such as settings of the browser. The pages it opens are in the scope or on a sign-in host.
 - A login page, login request or token URL is in the target's scope or on one of its sign-in hosts.
 
 **Sign-in hosts**
@@ -499,7 +501,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - Known limit, documented for users: other secrets that the application itself returns, such as another person's token, are not recognised and can be read in the finding.
 
 **Credentials (SEC-40, SEC-41, SEC-44)**
-- They are decrypted only by the worker, when a scan or a login test starts. Certificates go to the gateway and the rest to ZAP, only for that job, and never in the settings, command line, labels or logs of a container. Errors never contain them.
+- They are used only by the worker, when a scan or a login test starts: the api encrypts them, and then only checks that the key still opens them. Certificates go to the gateway and the rest to ZAP, only for that job, and never in the settings, command line, labels or logs of a container. Errors never contain them.
 - Without `SECRETS_ENCRYPTION_KEY` no test user can be saved. If the key changes, they have to be typed again, and whisker says so.
 
 **Screens**

@@ -6,6 +6,7 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ### Added
 - **Sign-in hosts** of a target, for applications whose login is on another host, such as a company's single sign-on. They are part of the scope that a Manager authorises, and whisker never crawls or attacks them. Nothing uses them yet: scans that sign in come later in 0.4.
+- **Test users** of a target, for now only through the API: up to two accounts made for testing, with seven ways to sign in (login page, login request, OAuth 2.0, HTTP authentication, token or cookie, client certificate and recorded script) and one-time codes. Their credentials are stored encrypted with `SECRETS_ENCRYPTION_KEY`, and nobody can read them again. If you change that key, they have to be typed again.
 
 ## [0.3.0] - 2026-12-25
 

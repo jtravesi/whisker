@@ -551,6 +551,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/targets/{targetId}/test-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        /** List the test users of a target */
+        get: operations["listTestUsers"];
+        put?: never;
+        /**
+         * Add a test user to a target of an active project
+         * @description Its body can have up to 2 MB, for a recorded script.
+         */
+        post: operations["addTestUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/targets/{targetId}/test-users/{testUserId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+                testUserId: components["parameters"]["TestUserId"];
+            };
+            cookie?: never;
+        };
+        /** Get a test user with its settings, and which credentials are set */
+        get: operations["getTestUser"];
+        /**
+         * Edit a test user
+         * @description A credential that is left out stays as it was. If the method, an address or host that receives it, or the steps change, it is refused with `required_again` until it is sent again. Its body can have up to 2 MB, for a recorded script.
+         */
+        put: operations["updateTestUser"];
+        post?: never;
+        /** Delete a test user with its credentials */
+        delete: operations["deleteTestUser"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/private-addresses": {
         parameters: {
             query?: never;
@@ -1469,6 +1519,238 @@ export interface components {
             widened?: components["schemas"]["TargetScopeChange"][];
         };
         /**
+         * @description `login_page` fills a page with a browser, `login_request` sends one request, `oauth2` asks a token URL, `http_auth` is Basic, Digest or NTLM, `token` sends headers or cookies that a person got by hand, `client_certificate` is the certificate alone, and `recorded_script` replays a login recorded with ZAP's browser extension.
+         * @enum {string}
+         */
+        SignInMethod: "login_page" | "login_request" | "oauth2" | "http_auth" | "token" | "client_certificate" | "recorded_script";
+        TestUserSummary: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            method: components["schemas"]["SignInMethod"];
+            /** @description False when they were encrypted with another key, and have to be typed again */
+            credentials_readable: boolean;
+        };
+        TestUserList: {
+            test_users: components["schemas"]["TestUserSummary"][];
+        };
+        TestUser: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            method: components["schemas"]["SignInMethod"];
+            settings: components["schemas"]["SignInSettings"];
+            /** @description Which ones are set. Their values are never returned */
+            credentials: components["schemas"]["TestUserCredential"][];
+            /** @description False when they were encrypted with another key, and have to be typed again */
+            credentials_readable: boolean;
+            /**
+             * Format: int32
+             * @description Grows with every edit
+             */
+            version: number;
+            /** @description User name */
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TestUserCredential: {
+            /** @enum {string} */
+            kind: "password" | "client_secret" | "totp_seed" | "step_values" | "script" | "certificate" | "header" | "cookie";
+            /** @description Of the header, in lower case, or of the cookie */
+            name?: string;
+            /** @description User name */
+            set_by: string;
+            /** Format: date-time */
+            set_at: string;
+        };
+        TestUserInput: {
+            /** @description 1 to 64 characters, unique in the target ignoring case */
+            name: string;
+            method: components["schemas"]["SignInMethod"];
+            settings: components["schemas"]["SignInSettings"];
+            credentials?: components["schemas"]["SignInCredentials"];
+        };
+        UpdateTestUserRequest: {
+            /**
+             * Format: int32
+             * @description The version the person saw; another one is refused with `test_user_changed`
+             */
+            version: number;
+            /** @description 1 to 64 characters, unique in the target ignoring case */
+            name: string;
+            method: components["schemas"]["SignInMethod"];
+            settings: components["schemas"]["SignInSettings"];
+            credentials?: components["schemas"]["SignInCredentials"];
+        };
+        /** @description How the test user signs in: the block of its method (`client_certificate` has only `certificate`) and the options. Managers can read all of it, so it must not have credentials. */
+        SignInSettings: {
+            username?: string;
+            login_page?: components["schemas"]["SignInPage"];
+            login_request?: components["schemas"]["SignInRequest"];
+            oauth2?: components["schemas"]["SignInOAuth"];
+            http_auth?: components["schemas"]["SignInHttpAuth"];
+            token?: components["schemas"]["SignInTokens"];
+            recorded_script?: components["schemas"]["SignInScript"];
+            totp?: components["schemas"]["SignInTotp"];
+            certificate?: components["schemas"]["SignInCertificate"];
+            check?: components["schemas"]["SignInCheck"];
+        };
+        SignInPage: {
+            /** @description In the scope or on a sign-in host. It can have a fragment */
+            url: string;
+            /** @description Up to 20. Without them, the browser finds the fields by itself */
+            steps?: components["schemas"]["SignInStep"][];
+        };
+        SignInStep: {
+            /**
+             * @description `value` types a value of its own, from `step_values`; `enter` presses Enter; `wait` waits some seconds. The others need a selector
+             * @enum {string}
+             */
+            action: "click" | "username" | "password" | "code" | "value" | "enter" | "wait";
+            /** @description CSS, or an XPath that starts with a slash */
+            selector?: string;
+            /** @description 1 to 60, for `wait` */
+            seconds?: number;
+        };
+        SignInRequest: {
+            /** @enum {string} */
+            http_method: "POST" | "PUT";
+            url: string;
+            /** @description A page to open before, for a cookie or a hidden field */
+            open_first?: string;
+            /** @enum {string} */
+            format: "form" | "json";
+            /** @description With the marks `{{username}}`, `{{password}}` and `{{code}}`. The password's one is required. Any other value in it can be read by Managers */
+            body: string;
+            /** @description When the answer has a token, instead of cookies */
+            token?: {
+                /** @description A JSON path such as `$.access_token`, or the name of a header */
+                location: string;
+                /** @description The header that sends it, such as `Authorization: Bearer {{token}}` */
+                header: string;
+            };
+        };
+        SignInOAuth: {
+            token_url: string;
+            /** @enum {string} */
+            grant: "client_credentials" | "password";
+            client_id: string;
+            /** @description Separated by spaces */
+            scopes?: string;
+            /**
+             * @description Whether the client's credentials go in the body or in an HTTP Basic header
+             * @enum {string}
+             */
+            client_auth: "body" | "basic";
+        };
+        SignInHttpAuth: {
+            /** @enum {string} */
+            scheme: "basic" | "digest" | "ntlm";
+            /** @description For NTLM */
+            domain?: string;
+            /** @description Who receives the credentials: the start URL's host when they were typed. Only in answers. Ignored in requests */
+            host?: components["schemas"]["TargetHost"];
+        };
+        SignInTokens: {
+            /** @description 1 to 10 headers or cookies. Their values go in `token_values`, in the same order */
+            items: {
+                /** @enum {string} */
+                kind: "header" | "cookie";
+                name: string;
+                /**
+                 * Format: date-time
+                 * @description Only in answers, when the token says it (a JWT). Ignored in requests
+                 */
+                expires_at?: string;
+            }[];
+            /** @description The allowed hosts that receive them */
+            hosts: components["schemas"]["TargetHost"][];
+        };
+        SignInScript: {
+            file_name?: string;
+            /** @description Only in answers. Ignored in requests */
+            statements?: number;
+            /** @description The credentials it asks for. Only in answers. Ignored in requests */
+            marks?: ("username" | "password" | "code")[];
+        };
+        /** @description For `login_page`, `login_request` and `recorded_script`. A seed that is an `otpauth://` address replaces these settings */
+        SignInTotp: {
+            /** @enum {string} */
+            algorithm: "SHA1" | "SHA256" | "SHA512";
+            /** @description 6 or 8 */
+            digits: number;
+            /** @description 30 or 60 seconds */
+            period: number;
+        };
+        SignInCertificate: {
+            /** @description The allowed hosts and sign-in hosts that receive it */
+            hosts: components["schemas"]["TargetHost"][];
+            /** @description Who it was issued to. Only in answers. Ignored in requests */
+            subject?: string;
+            /** @description Who issued it. Only in answers. Ignored in requests */
+            issuer?: string;
+            /**
+             * Format: date-time
+             * @description Only in answers. Ignored in requests
+             */
+            expires_at?: string;
+        };
+        /** @description How to know that it is signed in. Without it, whisker finds out by itself */
+        SignInCheck: {
+            /** @description In the scope */
+            url: string;
+            /** @description Exact, case sensitive, up to 200 characters */
+            text: string;
+            /**
+             * @description Whether the page has the text only when signed in, or only when signed out
+             * @enum {string}
+             */
+            shown: "signed_in" | "signed_out";
+        };
+        /** @description Write-only: they are stored encrypted and never returned. When editing, what is left out or empty stays as it was */
+        SignInCredentials: {
+            password?: string;
+            client_secret?: string;
+            /** @description Base32 text or an `otpauth://totp/` address */
+            totp_seed?: string;
+            /** @description One for each `value` step, in order. All of them, or none */
+            step_values?: string[];
+            /** @description One for each header or cookie, in order. An empty one keeps the saved value */
+            token_values?: string[];
+            /** @description A Zest script, up to 1 MB */
+            script?: string;
+            certificate?: {
+                /**
+                 * Format: byte
+                 * @description A `.p12`, `.pfx` or `.pem` file with its private key, up to 100 KB, in Base64
+                 */
+                file: string;
+                /** @description Of a `.p12` or `.pfx`. It is not stored */
+                password?: string;
+            };
+        };
+        TestUserFieldError: {
+            /** @enum {string} */
+            field: "name" | "method" | "username" | "password" | "login_url" | "steps" | "step_values" | "request_url" | "open_first" | "request_body" | "token_location" | "token_header" | "token_url" | "client_id" | "client_secret" | "scopes" | "domain" | "tokens" | "token_values" | "token_hosts" | "script" | "totp" | "totp_seed" | "certificate" | "certificate_password" | "certificate_hosts" | "check_url" | "check_text";
+            /** @description Position in the fields that are lists, or the statement of a script, from 0 */
+            index?: number;
+            /**
+             * @description `required_again`: the saved credential cannot be sent to the new address, or cannot be read. `code_missing`: there is a one-time code and nowhere to type it. `totp_missing`: a code is asked for and there is no seed. `statement_not_allowed`: the script does more than drive the browser
+             * @enum {string}
+             */
+            reason: "invalid" | "required" | "required_again" | "out_of_range" | "out_of_scope" | "duplicate" | "not_allowed" | "code_missing" | "totp_missing" | "statement_not_allowed" | "wrong_password" | "no_private_key" | "key_encrypted";
+            /** @description The type of the statement that is refused */
+            detail?: string;
+        };
+        TestUserError: {
+            error: string;
+            /** @description With `invalid_test_user`, everything that is wrong */
+            fields?: components["schemas"]["TestUserFieldError"][];
+        };
+        /**
          * @description `uploaded` until the worker extracts the archive in a sandboxed job, `extracting` meanwhile, then `ready` (scans can use it) or `rejected` (with a reason; its files are deleted).
          * @enum {string}
          */
@@ -2284,6 +2566,24 @@ export interface components {
                 "application/json": components["schemas"]["TargetError"];
             };
         };
+        /** @description Invalid request. Code `invalid_test_user` when it says which fields are wrong. */
+        InvalidTestUser: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["TestUserError"];
+            };
+        };
+        /** @description The change conflicts with the current state. Codes: `archived`, `name_taken`, `test_user_limit` (the target has two already) and `test_user_changed` (someone else edited it). */
+        TestUserConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["TestUserError"];
+            };
+        };
         /** @description The change conflicts with the current state. Codes: `archived`, `name_taken`, `target_limit` (the project has no room for another target), `target_changed` (someone else edited it), `scope_widened`, `nothing_to_request` (no address was refused or revoked) and `target_in_use` (a scan of it is queued or running). */
         TargetConflict: {
             headers: {
@@ -2394,6 +2694,7 @@ export interface components {
         ProjectId: string;
         MemberUserId: string;
         TargetId: string;
+        TestUserId: string;
         AddressId: string;
         UploadId: string;
         ScanId: string;
@@ -3308,6 +3609,152 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["TargetConflict"];
+        };
+    };
+    listTestUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Up to two test users, without their settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestUserList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addTestUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestUserInput"];
+            };
+        };
+        responses: {
+            /** @description The new test user */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestUser"];
+                };
+            };
+            400: components["responses"]["InvalidTestUser"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TestUserConflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getTestUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+                testUserId: components["parameters"]["TestUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The test user. It never has the value of a credential */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestUser"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateTestUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+                testUserId: components["parameters"]["TestUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTestUserRequest"];
+            };
+        };
+        responses: {
+            /** @description The test user after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestUser"];
+                };
+            };
+            400: components["responses"]["InvalidTestUser"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TestUserConflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    deleteTestUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+                testUserId: components["parameters"]["TestUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Test user deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TestUserConflict"];
         };
     };
     listPrivateAddresses: {

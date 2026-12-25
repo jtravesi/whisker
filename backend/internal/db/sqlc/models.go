@@ -242,6 +242,27 @@ type TargetHost struct {
 	SignIn    bool
 }
 
+type TargetTestUser struct {
+	ID        uuid.UUID
+	TargetID  uuid.UUID
+	Slot      int32
+	Name      string
+	Method    string
+	Settings  []byte
+	Version   int32
+	CreatedBy uuid.UUID
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type TargetTestUserCredential struct {
+	TestUserID uuid.UUID
+	Kind       string
+	Value      []byte
+	SetBy      uuid.UUID
+	SetAt      time.Time
+}
+
 type User struct {
 	ID                 uuid.UUID
 	Username           string

@@ -181,7 +181,7 @@ func TestAuditEventsIncludeTotal(t *testing.T) {
 	admin := auth.Principal{UserID: uuid.New(), Username: "maria", Role: auth.RoleAdmin, Restrictions: []auth.Restriction{}, CSRFToken: "csrf-maria"}
 	fa := &fakeAuth{sessions: map[string]auth.Principal{"tok-maria": admin}}
 	ar := &fakeAudit{}
-	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, ar, &fakeProjects{}, nil, nil, nil, nil, nil), fa, RouterConfig{Projects: &fakeProjects{}})
+	h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), NewServer(fa, ar, &fakeProjects{}, nil, nil, nil, nil, nil, nil), fa, RouterConfig{Projects: &fakeProjects{}})
 	if err != nil {
 		t.Fatal(err)
 	}
