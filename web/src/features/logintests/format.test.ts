@@ -117,6 +117,25 @@ describe("login test texts", () => {
     expect(why.fix).toBeUndefined();
   });
 
+  it("does not quote an answer when nothing was sent", () => {
+    const why = explain(
+      failed("field_not_found", {
+        detail: "Help getting started",
+        steps: [{ step: "username", state: "failed" }],
+      }),
+      "login_page",
+    );
+    expect(why.text).toBe("No field for the user name on the page.");
+    expect(why.todo).toMatch(/^Check that the login page URL opens the form/);
+    expect(why.fix?.to).toBe("settings");
+  });
+
+  it("suggests the API for a check without a browser", () => {
+    const same = loginTest({ status: "not_confirmed", reason: "nothing_changes" });
+    expect(explain(same, "login_page").todo).toMatch(/such as “Sign out”/);
+    expect(explain(same, "login_request").todo).toMatch(/address of its API/);
+  });
+
   it("ends a sentence only once", () => {
     const test = failed("credentials_refused", { detail: "Invalid user name or password." });
     expect(explain(test, "login_page").text).toBe(

@@ -466,7 +466,9 @@ customElements.define("shop-login", class extends HTMLElement {
       const a = await r.json();
       if (!r.ok) return (root.querySelector("p").textContent = a.error.message);
       localStorage.setItem("token", a.data.token);
-      this.home(root, a.data.token);
+      document.cookie = "token=" + a.data.token + "; path=/; max-age=28800";
+      await this.home(root, a.data.token);
+      document.cookie = "seen=" + Date.now() + "; path=/; max-age=31536000";
     };
   }
   async home(root, token) {

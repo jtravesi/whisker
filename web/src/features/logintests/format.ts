@@ -138,6 +138,12 @@ function connectionText(t: LoginTest): { text: string; todo: string } {
   }
 }
 
+/** Advice for the check. Without a browser, the pages of many apps are always the same. */
+const signedInCheck = (method: Method) =>
+  method === "login_page" || method === "recorded_script"
+    ? "Set a page and a text that only shows when signed in, such as “Sign out”."
+    : "Set a page and a text that only shows when signed in. In a single-page app, use an address of its API that says who is signed in, and the user name as the text.";
+
 /** What to say about a test that failed or was not confirmed, and how to fix it. */
 export function explain(t: LoginTest, method: Method): Explanation {
   // Without one of its hosts, what the page said may be wrong.
@@ -252,7 +258,7 @@ export function explain(t: LoginTest, method: Method): Explanation {
         title:
           "The sign-in finished without errors, but nothing tells whether the account is signed in.",
         text: "The pages look the same before and after. Gray box scans need a check to know when the session is lost.",
-        todo: "Set a page and a text that only shows when signed in, such as “Sign out”.",
+        todo: signedInCheck(method),
         fix: { label: "Set how to know it is signed in", to: "check" },
         managers: true,
       };
@@ -260,7 +266,7 @@ export function explain(t: LoginTest, method: Method): Explanation {
       return {
         title: "The signed-in check says the same with and without the session.",
         text: "Its text is always there, or never, so it cannot tell whether the account is signed in.",
-        todo: "Set a page and a text that only shows when signed in, such as “Sign out”.",
+        todo: signedInCheck(method),
         fix: { label: "Edit signed-in check", to: "check" },
         managers: true,
       };
@@ -311,6 +317,13 @@ function missingField(t: LoginTest, method: Method): Pick<Explanation, "text" | 
       "No password field on the page. The form may ask for the email first and show the password on a second page.",
     code: "No field for the one-time code on the page.",
   };
+  // Nothing has been sent yet, so what the page says is not an answer.
+  if (at === "username")
+    return {
+      text: "No field for the user name on the page.",
+      todo: "Check that the login page URL opens the form. If it does, add steps: type the user name, click Next, then type the password.",
+      fix: { label: "Edit sign-in", to: "settings" },
+    };
   return {
     text: `${(at && texts[at]) ?? "No field for the user name on the page."}${answered}`,
     todo: "Add steps: type the user name, click Next, then type the password.",

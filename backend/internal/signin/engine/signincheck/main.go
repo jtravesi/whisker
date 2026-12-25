@@ -70,6 +70,8 @@ type test struct {
 	picture bool
 	// attempts is how many the application should have seen.
 	attempts int
+	// ends is the longest that the session can last, when it says it.
+	ends time.Duration
 }
 
 var sso = scope.Host{Name: "localhost", Port: 8001}
@@ -161,7 +163,7 @@ func tests() []test {
 		{name: "nested", in: browser("nested", page("/nested"), bad), status: engine.Failed, reason: engine.ReasonCredentials, step: engine.StepCheck, attempts: 1},
 		{name: "late", start: "/late", in: browser("late", page("/late"), right), status: engine.Passed, proof: "/api/me", attempts: 1},
 		{name: "two-pages", in: browser("two@example.com", page("/two"), right), status: engine.Passed, proof: "/account", attempts: 1},
-		{name: "spa", in: browser("spa", page("/spa"), right), status: engine.Passed, proof: "Authorization", attempts: 1},
+		{name: "spa", in: browser("spa", page("/spa"), right), status: engine.Passed, proof: "Authorization", attempts: 1, ends: 8 * time.Hour},
 		{name: "spa-wrong", in: browser("spa-wrong", page("/spa"), bad), status: engine.Failed, reason: engine.ReasonCredentials, step: engine.StepCheck,
 			detail: "Invalid email or password", picture: true, attempts: 1},
 		{name: "sso", in: browser("sso", page("/sso"), right), signIn: []scope.Host{sso}, status: engine.Passed, proof: "/account", attempts: 1},
@@ -460,6 +462,9 @@ func (t test) verify(dir, log string) error {
 		if _, err := png.DecodeConfig(bytes.NewReader(picture)); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if t.ends > 0 && (r.Ends == nil || time.Until(*r.Ends) > t.ends) {
+		errs = append(errs, fmt.Errorf("the session ends at %v", r.Ends))
 	}
 	if t.attempts > 0 {
 		user := t.in.Settings.Username
