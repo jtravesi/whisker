@@ -1,6 +1,7 @@
 // What the test user form has, and how it becomes what the API takes
 // (F-008). No JSX here, so that it can be tested on its own.
 
+import type { Fix } from "../logintests/format.ts";
 import { hostText, type Target } from "../targets/format.ts";
 import { startHost, tidyNumber, type Host } from "../targets/scope.ts";
 import {
@@ -95,6 +96,9 @@ export const newStep = (rows: StepRow[], action: StepAction): StepRow => ({
   value: "",
 });
 
+/** What "Add steps" adds. */
+export const FIRST_STEPS: StepAction[] = ["username", "password", "click"];
+
 const targetStart = (target: Target) => startHost(target.start_url);
 
 export function draftOf(saved: TestUser | null, target: Target): Draft {
@@ -149,6 +153,50 @@ export function draftOf(saved: TestUser | null, target: Target): Draft {
     checkUrl: x.check?.url ?? "",
     checkText: x.check?.text ?? "",
   };
+}
+
+/** The section of the form where a failed login test is fixed. */
+export const FIX_SECTIONS: Record<Fix, string> = {
+  settings: "sign-in",
+  steps: "sign-in",
+  credentials: "sign-in",
+  script: "sign-in",
+  token: "sign-in",
+  code: "one-time-code",
+  certificate: "client-certificate",
+  check: "signed-in-check",
+};
+
+/** The draft with what the fix needs already open. */
+export function draftToFix(d: Draft, fix: Fix | undefined): Draft {
+  switch (fix) {
+    case "steps":
+      if (d.steps.length > 0) return d;
+      return {
+        ...d,
+        steps: FIRST_STEPS.reduce<StepRow[]>((all, a) => [...all, newStep(all, a)], []),
+      };
+    case "token":
+      return { ...d, method: "token" };
+    case "check":
+      return d.check === "automatic" ? { ...d, check: "signed_in" } : d;
+    case "certificate":
+      return d.method === "client_certificate" ? d : { ...d, usesCertificate: true };
+    default:
+      return d;
+  }
+}
+
+/** The saved credentials that the fix is about, by credentialKey. */
+export function credentialsToFix(saved: TestUser | null, fix: Fix | undefined): string[] {
+  const kinds: Partial<Record<Fix, SavedCredential["kind"][]>> = {
+    credentials: ["password", "client_secret", "header", "cookie"],
+    code: ["totp_seed"],
+    certificate: ["certificate"],
+    script: ["script"],
+  };
+  const wanted = (fix && kinds[fix]) ?? [];
+  return (saved?.credentials ?? []).filter((c) => wanted.includes(c.kind)).map(credentialKey);
 }
 
 /** The methods that have somewhere to type a one-time code. */

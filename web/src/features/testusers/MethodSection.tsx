@@ -1,21 +1,13 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
-import { api } from "../../api/client.ts";
 import { Button, cx, Field, Notice, ui } from "../../components/ui.tsx";
-import { errorCode } from "../projects/format.ts";
 import { Select } from "../projects/parts.tsx";
 import { formatBytes } from "../scans/format.ts";
 import { DropZone } from "../scans/DropZone.tsx";
-import { useRefreshTargets } from "../targets/api.ts";
 import { Add, ErrorLine, Option, Remove, Section } from "../targets/formParts.tsx";
-import {
-  fieldErrorText as targetFieldText,
-  hostText,
-  scopeOf,
-  targetErrorText,
-  type Target,
-} from "../targets/format.ts";
+import { hostText, type Target } from "../targets/format.ts";
 import type { Host } from "../targets/scope.ts";
+import { useAddSignInHost } from "../targets/signInHost.ts";
 import t from "../targets/targets.module.css";
 import {
   CredentialSet,
@@ -40,6 +32,7 @@ import {
 } from "./format.ts";
 import {
   BODIES,
+  FIRST_STEPS,
   newStep,
   nextId,
   outsideHost,
@@ -54,7 +47,7 @@ import s from "./testusers.module.css";
 export function MethodSection({ form, projectId }: { form: Form; projectId: string }) {
   const { title, hint } = METHODS[form.draft.method];
   return (
-    <Section title={title} hint={hint}>
+    <Section id="sign-in" title={title} hint={hint}>
       {body(form, projectId)}
     </Section>
   );
@@ -156,8 +149,6 @@ function UrlField({
   );
 }
 
-const NOT_ADDED = "The host was not added. Check your connection and try again.";
-
 /** Offers to add the host of a login URL to the target (design: Login URL outside the target). */
 function AddSignInHost({
   projectId,
@@ -168,49 +159,9 @@ function AddSignInHost({
   target: Target;
   host: Host;
 }) {
-  const refresh = useRefreshTargets();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, add } = useAddSignInHost(projectId, target);
   const authorised = target.authorisation_state === "authorised";
   const text = hostText(host);
-
-  async function add() {
-    setBusy(true);
-    setError("");
-    try {
-      const scope = scopeOf(target);
-      const { error: err, response } = await api.PUT(
-        "/api/v1/projects/{projectId}/targets/{targetId}",
-        {
-          params: { path: { projectId, targetId: target.id } },
-          body: {
-            ...scope,
-            sign_in_hosts: [...scope.sign_in_hosts, host],
-            name: target.name,
-            start_url: target.start_url,
-            max_requests_per_second: target.max_requests_per_second,
-            accept_invalid_certificates: target.accept_invalid_certificates,
-            version: target.version,
-            end_authorisation: authorised,
-          },
-        },
-      );
-      if (!response.ok) {
-        const code = errorCode(err);
-        const wrong = err && "fields" in err ? err.fields?.[0] : undefined;
-        if (wrong) setError(targetFieldText(wrong, text));
-        // Someone edited or authorised the target since this page read it.
-        else if (code === "target_changed" || code === "scope_widened")
-          setError("The target has changed meanwhile. Check what it says now and try again.");
-        else setError(targetErrorText(err, NOT_ADDED));
-      }
-      await refresh();
-    } catch {
-      setError(NOT_ADDED);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <>
@@ -227,7 +178,7 @@ function AddSignInHost({
               " This ends the target’s authorisation until a Manager records it again."}
           </span>
         </span>
-        <Button variant="secondary" icon="key" disabled={busy} onClick={() => void add()}>
+        <Button variant="secondary" icon="key" disabled={busy} onClick={() => void add(host)}>
           Add sign-in host
         </Button>
       </div>
@@ -275,13 +226,13 @@ function Steps({ form }: { form: Form }) {
         <div className={s.box}>
           <span className={s.boxText}>
             <span className={s.boxTitle}>Steps · optional</span>
-            <span className={t.note}>Only if whisker cannot find the fields by itself.</span>
+            <span className={t.note}>Only if the login test cannot find the fields by itself.</span>
           </span>
           <Button
             variant="secondary"
             icon="plus"
             className={t.smallButton}
-            onClick={() => add("username", "password", "click")}
+            onClick={() => add(...FIRST_STEPS)}
           >
             Add steps
           </Button>

@@ -88,15 +88,18 @@ describe("Test users of a target", () => {
   });
 
   it.each([
-    ["an Analyst", project({ my_role: "analyst" }), true],
-    ["a Viewer", project({ my_role: "viewer" }), true],
-    ["an archived project", project({ archived_at: "2026-12-04T10:00:00Z" }), false],
-  ])("is read-only for %s", async (_, p, explained) => {
+    ["an Analyst", project({ my_role: "analyst" }), "You can run the login test.", 1],
+    ["a Viewer", project({ my_role: "viewer" }), "You can see test users", 0],
+    ["an archived project", project({ archived_at: "2026-12-04T10:00:00Z" }), "", 0],
+  ])("is read-only for %s", async (_, p, explained, tests) => {
     const { api } = setup("", { p });
     const list = within(await panel());
     expect(await list.findByText("Customer")).toBeTruthy();
-    expect(list.queryAllByRole("button")).toEqual([]);
-    expect(Boolean(list.queryByText(/You can see test users/))).toBe(explained);
+    // An Analyst runs the login test, and changes nothing.
+    expect(list.queryAllByRole("button")).toHaveLength(tests);
+    expect(list.queryAllByRole("button", { name: /^Test login/ })).toHaveLength(tests);
+    const note = list.queryByText(/^You can/)?.textContent ?? "";
+    expect(note.slice(0, explained.length || 1)).toBe(explained);
     // The settings are only for Managers.
     expect(api.calls.some((c) => c.path === one)).toBe(false);
   });

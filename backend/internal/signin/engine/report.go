@@ -129,7 +129,8 @@ const (
 
 	// ReasonSame: no page changes with the session.
 	ReasonSame Reason = "nothing_changes"
-	// ReasonCheck: the person's check says the same with and without it.
+	// ReasonCheck: the person's check says the same with and without it: its
+	// text is always there, or never.
 	ReasonCheck Reason = "check_always_same"
 )
 

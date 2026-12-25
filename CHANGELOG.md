@@ -5,9 +5,9 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
-- **Sign-in hosts** of a target, for applications whose login is on another host, such as a company's single sign-on. They are part of the scope that a Manager authorises, and whisker never crawls or attacks them. Nothing uses them yet: scans that sign in come later in 0.4.
+- **Sign-in hosts** of a target, for applications whose login is on another host, such as a company's single sign-on. They are part of the scope that a Manager authorises, and whisker never crawls or attacks them. For now only the login test uses them: scans that sign in come later in 0.4.
 - **Test users** of a target, on its page: up to two accounts made for testing, with seven ways to sign in (login page, login request, OAuth 2.0, HTTP authentication, token or cookie, client certificate and recorded script) and one-time codes. Their credentials are stored encrypted with `SECRETS_ENCRYPTION_KEY`, and nobody can read them again. If you change that key, they have to be typed again. The scans that use them come later in 0.4.
-- **Login test**: whisker signs in once as a test user, in up to 3 minutes, and says if it worked, or at which step it failed and why, with a picture of the last page. For now only through the API; its screens come later in 0.4. It needs 1.5 GB of memory while it runs.
+- **Login test**: whisker signs in once as a test user, in up to 3 minutes, and says if it worked, or at which step it failed and why, with a picture of the last page. Start it from the target's page or when you save the test user. A failed one leads to the setting that fixes it. It needs 1.5 GB of memory while it runs.
 
 ### Changed
 - The worker needs `SECRETS_ENCRYPTION_KEY` too, and does not start without it. `docker-compose.yml` already passes it: only a deployment with its own Compose file has to add it.

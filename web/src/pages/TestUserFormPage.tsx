@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Navigate, useNavigate, useParams } from "react-router";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 
 import { api } from "../api/client.ts";
 import { Button, Chip, Notice, ui } from "../components/ui.tsx";
+import { startLoginTest, useRefreshLoginTests } from "../features/logintests/api.ts";
+import { fixOf, whyNotReady } from "../features/logintests/format.ts";
+import { loginTestPage } from "../features/logintests/location.ts";
 import { canManage, errorCode, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import { Choice } from "../features/scans/BlackBoxForm.tsx";
@@ -11,13 +14,16 @@ import { useTarget } from "../features/targets/api.ts";
 import { ErrorLine, Section } from "../features/targets/formParts.tsx";
 import type { Target } from "../features/targets/format.ts";
 import t from "../features/targets/targets.module.css";
-import { getTestUser, useRefreshTestUsers, useTestUser } from "../features/testusers/api.ts";
+import { getTestUser, useTestUser } from "../features/testusers/api.ts";
 import type { Form } from "../features/testusers/fields.tsx";
 import {
   askedAgain,
   certificateAskedAgain,
   credentialKey,
+  credentialsToFix,
   draftOf,
+  draftToFix,
+  FIX_SECTIONS,
   isTyped,
   neededAgain,
   placeErrors,
@@ -131,17 +137,20 @@ function TestUserForm({
 }) {
   const { project } = useProjectContext();
   const navigate = useNavigate();
-  const refresh = useRefreshTestUsers();
+  const location = useLocation();
+  const refresh = useRefreshLoginTests();
+  // Opened from a login test that failed, to fix what it says.
+  const fix = saved ? fixOf(location.state) : undefined;
   const back = `/projects/${project.name}/targets/${target.id}`;
 
-  const [draft, setDraft] = useState(() => draftOf(saved, target));
+  const [draft, setDraft] = useState(() => draftToFix(draftOf(saved, target), fix));
   const [errors, setErrors] = useState<Errors>({});
   const [failed, setFailed] = useState("");
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   // Saved credentials that the person wants to replace, and those that the
   // API did not accept to keep.
-  const [replacing, setReplacing] = useState<string[]>([]);
+  const [replacing, setReplacing] = useState(() => credentialsToFix(saved, fix));
   const [refused, setRefused] = useState<string[]>([]);
   const top = useRef<HTMLDivElement>(null);
   // Someone who left while it was being saved is not brought back.
@@ -152,6 +161,10 @@ function TestUserForm({
       shown.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (fix) document.getElementById(FIX_SECTIONS[fix])?.scrollIntoView();
+  }, [fix]);
 
   const again = saved && askedAgain(draft, target, saved);
   const certificateAgain = saved && certificateAskedAgain(draft, target, saved);
@@ -179,8 +192,9 @@ function TestUserForm({
     replace: (key) => setReplacing((all) => [...all, key]),
   };
   const wrong = Object.keys(errors).length;
+  const notReady = whyNotReady(target);
 
-  async function save() {
+  async function save(test: boolean) {
     setBusy(true);
     setErrors({});
     setFailed("");
@@ -198,8 +212,12 @@ function TestUserForm({
             body: input,
           });
       if (data) {
+        const user = { targetId: target.id, testUserId: data.id };
+        const problem = test ? await startLoginTest({ projectId: project.id, ...user }) : "";
         await refresh();
-        if (shown.current) await navigate(back);
+        if (!shown.current) return;
+        if (test && !problem) await navigate(loginTestPage(project.name, user));
+        else await navigate(back, { state: { loginTestError: problem } });
         return;
       }
       const code = errorCode(error);
@@ -248,7 +266,7 @@ function TestUserForm({
           noValidate
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
-            void save();
+            void save(!notReady);
           }}
         >
           {/* What is being saved does not change meanwhile. */}
@@ -283,7 +301,7 @@ function TestUserForm({
             </Section>
             <Section
               title="Sign-in method"
-              hint="Pick how this account signs in. Not sure? Start with Login page."
+              hint="Pick how this account signs in. Not sure? Start with Login page and run the login test."
             >
               <div className={s.choices} role="radiogroup" aria-label="Sign-in method">
                 {(Object.keys(METHODS) as Method[]).map((m) => (
@@ -329,8 +347,25 @@ function TestUserForm({
                 </button>
               </Notice>
             )}
+            {notReady && (
+              <p id="save-and-test-not-ready" className={t.small}>
+                {notReady}
+              </p>
+            )}
             <div className={t.buttons}>
-              <Button type="submit" disabled={busy}>
+              <Button
+                type={notReady ? "button" : "submit"}
+                disabled={busy || notReady !== ""}
+                aria-describedby={notReady ? "save-and-test-not-ready" : undefined}
+              >
+                Save and test login
+              </Button>
+              <Button
+                variant="secondary"
+                type={notReady ? "submit" : "button"}
+                disabled={busy}
+                {...(notReady ? {} : { onClick: () => void save(false) })}
+              >
                 Save
               </Button>
               <Button variant="ghost" onClick={() => void navigate(back)}>
@@ -345,6 +380,9 @@ function TestUserForm({
             Credentials are encrypted and can never be read again, even by you. In stored requests
             and responses they show as <span className={t.code}>[hidden]</span>.
           </Notice>
+          <span className={t.note}>
+            After saving, run the login test. Gray box scans need a passed test.
+          </span>
         </div>
       </div>
     </>

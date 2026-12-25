@@ -428,6 +428,11 @@ func (e *engine) why(out *outcome, c *checker) error {
 	case !out.changed, c.signedOut:
 		return &failure{reason: ReasonNoSession}
 	}
+	if check := e.cfg.Settings.Check; check != nil {
+		// The page did not show what the person said. Only that page was
+		// asked for, so nothing is known of the others.
+		return &failure{reason: ReasonCheck}
+	}
 	return &failure{reason: ReasonSame}
 }
 

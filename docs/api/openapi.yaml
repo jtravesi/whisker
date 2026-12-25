@@ -3425,7 +3425,8 @@ components:
       description: >-
         Why it failed or was not confirmed. `person_needed`: a CAPTCHA, a code by SMS or something
         else that needs a person. `nothing_changes`: no page changes with the session.
-        `check_always_same`: the check that a person set says the same with and without it.
+        `check_always_same`: the check that a person set says the same with and without it: its
+        text is always there, or never.
         `address_not_approved`: a host has a new private address, which the admins were asked for.
         `tool_error`: whisker could not run the test, or stopped in the middle.
       enum:
