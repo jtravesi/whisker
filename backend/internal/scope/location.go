@@ -44,10 +44,10 @@ func Locate(raw string) (Location, bool) {
 	}
 	// Written again, so that nothing in it is a space or a control character.
 	u.RawQuery = escapeQuery(u.RawQuery)
-	text := u.String()
+	text := shown(u)
 	if len(text) > MaxURLBytes {
 		u.RawQuery = ""
-		text = u.String()
+		text = shown(u)
 	}
 	if len(text) > MaxURLBytes || !utf8.ValidString(u.Path) || strings.ContainsRune(u.Path, 0) {
 		// The path says nothing useful in that case, but the host does.
@@ -55,6 +55,9 @@ func Locate(raw string) (Location, bool) {
 	}
 	return Location{Text: text, Host: h, Path: u.Path, Escaped: u.EscapedPath()}, true
 }
+
+// shown writes a URL. What whisker hid in its path stays easy to read.
+func shown(u *url.URL) string { return strings.ReplaceAll(u.String(), "%5Bhidden%5D", "[hidden]") }
 
 func escapeQuery(q string) string {
 	var b strings.Builder

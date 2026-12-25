@@ -1,13 +1,9 @@
 package engine
 
 import (
-	"bufio"
 	"context"
-	"crypto/tls"
 	"errors"
 	"io"
-	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/scope"
 )
 
@@ -24,13 +19,11 @@ import (
 // container. It sees which cookies and headers the application uses once
 // somebody signs in, also those that its JavaScript sets.
 type observer struct {
-	way       way
-	authority *gateway.Authority
-	jar       *jar
-	server    *http.Server
-	listener  net.Listener
-	tunnels   chan net.Conn
-	done      <-chan struct{}
+	relay *relay
+	way   way
+	jar   *jar
+	// secret says whether a text has a credential.
+	secret func(string) bool
 
 	mu    sync.Mutex
 	agent string
@@ -52,6 +45,8 @@ type observer struct {
 	// through since the last reset.
 	document visit
 	blocked  []visit
+	// attempts are the requests that had a credential.
+	attempts []attempt
 }
 
 // visit is a request of the browser and how it went.
@@ -63,122 +58,33 @@ type visit struct {
 	page, sends bool
 }
 
-type tunnelKey struct{}
-
-// tunnel is an HTTPS connection that the browser opened to a host.
-type tunnel struct {
-	net.Conn
-	host string
-}
-
 const maxPages = 50
 
-func observe(ctx context.Context, w way) (*observer, error) {
-	ca, err := gateway.NewAuthority()
-	if err != nil {
-		return nil, err
-	}
-	var lc net.ListenConfig
-	l, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
+func observe(ctx context.Context, w way, secret func(string) bool) (*observer, error) {
 	o := &observer{
-		way: w, authority: ca, jar: newJar(), listener: l, tunnels: make(chan net.Conn), done: ctx.Done(),
+		way: w, jar: newJar(), secret: secret,
 		quiet: time.Now(), busy: map[int]time.Time{}, headers: map[scope.Host]map[string]string{},
 	}
-	o.server = &http.Server{
-		Handler: o, ReadHeaderTimeout: time.Minute, DisableGeneralOptionsHandler: true,
-		// What goes wrong in a connection of the browser is of no use, and
-		// could have a part of a request.
-		ErrorLog:    slog.NewLogLogger(slog.DiscardHandler, slog.LevelError),
-		BaseContext: func(net.Listener) context.Context { return ctx },
-		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			if t, ok := c.(*tunnel); ok {
-				return context.WithValue(ctx, tunnelKey{}, t.host)
-			}
-			return ctx
-		},
-	}
-	context.AfterFunc(ctx, func() { _ = o.server.Close() })
-	go func() { _ = o.server.Serve(l) }()
-	go func() { _ = o.server.Serve(&inside{o}) }()
-	return o, nil
+	var err error
+	o.relay, err = listen(ctx, o.serve)
+	return o, err
 }
 
-// inside is a listener of what is inside the tunnels.
-type inside struct{ o *observer }
-
-func (i *inside) Accept() (net.Conn, error) {
-	select {
-	case c := <-i.o.tunnels:
-		return c, nil
-	case <-i.o.done:
-		return nil, net.ErrClosed
-	}
-}
-func (i *inside) Close() error   { return nil }
-func (i *inside) Addr() net.Addr { return i.o.listener.Addr() }
-
-type joined struct {
-	net.Conn
-	r *bufio.Reader
-}
-
-func (j *joined) Read(p []byte) (int, error) { return j.r.Read(p) }
-
-func (o *observer) connect(w http.ResponseWriter, r *http.Request) {
-	u := &url.URL{Scheme: "https", Host: r.Host}
-	leaf, err := o.authority.Leaf(u.Hostname())
-	if err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
-	raw, rw, err := http.NewResponseController(w).Hijack()
-	if err != nil {
-		return
-	}
-	if _, err := io.WriteString(raw, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
-		_ = raw.Close()
-		return
-	}
-	c := tls.Server(&joined{Conn: raw, r: rw.Reader}, &tls.Config{
-		MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*leaf}, NextProtos: []string{"http/1.1"},
-	})
-	select {
-	case o.tunnels <- &tunnel{Conn: c, host: strings.TrimSuffix(r.Host, ":443")}:
-	case <-o.done:
-		_ = raw.Close()
-	}
-}
-
-func (o *observer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodConnect {
-		o.connect(w, r)
-		return
-	}
-	u := *r.URL
-	if host, ok := r.Context().Value(tunnelKey{}).(string); ok {
-		u.Scheme, u.Host = "https", host
-	}
-	if u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || r.Header.Get("Upgrade") != "" {
-		http.Error(w, "not supported", http.StatusForbidden)
-		return
-	}
+func (o *observer) serve(w http.ResponseWriter, r *http.Request, u *url.URL) {
 	dest, accept := r.Header.Get("Sec-Fetch-Dest"), r.Header.Get("Accept")
-	v := visit{url: &u, page: dest == "document" || dest == "" && strings.HasPrefix(accept, "text/html"), sends: r.ContentLength != 0}
+	v := visit{url: u, page: dest == "document" || dest == "" && strings.HasPrefix(accept, "text/html"), sends: r.ContentLength != 0}
 	script := dest == "empty" || dest == "" && !v.page && !strings.HasPrefix(accept, "image") && !strings.HasPrefix(accept, "text/css")
-	id := o.start(&u, r)
+	id := o.start(u, r)
 	done := sync.OnceFunc(func() { o.end(id) })
 	defer done()
 
 	out := (&http.Request{
-		Method: r.Method, URL: &u, Host: r.Host, Header: r.Header.Clone(), Body: r.Body, ContentLength: r.ContentLength,
+		Method: r.Method, URL: u, Host: r.Host, Header: r.Header.Clone(), Body: r.Body, ContentLength: r.ContentLength,
 	}).WithContext(r.Context())
 	if r.ContentLength == 0 {
 		out.Body = http.NoBody
 	} else {
-		out.Body = &searched{ReadCloser: r.Body, o: o}
+		out.Body = &searched{ReadCloser: r.Body, o: o, method: r.Method, url: u}
 	}
 	o.search(u.RawQuery)
 	for _, name := range hop {
@@ -205,7 +111,7 @@ func (o *observer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		done() // it never ends
 	}
-	o.jar.SetCookies(&u, setCookies(resp.Header))
+	o.jar.SetCookies(u, setCookies(resp.Header))
 	o.note(v, (script || v.page || dest == "iframe") && r.Method == http.MethodGet && resp.StatusCode < 300)
 	for name, values := range resp.Header {
 		w.Header()[name] = values
@@ -214,26 +120,8 @@ func (o *observer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Del(name)
 	}
 	w.WriteHeader(resp.StatusCode)
-	rc := http.NewResponseController(w)
-	buf := make([]byte, 32<<10)
-	for {
-		n, err := resp.Body.Read(buf)
-		if n > 0 {
-			if _, err := w.Write(buf[:n]); err != nil {
-				return
-			}
-			_ = rc.Flush()
-		}
-		if errors.Is(err, io.EOF) {
-			return
-		}
-		if err != nil {
-			panic(http.ErrAbortHandler) // cut, as it came
-		}
-	}
+	pass(w, resp.Body)
 }
-
-var hop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade", gateway.Header}
 
 // Headers that carry a session, besides the cookies.
 var sessionHeaderRE = regexp.MustCompile(`(?i)auth|token|session|csrf|xsrf|jwt|api[-_]?key`)
@@ -358,11 +246,15 @@ func (o *observer) search(text string) {
 	o.sent = o.sent || o.code != "" && strings.Contains(text, o.code)
 }
 
-// searched looks for the code in the start of a body, as it goes.
+// searched looks for the code and the credentials in the start of a body, as
+// it goes.
 type searched struct {
 	io.ReadCloser
-	o   *observer
-	buf []byte
+	o      *observer
+	method string
+	url    *url.URL
+	buf    []byte
+	done   bool
 }
 
 func (s *searched) Read(p []byte) (int, error) {
@@ -371,7 +263,29 @@ func (s *searched) Read(p []byte) (int, error) {
 		s.buf = append(s.buf, p[:n]...)
 		s.o.search(string(s.buf))
 	}
+	if !s.done && (err != nil || len(s.buf) >= 64<<10) {
+		s.done = true
+		s.o.tried(s.method, s.url, s.buf)
+	}
 	return n, err
+}
+
+// tried keeps a request that had a credential, if it did.
+func (o *observer) tried(method string, u *url.URL, body []byte) {
+	o.mu.Lock()
+	code := o.code
+	o.mu.Unlock()
+	a, ok := newAttempt(method, u, body, func(text string) bool {
+		return o.secret(text) || code != "" && strings.Contains(text, code)
+	})
+	if !ok {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.attempts) < maxPages {
+		o.attempts = append(o.attempts, a)
+	}
 }
 
 // name is how the browser presents itself: some applications end a session
@@ -423,6 +337,13 @@ func (o *observer) captcha() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return slices.ContainsFunc(o.blocked, func(v visit) bool { return robotRE.MatchString(v.url.Host) || robotRE.MatchString(v.url.Path) })
+}
+
+// tries returns the requests that had a credential.
+func (o *observer) tries() []attempt {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.attempts)
 }
 
 // session returns what the application uses for the allowed hosts.

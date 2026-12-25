@@ -477,17 +477,19 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 **Launching**
 - A Manager or Analyst launches a gray box scan on one target, with one of its test users and the intensity, Passive unless they change it. To cover both users, they launch two scans.
 - It is refused, with the reason, in the same cases as a black box scan, and when the last login test of that user is not "passed".
-- **Passive** sends no attacks. It only sends `GET`, `HEAD` and `OPTIONS` requests, plus those the login test recorded, compared like the paths in F-007.
+- **Passive** sends no attacks. It only sends `GET`, `HEAD` and `OPTIONS` requests, plus those the login test recorded, compared like the paths in F-007, and never one whose headers or address ask the server for another method.
 - **Full** needs a confirmation that says that it acts as the test user: it can change or delete whatever that account can, and even the account itself. It suggests excluding the pages that change the password or delete the account.
 - Requests used to sign in are not attacked, so that the account is not locked. Black box scans cover them.
 
 **During the scan**
 - It signs in before crawling. If that fails, the job fails with "could not sign in" and why, and keeps no findings. It never goes on without a session.
-- It does not follow links to sign out. The usual ones are recognised; others go in the excluded paths.
+- It does not follow links to sign out. The usual ones are recognised, and a request that ends the session each time is not sent again. Others go in the excluded paths.
 - **It keeps the session alive in every phase**, crawling with the browser included:
   - When it knows when the session or its token expires, it renews it before that.
-  - It checks the session at least once a minute, and whenever an answer looks signed out: a 401, a redirect to the login, or the text of the check.
+  - It checks the session every 15 seconds while there are requests, once a minute if there are none, and whenever an answer looks signed out: a 401, a redirect to the login, or the text of the check.
   - When the session is lost, it stops sending requests, signs in again, and repeats those that were answered without a session.
+  - An application can lose the session and answer as if nothing had happened. The requests until something shows it cannot be repeated: that is the time without a session that the scan and its findings tell, counted since the session was last seen to work.
+  - Some applications keep the session in the browser's storage, as most single-page ones do. The browser that crawls gets what the login left there. This takes the Login page or Recorded script methods: with the others, that browser may see what a visitor sees, although its requests carry the session.
 - It stops with "session lost" after 3 failed attempts to sign in in a row, or when the session is lost within a minute of signing in 5 times in a row. There is no other limit to the number of renewals.
 - With Token or cookie it cannot renew the session, so it stops the first time it is lost. When whisker can read the expiry date, it shows it, and warns before launching if it comes before the job's time limit.
 - When it stops with "session lost", the findings until then are kept and marked as partial, as with a timeout.
@@ -500,9 +502,9 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - "New" compares each scan with the earlier ones of the same target and access. Nothing is new in the first.
 - Besides the headers that F-007 masks, whisker hides what it knows of the test user in everything it stores of a scan or a login test: requests, responses, evidence, parameters and URLs, blocked ones included.
   - It hides the credentials, the codes it generated and the session's cookies and tokens, wherever they are, also when they are encoded for a URL, JSON, HTML or Base64. The user name is not hidden.
-  - It does so in the worker, before texts are cut, stored or compared, so that a value cut in half does not show.
+  - The program that signs in, inside the job's container, does so before it writes anything and before texts are cut, so that a value cut in half does not show. Only that program knows the session. The worker hides the credentials again, because it does not trust what the container writes.
   - A credential of fewer than 6 characters is only hidden where it is the whole value of a field, header or parameter. The screen recommends longer ones.
-- Known limit, documented for users: other secrets that the application itself returns, such as another person's token, are not recognised and can be read in the finding.
+- Known limit, documented for users: other secrets that the application itself returns, such as another person's token, or a new one of the test user that is not in a cookie, a header or JSON, are not recognised and can be read in the finding.
 
 **Credentials (SEC-40, SEC-41, SEC-44)**
 - They are used only by the worker, when a scan or a login test starts: the api encrypts them, and then only checks that the key still opens them. Certificates go to the gateway and the rest to the program that signs in, only for that job, and never in the settings, command line, labels or logs of a container. Errors never contain them.

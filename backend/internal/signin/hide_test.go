@@ -7,8 +7,10 @@ import (
 	"html"
 	"net/url"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -67,11 +69,25 @@ func TestHiderIsQuick(t *testing.T) {
 	for i := range maxSession {
 		h.AddSession(strings.Repeat(`&\%`, 20) + strconv.Itoa(i))
 	}
-	start := time.Now()
+	// The time of the processor, because other tests run at the same time.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	start := threadTime(t)
 	h.Hide(strings.Repeat(`&\%`, 10000))
-	if d := time.Since(start); d > 10*time.Second {
+	if d := threadTime(t) - start; d > 10*time.Second || d <= 0 {
 		t.Errorf("took %s", d)
 	}
+}
+
+// threadTime is how long this thread has used a processor.
+func threadTime(t *testing.T) time.Duration {
+	t.Helper()
+	const thread = 1 // RUSAGE_THREAD, which syscall does not have
+	var u syscall.Rusage
+	if err := syscall.Getrusage(thread, &u); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
 }
 
 func TestHiderShortOnes(t *testing.T) {

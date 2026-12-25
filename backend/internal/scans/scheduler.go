@@ -19,6 +19,8 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/signin"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/vulns"
 )
 
@@ -80,6 +82,15 @@ type Target struct {
 	RequestsPerSecond  int
 	AcceptInvalidCerts bool
 	LaunchedBy         uuid.UUID
+	// SignIn is how to sign in, in a gray box scan.
+	SignIn *SignIn
+}
+
+// SignIn is a test user, for a job that signs in as it (F-008).
+type SignIn struct {
+	Config engine.Config
+	// Hide has its credentials.
+	Hide *signin.Hider
 }
 
 // MaxFindings bounds the findings of one tool job; a tool's parser
@@ -145,6 +156,8 @@ type HTTP struct {
 	// URLs affected, at most MaxURLs, and how many there were.
 	URLs     []string
 	URLTotal int
+	// Unsure: the request was sent while the session was lost (F-008).
+	Unsure bool
 }
 
 // HTTPMessage is a request or a response, with its secrets masked.
@@ -197,9 +210,13 @@ type Outcome struct {
 // Dynamic is what a dynamic scan says besides its findings.
 type Dynamic struct {
 	// Partial is the reason why the job ended early, as in a job that
-	// failed. Only JobFailTimeout keeps its findings, and fixes no
-	// vulnerability with them.
+	// failed. Only JobFailTimeout and JobFailSession keep its findings, and
+	// fix no vulnerability with them.
 	Partial string
+	// SignIn is why it could not sign in: there are no findings then. Session
+	// is how the session ended.
+	SignIn  *engine.Result
+	Session *engine.Session
 	// Unreached is the scope-gateway's reason if the target never answered.
 	Unreached string
 	// URLs found in the scope.

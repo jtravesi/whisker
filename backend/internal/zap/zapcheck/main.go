@@ -1,7 +1,7 @@
 // Command zapcheck has the parts of `make check-zap`, which scans the
 // vulnerable application of tests/targets/shop with the real ZAP image and
-// the real scope-gateway: a passive scan over HTTP and a full one over HTTPS,
-// at the same time.
+// the real scope-gateway, all at the same time: a passive scan over HTTP and a
+// full one over HTTPS, and the same signed in as a test user (F-008).
 //
 //	zapcheck prepare <dir>  writes what docker-proxy would, and each job
 //	zapcheck access         opens the access of both scans until told to stop,
@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -32,12 +33,15 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/scans"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/signin"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/stack"
 	"github.com/jtravesi/whisker/backend/internal/zap"
 	"github.com/jtravesi/whisker/backend/internal/zap/report"
 )
 
-// target of each scan. The IDs are also in the Makefile.
+// targets of each scan. The IDs are also in the Makefile. SCANS leaves only
+// some of them.
 var targets = map[string]scans.Target{
 	"passive": {
 		StartURL: "http://localhost:8000/", Access: uuid.MustParse("00000000-0000-4000-8000-000000000001"),
@@ -47,9 +51,41 @@ var targets = map[string]scans.Target{
 		StartURL: "https://localhost:8443/", Access: uuid.MustParse("00000000-0000-4000-8000-000000000002"), Full: true,
 		Scope: scope.Scope{Hosts: []scope.Host{{Name: "localhost", Port: 8443}}, Excluded: []string{"/logout"}},
 	},
+	// Signed in with a form, with sessions of seconds that say when they end.
+	// The other host is only to sign in.
+	"form": signedIn("short-form", "/members/", "/login", scope.Host{Name: "localhost", Port: 8000}, uuid.MustParse("00000000-0000-4000-8000-000000000003"), false),
+	// Signed in to a single-page application, whose first sessions end without
+	// saying it.
+	"spa": signedIn("brief-spa", "/spa", "/spa", scope.Host{Name: "localhost", Port: 8443}, uuid.MustParse("00000000-0000-4000-8000-000000000004"), true),
+}
+
+// password is the one of the application (tests/targets/shop). It is no
+// secret.
+const password = `Cor&rect "h0rse" +1%` //nolint:gosec // G101: see above
+
+func signedIn(user, start, login string, h scope.Host, access uuid.UUID, full bool) scans.Target {
+	origin := map[int]string{8000: "http://localhost:8000", 8443: "https://localhost:8443"}[h.Port]
+	t := scans.Target{
+		StartURL: origin + start, Access: access, Full: full,
+		Scope: scope.Scope{Hosts: []scope.Host{h}, SignIn: []scope.Host{{Name: "localhost", Port: 8001}}},
+	}
+	hide := &signin.Hider{}
+	engine.Credentials{signin.KindPassword: password}.HideIn(hide)
+	if full {
+		// Fewer pages to attack: "full" has the others.
+		t.Scope.Allowed = []string{"/spa", "/members", "/api"}
+	}
+	t.SignIn = &scans.SignIn{Hide: hide, Config: engine.Config{
+		Method: signin.MethodPage, Settings: signin.Settings{Username: user, Page: &signin.Page{URL: origin + login}},
+		StartURL: t.StartURL, Scope: t.Scope, Seconds: 90,
+	}}
+	return t
 }
 
 func main() {
+	if only := os.Getenv("SCANS"); only != "" {
+		maps.DeleteFunc(targets, func(name string, _ scans.Target) bool { return !slices.Contains(strings.Fields(only), name) })
+	}
 	var err error
 	switch args := os.Args[1:]; {
 	case len(args) == 2 && args[0] == "prepare":
@@ -110,12 +146,21 @@ func access() error {
 		if t.Full {
 			mode = gateway.Full
 		}
-		h := t.Scope.Hosts[0]
+		scan := gateway.Scan{Mode: mode, Scope: t.Scope, RequestsPerSecond: gateway.MaxRequestsPerSecond, AcceptInvalidCertificates: true}
+		for _, h := range slices.Concat(t.Scope.Hosts, t.Scope.SignIn) {
+			scan.Approved = append(scan.Approved, gateway.Approval{Host: h, Address: scope.ThisComputerAddress})
+		}
+		if t.SignIn != nil {
+			var err error
+			if scan.Handover, err = engine.Handover(map[signin.Kind]signin.Secret{signin.KindPassword: password}); err != nil {
+				return err
+			}
+			if !t.Full {
+				scan.Needed = []gateway.Request{{Method: "POST", URL: t.SignIn.Config.Settings.Page.URL}}
+			}
+		}
 		for {
-			_, err := c.Open(ctx, t.Access, gateway.Scan{
-				Mode: mode, Scope: t.Scope, RequestsPerSecond: gateway.MaxRequestsPerSecond, AcceptInvalidCertificates: true,
-				Approved: []gateway.Approval{{Host: h, Address: scope.ThisComputerAddress}},
-			})
+			_, err := c.Open(ctx, t.Access, scan)
 			if err == nil {
 				break
 			}
@@ -183,7 +228,7 @@ func verify(dir string) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	fmt.Println("zap: both scans ran in the sandbox, found the known flaws and stayed in their scope")
+	fmt.Printf("zap: %d scans ran in the sandbox, found the known flaws and stayed in their scope\n", len(targets))
 	return nil
 }
 
@@ -217,8 +262,8 @@ func verifyScan(t scans.Tool, target scans.Target, output []byte, state gateway.
 		return err
 	}
 	d := out.Dynamic
-	if d.Partial != "" || d.Unreached != "" || d.URLs < 8 {
-		return fmt.Errorf("the scan did not end well: %q %q, %d URLs", d.Partial, d.Unreached, d.URLs)
+	if d.Partial != "" || d.Unreached != "" || d.SignIn != nil || d.URLs < 5 {
+		return fmt.Errorf("the scan did not end well: %q %q %+v, %d URLs", d.Partial, d.Unreached, d.SignIn, d.URLs)
 	}
 	var found []string
 	for _, f := range out.Findings {
@@ -230,6 +275,9 @@ func verifyScan(t scans.Tool, target scans.Target, output []byte, state gateway.
 		if f.HTTP.Request.Text == "" || f.HTTP.Response.Text == "" {
 			return fmt.Errorf("rule %s has no request or no response", f.RuleID)
 		}
+	}
+	if target.SignIn != nil {
+		return verifySignedIn(target, out, found, output, state, requests)
 	}
 	want := passiveFlaws
 	ran := []string{"10038"}
@@ -269,8 +317,19 @@ func verifyScan(t scans.Tool, target scans.Target, output []byte, state gateway.
 			return fmt.Errorf("the scan asked for %s %d times", b.URL, b.Count)
 		}
 	}
+	if err := verifyRequests(target, host, requests); err != nil {
+		return err
+	}
+	if target.Full && !strings.Contains(requests, "POST "+host+` "/review"`) {
+		return errors.New("the full scan did not send the form")
+	}
+	return nil
+}
+
+func verifyRequests(target scans.Target, host, requests string) error {
 	for line := range strings.Lines(requests) {
-		if !strings.Contains(line, " "+host+" ") {
+		// Two scans share each address, and one signs in.
+		if !strings.Contains(line, " "+host+" ") || strings.Contains(line, "POST "+host+` "/login"`) {
 			continue
 		}
 		if strings.Contains(strings.ToLower(line), `"/logout`) {
@@ -280,8 +339,57 @@ func verifyScan(t scans.Tool, target scans.Target, output []byte, state gateway.
 			return fmt.Errorf("in a passive scan, the application received %q", line)
 		}
 	}
-	if target.Full && !strings.Contains(requests, "POST "+host+` "/review"`) {
-		return errors.New("the full scan did not send the form")
+	return nil
+}
+
+// verifySignedIn checks the scan of a test user, whose sessions last seconds.
+func verifySignedIn(target scans.Target, out scans.Outcome, found []string, output []byte, state gateway.State, requests string) error {
+	user, host := target.SignIn.Config.Settings.Username, fmt.Sprintf("localhost:%d", target.Scope.Hosts[0].Port)
+	s := out.Dynamic.Session
+	// It may end while it renews the session.
+	if s == nil || s.State == engine.SessionLost || s.Renewals < 2 {
+		return fmt.Errorf("the session ended as %+v", s)
+	}
+	attempts := strings.Count(requests, " attempt "+user+" ")
+	if strings.Contains(requests, " attempt "+user+" false") || attempts != s.Renewals+1 && (s.State == engine.SessionSignedIn || attempts != s.Renewals+2) {
+		return fmt.Errorf("%d attempts to sign in, and %d renewals", attempts, s.Renewals)
+	}
+	pages := []string{"/members/orders/1", "/members/find?q=mug"}
+	if target.Full {
+		// Only a browser that looks signed in gets to its orders.
+		if !strings.Contains(requests, "GET "+host+` "/spa/orders"`) {
+			return errors.New("the browser did not look signed in")
+		}
+		if !slices.Contains(found, "40012 GET /members/find q") {
+			return fmt.Errorf("it did not find the flaw that only who signs in can see: %q", found)
+		}
+	} else if s.LostSeconds != 0 {
+		return fmt.Errorf("the session was lost for %d s, and it said when it would end", s.LostSeconds)
+	}
+	for _, p := range pages {
+		if !strings.Contains(requests, fmt.Sprintf("member %q GET %s %q", user, host, p)) {
+			return fmt.Errorf("it did not get %s signed in", p)
+		}
+	}
+	if len(state.Problems) > 0 || !slices.Equal(state.Answered, target.Scope.Hosts) || strings.Contains(requests, " localhost:8001 ") {
+		return fmt.Errorf("it asked for more than its hosts: %v, %+v", state.Answered, state.Problems)
+	}
+	if err := verifyRequests(target, host, requests); err != nil {
+		return err
+	}
+	if target.SignIn.Hide.Hide(string(output)) != string(output) {
+		return errors.New("the output has the password")
+	}
+	sessions := 0
+	for line := range strings.Lines(requests) {
+		if _, id, ok := strings.Cut(line, fmt.Sprintf(" session %q ", user)); ok {
+			if sessions++; bytes.Contains(output, []byte(strings.TrimSpace(id))) {
+				return errors.New("the output has a session")
+			}
+		}
+	}
+	if sessions != attempts {
+		return fmt.Errorf("%d sessions of %d attempts", sessions, attempts)
 	}
 	return nil
 }

@@ -30,10 +30,7 @@ const (
 	// same limit.
 	maxPicture = 8 << 20
 
-	maxDetail = 200
 	maxURL    = 2048
-	maxName   = 100
-	maxNames  = 20
 	maxMethod = 32
 )
 
@@ -129,22 +126,6 @@ func running(steps []Step) engine.Step {
 	return ""
 }
 
-var (
-	failures = []engine.Reason{
-		engine.ReasonPage, engine.ReasonField, engine.ReasonCredentials, engine.ReasonCode, engine.ReasonCertificate,
-		engine.ReasonPerson, engine.ReasonHost, engine.ReasonNoSession, engine.ReasonTimeout,
-	}
-	doubts = []engine.Reason{engine.ReasonSame, engine.ReasonCheck}
-	// problems are the reasons of the gateway that are not already one of the
-	// test.
-	problems = []gateway.Reason{
-		gateway.ReasonPath, gateway.ReasonPathAmbiguous, gateway.ReasonHostMismatch, gateway.ReasonProtocol, gateway.ReasonMalformed,
-		gateway.ReasonTooLarge, gateway.ReasonAddress, gateway.ReasonAddressNotApproved, gateway.ReasonSignInLimit,
-		gateway.ReasonUnresolved, gateway.ReasonUnreachable, gateway.ReasonCertificate, gateway.ReasonNoResponse,
-		gateway.ReasonClientCertificate, gateway.ReasonGateway,
-	}
-)
-
 // result reads how a test ended. hide has what must not be shown, and final
 // is what the gateway saw.
 func result(out []byte, steps []Step, hide *signin.Hider, final gateway.State) (Outcome, []byte, error) {
@@ -154,52 +135,19 @@ func result(out []byte, steps []Step, hide *signin.Hider, final gateway.State) (
 			r = l.Result
 		}
 	})
-	if r == nil || index(steps, r.Step) < 0 || (r.Index != nil && (*r.Index < 0 || *r.Index > 1000)) {
+	if r == nil {
 		return Outcome{}, nil, errOutput
 	}
-	switch r.Status {
-	case engine.Passed:
-		if r.Proof == nil || r.Reason != "" {
-			return Outcome{}, nil, errOutput
-		}
-		r.Index, r.Detail, r.Gateway, r.URL, r.Host, r.Picture = nil, "", "", "", nil, nil
-	case engine.NotConfirmed, engine.Failed:
-		if r.Proof != nil || !slices.Contains(map[engine.Status][]engine.Reason{engine.NotConfirmed: doubts, engine.Failed: failures}[r.Status], r.Reason) {
-			return Outcome{}, nil, errOutput
-		}
-		r.Ends = nil
-	default:
-		return Outcome{}, nil, errOutput
+	names := make([]engine.Step, len(steps))
+	for i, st := range steps {
+		names[i] = st.Step
 	}
-	show := func(s *string, most int) { *s = engine.Cut(hide.Hide(*s), most) }
-	show(&r.Detail, maxDetail)
-	show(&r.URL, maxURL)
-	if !slices.Contains(problems, gateway.Reason(r.Gateway)) {
-		r.Gateway = ""
+	if err := r.Verify(names, hide); err != nil {
+		return Outcome{}, nil, err
 	}
 	// A person may add it to the scope, so the gateway has to say it too.
-	if r.Host != nil && (r.Reason != engine.ReasonHost || !blocked(final, *r.Host) || hide.Hide(r.Host.Name) != r.Host.Name) {
+	if r.Host != nil && !blocked(final, *r.Host) {
 		r.Host = nil
-	}
-	if r.Ends != nil && r.Ends.Year() > 9999 {
-		r.Ends = nil
-	}
-	if p := r.Proof; p != nil {
-		show(&p.URL, maxURL)
-		show(&p.Shows, maxDetail)
-		show(&p.Lacks, maxDetail)
-		for _, a := range []*engine.Answer{&p.With, &p.Without} {
-			show(&a.Location, maxURL)
-			if a.Status < 0 || a.Status > 999 {
-				a.Status = 0
-			}
-		}
-		for _, names := range []*[]string{&p.Cookies, &p.Headers} {
-			*names = (*names)[:min(len(*names), maxNames)]
-			for i := range *names {
-				show(&(*names)[i], maxName)
-			}
-		}
 	}
 	picture := redraw(r.Picture)
 	r.Picture = nil

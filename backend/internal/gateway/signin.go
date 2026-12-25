@@ -103,6 +103,51 @@ type Request struct {
 	URL    string `json:"url"`
 }
 
+// needed says whether the request is one of those that the login test
+// recorded. Paths are compared as those of the findings, where a number or a
+// UUID is any other, and what the test hid of a path is any text.
+func (p *proxy) needed(r *http.Request, h scope.Host, path string) bool {
+	if changesMethod(r) {
+		return false
+	}
+	asked := strings.Split(scope.PathTemplate(parameters.ReplaceAllString(path, "")), "/")
+	return slices.ContainsFunc(p.scan.Needed, func(n Request) bool {
+		l, ok := scope.Locate(n.URL)
+		// With nothing but the mark, the test could not say which path it was.
+		if !ok || n.Method != r.Method || l.Host != h || l.Path == "/"+hidden {
+			return false
+		}
+		return slices.EqualFunc(strings.Split(scope.PathTemplate(l.Path), "/"), asked, func(known, asked string) bool {
+			return fits(known, asked)
+		})
+	})
+}
+
+// fits says whether a piece of a path is like a known one. What is hidden there
+// can be any text but the mark itself: the tool writes that one in a request
+// that is going to be blocked.
+func fits(known, asked string) bool {
+	before, rest, ok := strings.Cut(known, hidden)
+	if !ok {
+		return known == asked
+	}
+	if strings.Contains(asked, hidden) || !strings.HasPrefix(asked, before) {
+		return false
+	}
+	asked = asked[len(before):]
+	for {
+		between, more, ok := strings.Cut(rest, hidden)
+		if !ok {
+			return strings.HasSuffix(asked, rest)
+		}
+		i := strings.Index(asked, between)
+		if i < 0 {
+			return false
+		}
+		asked, rest = asked[i+len(between):], more
+	}
+}
+
 // window lets through at most signInRequests in any signInWindow.
 type window struct {
 	mu   sync.Mutex

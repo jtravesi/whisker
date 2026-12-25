@@ -230,7 +230,7 @@ func (p *proxy) check(r *http.Request, tunnel *scope.Host) (url.URL, scope.Host,
 	if !p.scan.Scope.AnyPath() && hasHeader(r.Header, pathHeaders) {
 		return u, h, ReasonPathAmbiguous
 	}
-	if p.scan.Mode == Passive && !harmless(r) {
+	if p.scan.Mode == Passive && !harmless(r) && !p.needed(r, h, u.Path) {
 		return u, h, ReasonMethod
 	}
 	if r.ContentLength > maxRequestBody {
@@ -262,8 +262,13 @@ func hasHeader(h http.Header, names []string) bool {
 
 // harmless says whether a passive scan may send the request.
 func harmless(r *http.Request) bool {
-	return (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions) &&
-		!hasHeader(r.Header, methodHeaders) && !methodInQuery(r.URL.RawQuery)
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions) && !changesMethod(r)
+}
+
+// changesMethod says whether some servers would read another method than the
+// one of the request.
+func changesMethod(r *http.Request) bool {
+	return hasHeader(r.Header, methodHeaders) || methodInQuery(r.URL.RawQuery)
 }
 
 // methodInQuery finds the parameter _method, which some applications, such

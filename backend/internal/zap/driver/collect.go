@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jtravesi/whisker/backend/internal/gateway"
@@ -20,23 +21,54 @@ const alertPage = 500
 // errFull: the output is over the limit of the job.
 var errFull = errors.New("the output is over the limit")
 
-// writer writes lines of JSON, up to a size.
+// writer writes lines of JSON, up to a size, and nothing after the end.
 type writer struct {
-	w    io.Writer
-	left int64
+	mu    sync.Mutex
+	w     io.Writer
+	left  int64
+	ended bool
+	// repeated are the last progress and the last state of the session. The
+	// worker only sees the last lines, so they are written again now and then.
+	repeated [2]repeated
 }
+
+type repeated struct {
+	line []byte
+	ago  int
+}
+
+// repeatAfter is how many lines later, fewer than the worker sees.
+const repeatAfter = 10
 
 func (w *writer) line(l report.Line) error {
 	b, err := json.Marshal(l)
 	if err != nil {
 		return err
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.ended {
+		return nil
+	}
 	// Room for the last line, which says that it did not fit.
 	if int64(len(b))+1 > w.left && (l.End == nil || l.End.Stopped != report.StoppedOutput) {
 		return errFull
 	}
 	w.left -= int64(len(b)) + 1
-	_, err = w.w.Write(append(b, '\n'))
+	w.ended = l.End != nil
+	b = append(b, '\n')
+	if l.Finding == nil && !w.ended {
+		for i, is := range []bool{l.Progress != nil, l.Session != nil} {
+			r := &w.repeated[i]
+			if r.ago++; is {
+				*r = repeated{line: b}
+			} else if r.ago >= repeatAfter && int64(len(r.line)) < w.left {
+				w.left -= int64(len(r.line))
+				b, r.ago = slices.Concat(b, r.line), 0
+			}
+		}
+	}
+	_, err = w.w.Write(b)
 	return err
 }
 
@@ -90,10 +122,17 @@ func (j *job) collect(ctx context.Context) error {
 			Rule: g.rule, Method: c.Method, URL: c.loc.Text, Confidence: c.Confidence, URLTotal: len(g.urls),
 			Param: report.Cut(report.Text(c.Param), report.MaxParam),
 		}
+		hide := func(s string) string { return s }
+		if j.keeper != nil {
+			sent, answered := msg.times()
+			hide, f.Unsure = j.keeper.Hiding(sent, answered).Hide, j.keeper.Unsure(sent)
+			msg.RequestHeader = j.keeper.Show(msg.RequestHeader, c.loc.Text)
+			f.Param = report.Cut(report.Text(hide(c.Param)), report.MaxParam)
+		}
 		var asked, answered []string
-		f.Request, asked = report.NewMessage(msg.RequestHeader, msg.RequestBody)
-		f.Response, answered = report.NewMessage(msg.ResponseHeader, msg.ResponseBody)
-		f.Evidence = report.Cut(report.HideIn(report.Text(c.Evidence), slices.Concat(asked, answered)), report.MaxEvidence)
+		f.Request, asked = report.NewMessage(msg.RequestHeader, msg.RequestBody, hide)
+		f.Response, answered = report.NewMessage(msg.ResponseHeader, msg.ResponseBody, hide)
+		f.Evidence = report.Cut(report.HideIn(report.Text(hide(c.Evidence)), slices.Concat(asked, answered)), report.MaxEvidence)
 		for u := range g.urls {
 			f.URLs = append(f.URLs, u)
 		}
@@ -122,16 +161,28 @@ func (j *job) collect(ctx context.Context) error {
 // message. A rule may take the gateway's answer for the application's.
 func (j *job) best(ctx context.Context, cases []found) (found, *zapMessage, error) {
 	slices.SortStableFunc(cases, func(a, b found) int { return confidences[b.Confidence] - confidences[a.Confidence] })
+	var unsure *zapMessage
+	var other found
 	for _, c := range cases {
 		var msg struct{ Message zapMessage }
 		if err := j.zap.call(ctx, "core/view/message", map[string]string{"id": c.MessageID}, &msg); err != nil {
 			return found{}, nil, err
 		}
-		if msg.Message.blockedBy() == "" {
-			return c, &msg.Message, nil
+		if msg.Message.blockedBy() != "" {
+			continue
 		}
+		if j.keeper != nil {
+			if sent, _ := msg.Message.times(); j.keeper.Unsure(sent) {
+				// Better one that surely had the session.
+				if unsure == nil {
+					other, unsure = c, &msg.Message
+				}
+				continue
+			}
+		}
+		return c, &msg.Message, nil
 	}
-	return found{}, nil, nil
+	return other, unsure, nil
 }
 
 // blocked returns the messages of the crawl that the gateway answered. ZAP
@@ -169,6 +220,9 @@ func (j *job) groups(ctx context.Context, blocked map[string]bool) ([]*group, er
 			a.Confidence = strings.ToLower(a.Confidence)
 			if err != nil || (!passive && !slices.Contains(j.cfg.Active, rule)) || confidences[a.Confidence] == 0 || blocked[a.MessageID] {
 				continue
+			}
+			if j.keeper != nil {
+				a.URL = j.keeper.HideURL(a.URL)
 			}
 			loc, ok := scope.Locate(a.URL)
 			if !ok || rules.Check(loc.Host, loc.Escaped) != nil {

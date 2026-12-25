@@ -245,7 +245,7 @@ func LoadProxy(getenv func(string) string) (Proxy, error) {
 		GatewayScansVolume: get("DOCKER_PROXY_GATEWAY_SCANS_VOLUME", "whisker_gateway-scans"),
 		MaxMemory:          int64(number("DOCKER_PROXY_MAX_MEMORY_MB", 8192, 64, 1024*1024)) * mib,
 		MaxNanoCPUs:        int64(number("DOCKER_PROXY_MAX_CPUS", 4, 1, 256)) * 1e9,
-		MaxPids:            int64(number("DOCKER_PROXY_MAX_PIDS", 1024, 16, 65536)),
+		MaxPids:            int64(number("DOCKER_PROXY_MAX_PIDS", 1536, 16, 65536)),
 		MaxLogBytes:        int64(number("DOCKER_PROXY_MAX_LOG_MB", 512, 1, 4096)) * mib,
 	}
 	if err := p.LogLevel.UnmarshalText([]byte(get("LOG_LEVEL", "info"))); err != nil {

@@ -22,6 +22,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/opengrep"
 	"github.com/jtravesi/whisker/backend/internal/scans"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/zap/report"
 )
 
@@ -35,8 +36,10 @@ const (
 	binary = "/usr/local/bin/zapdriver"
 	// maxTmp is the most that a job may keep in its /tmp: what it visits.
 	maxTmp = 1 << 30
-	// pids: Java and up to three browsers, which count every thread.
-	pids = 1024
+	// pids: Java and up to three browsers, which count every thread. A gray
+	// box scan may have one more, to sign in again.
+	pids        = 1024
+	pidsGrayBox = 1536
 	// maxGrace is the time a job has left to write what it found when its
 	// own limit ends.
 	maxGrace = 5 * time.Minute
@@ -93,6 +96,9 @@ func (t *tool) Spec(job scans.ToolJob) (jobs.Spec, error) {
 		Collect:     int64(grace * 3 / 4 / time.Second),
 		MemoryBytes: t.cfg.MemoryBytes, OutputBytes: int64(t.cfg.MaxOutputBytes),
 	}
+	if s := target.SignIn; s != nil {
+		cfg.SignIn = &s.Config
+	}
 	if target.Full {
 		cfg.Active, cfg.Helpers = t.rules.active, t.rules.helpers
 	}
@@ -104,10 +110,14 @@ func (t *tool) Spec(job scans.ToolJob) (jobs.Spec, error) {
 	if err != nil {
 		return jobs.Spec{}, err
 	}
+	threads := int64(pids)
+	if target.SignIn != nil {
+		threads = pidsGrayBox
+	}
 	return jobs.Spec{
 		Image: t.cfg.Image, Entrypoint: []string{binary}, Env: []string{report.ConfigEnv + "=" + string(b)},
 		Mounts:      []jobs.Mount{{Volume: t.cfg.ScansVolume, Subpath: target.Access.String(), Target: report.ScanDir, ReadOnly: true}},
-		Limits:      jobs.Limits{NanoCPUs: t.cfg.NanoCPUs, MemoryBytes: t.cfg.MemoryBytes, Pids: pids, Timeout: t.cfg.Timeout},
+		Limits:      jobs.Limits{NanoCPUs: t.cfg.NanoCPUs, MemoryBytes: t.cfg.MemoryBytes, Pids: threads, Timeout: t.cfg.Timeout},
 		TmpfsBytes:  min(maxTmp, t.cfg.MemoryBytes/4),
 		MaxStdout:   t.cfg.MaxOutputBytes,
 		LogMaxBytes: opengrep.LogMaxBytes(t.cfg.MaxOutputBytes),
@@ -139,6 +149,10 @@ func (t *tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 	dropped := map[string]int{}
 	seen := map[string]bool{}
 	var end *report.End
+	var session *engine.Session
+	if (job.Target.SignIn == nil) != !bytes.Contains(res.Stdout, []byte(`{"session":`)) {
+		return scans.Outcome{}, errors.New("zap output is not of this kind of scan")
+	}
 	for raw := range bytes.Lines(res.Stdout) {
 		if end != nil {
 			return scans.Outcome{}, errors.New("zap output goes on after its end")
@@ -148,6 +162,9 @@ func (t *tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 			return scans.Outcome{}, errors.New("decode zap output: invalid JSON")
 		}
 		end = line.End
+		if line.Session != nil {
+			session = line.Session
+		}
 		if line.Finding == nil {
 			continue
 		}
@@ -175,9 +192,14 @@ func (t *tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 	if end.NoBrowser {
 		t.logger.WarnContext(ctx, "zap could not use its browser: pages that need JavaScript may be missing", "scan_id", job.ScanID, "job_id", job.ID)
 	}
-	d, err := t.dynamic(*end, job.Target.Full)
+	d, err := t.dynamic(*end, job.Target)
 	if err != nil {
 		return scans.Outcome{}, err
+	}
+	if session != nil {
+		if s, ok := session.Verify(time.Now()); ok {
+			d.Session = &s
+		}
 	}
 	out.Dynamic = d
 	return out, nil
@@ -185,7 +207,7 @@ func (t *tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 
 var gatewayReason = regexp.MustCompile(`^[a-z_]{1,64}$`)
 
-func (t *tool) dynamic(end report.End, full bool) (*scans.Dynamic, error) {
+func (t *tool) dynamic(end report.End, target *scans.Target) (*scans.Dynamic, error) {
 	d := &scans.Dynamic{URLs: min(max(end.URLs, 0), 1<<30)}
 	switch end.Stopped {
 	case "":
@@ -196,10 +218,23 @@ func (t *tool) dynamic(end report.End, full bool) (*scans.Dynamic, error) {
 		d.Partial = scans.JobFailOutOfMemory
 	case report.StoppedError:
 		d.Partial = scans.JobFailToolError
+	case report.StoppedSession:
+		d.Partial = scans.JobFailSession
 	case report.StoppedOutput:
 		return nil, fmt.Errorf("%w: there are more findings than fit", scans.ErrOutputTooLarge)
 	default:
 		return nil, errors.New("zap output has an unknown end")
+	}
+	if s := target.SignIn; end.SignIn != nil {
+		if s == nil || end.SignIn.Status == engine.Passed {
+			return nil, errors.New("zap output has an unknown end")
+		}
+		if err := end.SignIn.Verify(engine.Steps(s.Config.Method, s.Config.Settings), s.Hide); err != nil {
+			return nil, err
+		}
+		end.SignIn.Picture = nil
+		d.SignIn = end.SignIn
+		return d, nil
 	}
 	if end.Unreached != "" {
 		if !gatewayReason.MatchString(end.Unreached) {
@@ -209,7 +244,7 @@ func (t *tool) dynamic(end report.End, full bool) (*scans.Dynamic, error) {
 		return d, nil
 	}
 	for _, id := range end.Rules {
-		if r, ok := t.rules.byID[id]; ok && (r.passive || full) {
+		if r, ok := t.rules.byID[id]; ok && (r.passive || target.Full) {
 			d.Rules = append(d.Rules, strconv.Itoa(id))
 		}
 	}
@@ -231,20 +266,25 @@ func (t *tool) finding(target *scans.Target, f report.Finding) (out scans.Findin
 	case !method.MatchString(f.Method) || !slices.Contains(confidences, f.Confidence):
 		return out, "", "bad method or confidence"
 	}
-	loc, ok := locate(target, f.URL)
+	hide := func(s string) string { return s }
+	if target.SignIn != nil {
+		hide = target.SignIn.Hide.Hide
+	}
+	loc, ok := locate(target, hide(f.URL))
 	if !ok {
 		return out, "", "outside the scope"
 	}
-	request, asked := message(f.Request)
-	response, answered := message(f.Response)
+	request, asked := message(f.Request, hide)
+	response, answered := message(f.Response, hide)
 	h := &scans.HTTP{
 		Method: f.Method, URL: loc.Text, Passive: r.passive,
-		Param:    report.Cut(report.Text(f.Param), report.MaxParam),
-		Evidence: report.Cut(report.HideIn(report.Text(f.Evidence), slices.Concat(asked, answered)), report.MaxEvidence),
+		Param:    report.Cut(report.Text(hide(f.Param)), report.MaxParam),
+		Unsure:   f.Unsure && target.SignIn != nil,
+		Evidence: report.Cut(report.HideIn(report.Text(hide(f.Evidence)), slices.Concat(asked, answered)), report.MaxEvidence),
 		Request:  request, Response: response,
 	}
 	for _, raw := range f.URLs[:min(len(f.URLs), report.MaxURLs)] {
-		if u, ok := locate(target, raw); ok && u.Host == loc.Host && !slices.Contains(h.URLs, u.Text) {
+		if u, ok := locate(target, hide(raw)); ok && u.Host == loc.Host && !slices.Contains(h.URLs, u.Text) {
 			h.URLs = append(h.URLs, u.Text)
 		}
 	}
@@ -269,7 +309,8 @@ func locate(target *scans.Target, raw string) (scope.Location, bool) {
 	return l, ok && target.Scope.Check(l.Host, l.Escaped) == nil
 }
 
-func message(m report.Message) (scans.HTTPMessage, []string) {
+func message(m report.Message, hide func(string) string) (scans.HTTPMessage, []string) {
+	m.Text = hide(m.Text)
 	m, secrets := m.Clean()
 	out := scans.HTTPMessage{Text: m.Text, Cut: m.Cut}
 	if m.BinaryType != "" && m.BinarySize > 0 {
@@ -280,9 +321,15 @@ func message(m report.Message) (scans.HTTPMessage, []string) {
 
 // Progress implements scans.Watched.
 func (t *tool) Progress(output []byte) (scans.Progress, bool) {
-	p, ok := report.Last(output)
-	if !ok || !slices.Contains([]report.Phase{report.Crawling, report.Passive, report.Active}, p.Phase) || p.URLs < 0 {
+	p, session, ok := report.Last(output)
+	if !ok || !slices.Contains([]report.Phase{report.SigningIn, report.Crawling, report.Passive, report.Active}, p.Phase) || p.URLs < 0 {
 		return scans.Progress{}, false
 	}
-	return scans.Progress{Phase: string(p.Phase), URLs: min(p.URLs, 1<<30)}, true
+	out := scans.Progress{Phase: string(p.Phase), URLs: min(p.URLs, 1<<30)}
+	if session != nil {
+		if s, ok := session.Verify(time.Now()); ok {
+			out.Session = &s
+		}
+	}
+	return out, true
 }

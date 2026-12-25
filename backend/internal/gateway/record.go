@@ -85,6 +85,8 @@ func newRecord(pages []string, start string) *record {
 func cut(s string, n int) string { return strings.Clone(s[:min(len(s), n)]) }
 
 func (r *record) block(method, url string, why Reason) {
+	// What the tool hid before asking (F-008).
+	url = strings.ReplaceAll(url, "%5Bhidden%5D", hidden)
 	g := group{cut(method, maxMethod), cut(url, maxRecordedURL), why}
 	r.mu.Lock()
 	defer r.mu.Unlock()

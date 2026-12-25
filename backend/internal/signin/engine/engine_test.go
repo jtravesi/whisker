@@ -560,7 +560,7 @@ func TestAt(t *testing.T) {
 func TestCodeIsNeverUsedTwice(t *testing.T) {
 	totp := &signin.TOTP{Algorithm: "SHA1", Digits: 6, Period: 30}
 	now := totp.Counter(time.Now())
-	e := &engine{cfg: Config{Settings: signin.Settings{TOTP: totp}}, creds: Credentials{signin.KindTOTPSeed: "JBSWY3DPEHPK3PXP"}, out: io.Discard, used: now + 1}
+	e := &engine{cfg: Config{Settings: signin.Settings{TOTP: totp}}, creds: Credentials{signin.KindTOTPSeed: "JBSWY3DPEHPK3PXP"}, emit: func(Line) error { return nil }, used: now + 1}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	if c, err := e.code(ctx); err == nil {

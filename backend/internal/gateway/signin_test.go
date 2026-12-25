@@ -191,6 +191,69 @@ func TestNeededRequestsHideTheSession(t *testing.T) {
 	}
 }
 
+// A passive scan of a test user can send what the login test recorded, and
+// nothing else that could change data.
+func TestNeededRequestsInAPassiveScan(t *testing.T) {
+	w := newWorld()
+	w.serve(t, "1.1.1.1:80", false, hello)
+	s := w.scans(t)
+	app := host("app.example.com", 80)
+	scan := Scan{Mode: Passive, Scope: scope.Scope{Hosts: []scope.Host{app}, Excluded: []string{"/admin"}}, Needed: []Request{
+		{"POST", "http://app.example.com/login"}, {"PUT", "http://app.example.com/flows/12/[hidden]/next"}, {"POST", "http://app.example.com/admin/login"},
+		{"POST", "http://app.example.com/auth/flow_[hidden]-x/send"}, {"POST", "http://app.example.com/[hidden]"},
+	}}
+	c := start(t, s, scan)
+	for _, x := range []struct {
+		method, url string
+		header      []string
+		why         Reason
+	}{
+		{"POST", "http://app.example.com/login?next=/", nil, ""},
+		{"PUT", "http://app.example.com/flows/99/any-session/next", nil, ""},
+		{"POST", "http://app.example.com/flows/99/any-session/next", nil, ReasonMethod},
+		{"PUT", "http://app.example.com/flows/99/any/other/next", nil, ReasonMethod},
+		{"PUT", "http://app.example.com/flows/mine/any-session/next", nil, ReasonMethod},
+		// The tool wrote the mark so that it is blocked.
+		{"PUT", "http://app.example.com/flows/12/%5Bhidden%5D/next", nil, ReasonMethod},
+		{"POST", "http://app.example.com/auth/flow_9f3c-x/send", nil, ""},
+		{"POST", "http://app.example.com/auth/flow_9f3c-y/send", nil, ReasonMethod},
+		{"POST", "http://app.example.com/auth/other_9f3c-x/send", nil, ReasonMethod},
+		{"POST", "http://app.example.com/delete", nil, ReasonMethod},
+		{"DELETE", "http://app.example.com/login", nil, ReasonMethod},
+		{"POST", "http://app.example.com/login/users", nil, ReasonMethod},
+		{"POST", "http://app.example.com/login", []string{"X-HTTP-Method-Override", "DELETE"}, ReasonMethod},
+		{"POST", "http://app.example.com/login?_method=DELETE", nil, ReasonMethod},
+		// The scope still counts.
+		{"POST", "http://app.example.com/admin/login", nil, ReasonPath},
+	} {
+		if _, why := c.send(x.method, x.url, x.header...); why != x.why {
+			t.Errorf("%s %s %v = %q, want %q", x.method, x.url, x.header, why, x.why)
+		}
+	}
+	// Without rules about paths, some applications write the session there.
+	open := scan
+	open.Scope.Excluded = nil
+	if _, why := start(t, s, open).send("POST", "http://app.example.com/login;jsessionid=0A1B"); why != "" {
+		t.Errorf("with the session in the path = %q", why)
+	}
+	// What the tool hid can be read in the record.
+	c.send("GET", "http://app.example.com/admin/%5Bhidden%5D/x")
+	if lines := c.finish().lines(); !slices.Contains(lines, "GET http://app.example.com/admin/[hidden]/x path_not_allowed 1") {
+		t.Errorf("blocked = %q", lines)
+	}
+	many := make([]Request, maxNeeded+1)
+	for name, change := range map[string]func(*Scan){
+		"full":     func(s *Scan) { s.Mode = Full },
+		"too many": func(s *Scan) { s.Needed = many },
+	} {
+		bad := scan
+		change(&bad)
+		if bad.validate() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 // issue returns a certificate with its key, in PEM, and one that signs others
 // if there is no parent.
 func issue(t *testing.T, name string, parent *tls.Certificate) (*tls.Certificate, Secret) {

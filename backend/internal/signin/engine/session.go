@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -150,6 +151,24 @@ func (j *jar) every(name string) []string {
 	return out
 }
 
+// now returns the last value of each cookie.
+func (j *jar) now() map[place]string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return maps.Clone(j.all)
+}
+
+// names returns the last value of each cookie, whatever its host.
+func (j *jar) names() map[string]string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := map[string]string{}
+	for p, v := range j.all {
+		out[p.name] = v
+	}
+	return out
+}
+
 func (h header) goes(u *url.URL) bool {
 	return slices.Contains(h.hosts, hostOf(u)) && (!h.secure || u.Scheme == "https")
 }
@@ -204,6 +223,16 @@ func (s *session) carries(u *url.URL) (cookies, headers []string) {
 		}
 	}
 	return cookies, headers
+}
+
+// header returns the value of one of its headers.
+func (s *session) header(name string) string {
+	for _, h := range s.headers {
+		if !h.cookie && h.name == name {
+			return h.value
+		}
+	}
+	return ""
 }
 
 // httpAuth answers a 401, only to the host it is for.

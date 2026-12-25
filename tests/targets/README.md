@@ -20,7 +20,7 @@ A small application of our own, in one Go file without dependencies. It keeps no
 | `/away` | Not a flaw: it redirects to another host, which a scan must not follow |
 | `/logout` | Not a flaw: the tests exclude it from the scope |
 
-It also has every way to sign in (F-008), for `make check-signin`. **Any user name works, always with the same password**, which is in `shop/signin.go` with the other credentials. A user name that starts with `code-` also needs a one-time code; with `code-masked`, its field hides what is typed. Sessions last 30 minutes, or what `SHOP_SESSION` says (`20s`, for example). It writes each attempt to sign in to its log.
+It also has every way to sign in (F-008), for `make check-signin`. **Any user name works, always with the same password**, which is in `shop/signin.go` with the other credentials. A user name that starts with `code-` also needs a one-time code; with `code-masked`, its field hides what is typed. Sessions last 30 minutes, or what `SHOP_SESSION` says (`20s`, for example). Those of a user name that starts with `short-` last 8 seconds, which their cookie says, and the first three of one that starts with `brief-` last 15 seconds, which nothing says. It writes each attempt to sign in and each session to its log.
 
 | Where | What |
 |---|---|
@@ -32,6 +32,8 @@ It also has every way to sign in (F-008), for `make check-signin`. **Any user na
 | `/memory` | A single-page application that only has its token in memory, and shows a dialog after signing in |
 | `/gate` | The form of `/login`, with status 401 |
 | `/framed` | The form inside a frame |
+| `/members/` | Pages that only who signs in sees, with the reflected cross-site scripting of `/members/find?q=`. The log says who asked for each one |
+| `/spa/orders` | Only a browser that looks signed in finds it |
 | `/odd` | Fields that only steps set by a person can find |
 | `/oauth/token` | OAuth 2.0, with client credentials and with a password |
 | `/basic/`, `/digest/`, `/ntlm/`, `/key/` | HTTP authentication, and an API key in a header |
@@ -39,4 +41,4 @@ It also has every way to sign in (F-008), for `make check-signin`. **Any user na
 | Port 8444 | HTTPS that asks for a client certificate issued to `customer` |
 | `/captcha`, `/sms`, `/quiet`, `/echo`, `/nested` | Logins that cannot end well: they need a person, no page changes, or the page writes the password |
 
-`make check-zap` scans it with the real ZAP and scope-gateway, and fails if one of these is not found or if something leaves the scope.
+`make check-zap` scans it with the real ZAP and scope-gateway, with and without signing in, and fails if one of these is not found or if something leaves the scope.

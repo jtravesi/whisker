@@ -33,6 +33,8 @@ type outcome struct {
 	changed bool
 	// before are the cookies that there were.
 	before map[string]string
+	// proof is what shows that there is a session.
+	proof Proof
 }
 
 func (e *engine) secret(k signin.Kind) string { return e.creds[k] }

@@ -9,6 +9,7 @@ package engine
 
 import (
 	"encoding/json"
+	"net/url"
 	"time"
 
 	"github.com/jtravesi/whisker/backend/internal/scope"
@@ -170,6 +171,8 @@ type Proof struct {
 	// that carry the session.
 	Cookies []string `json:"cookies,omitempty"`
 	Headers []string `json:"headers,omitempty"`
+	// page is the URL as it was asked for.
+	page *url.URL
 }
 
 // Answer is what a page said.

@@ -47,10 +47,12 @@ type accounts struct {
 
 	mu       sync.Mutex
 	sessions map[string]session
-	codes    map[string]bool
-	nonces   map[string]bool
-	ntlm     map[string]*ntlmState
-	once     string
+	// opened counts the sessions of each user.
+	opened map[string]int
+	codes  map[string]bool
+	nonces map[string]bool
+	ntlm   map[string]*ntlmState
+	once   string
 }
 
 type session struct {
@@ -60,11 +62,28 @@ type session struct {
 	half bool
 }
 
+// Some users have shorter sessions: all those of "short-…", whose cookie says
+// it, and the first three of "brief-…", where nothing does.
+const (
+	short = 8 * time.Second
+	brief = 15 * time.Second
+)
+
 func (a *accounts) open(user string, half bool) string {
 	id := rand.Text()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.sessions[id] = session{user: user, ends: time.Now().Add(a.life), half: half}
+	life := a.life
+	a.opened[user]++
+	switch {
+	case strings.HasPrefix(user, "short-"):
+		life = short
+	case strings.HasPrefix(user, "brief-") && a.opened[user] <= 3:
+		life = brief
+	}
+	a.sessions[id] = session{user: user, ends: time.Now().Add(life), half: half}
+	// So that a test can look for it where it should not be.
+	log.Printf("session %q %s", user, id)
 	return id
 }
 
@@ -75,8 +94,13 @@ func (a *accounts) find(id string) (session, bool) {
 	return s, ok && time.Now().Before(s.ends)
 }
 
+// user returns who has signed in, with the form or in the single-page
+// application.
 func (a *accounts) user(r *http.Request) (string, bool) {
 	c, err := r.Cookie("session")
+	if err != nil {
+		c, err = r.Cookie("token")
+	}
 	if err != nil {
 		return "", false
 	}
@@ -116,7 +140,13 @@ func (a *accounts) code(user, got string) bool {
 }
 
 func (a *accounts) cookie(w http.ResponseWriter, id string) {
-	http.SetCookie(w, &http.Cookie{Name: "session", Value: id, Path: "/", HttpOnly: true, MaxAge: int(a.life.Seconds())})
+	c := &http.Cookie{Name: "session", Value: id, Path: "/", HttpOnly: true, MaxAge: int(a.life.Seconds())}
+	if s, _ := a.find(id); strings.HasPrefix(s.user, "short-") {
+		c.MaxAge = int(short.Seconds())
+	} else if strings.HasPrefix(s.user, "brief-") {
+		c.MaxAge = 0
+	}
+	http.SetCookie(w, c)
 }
 
 func reply(w http.ResponseWriter, status int, v any) {
@@ -207,6 +237,32 @@ func (a *accounts) routes(mux *http.ServeMux) {
 		}
 		page(w, `<h1>Account of %s</h1><label>Project code <input name="project_code"></label><a href="/logout">Sign out</a>`, html.EscapeString(user))
 	})
+
+	// Pages that only who has signed in can see, with a flaw. The log says who
+	// asked for each one.
+	member := func(next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			user, ok := a.user(r)
+			log.Printf("member %q %s %s %q", user, r.Method, r.Host, r.URL.RequestURI())
+			if !ok {
+				http.Redirect(w, r, "/login", http.StatusFound)
+				return
+			}
+			next(w, r)
+		}
+	}
+	mux.HandleFunc("GET /members/{$}", member(func(w http.ResponseWriter, _ *http.Request) {
+		page(w, `<h1>Members</h1><a href="/members/orders/1">Order</a> <a href="/members/find?q=mug">Find</a> <a href="/sso">Staff</a>
+<a href="/login">Change user</a> <a href="/logout">Sign out</a><form action="/members/note" method="post"><input name="text" value="nice"><input type="submit"></form>`)
+	}))
+	mux.HandleFunc("GET /members/orders/{id}", member(func(w http.ResponseWriter, r *http.Request) {
+		page(w, "<p>Order %s</p>", html.EscapeString(r.PathValue("id")))
+	}))
+	mux.HandleFunc("GET /members/find", member(func(w http.ResponseWriter, r *http.Request) {
+		page(w, "<p>Found %s</p>", r.URL.Query().Get("q"))
+	}))
+	mux.HandleFunc("POST /members/note", member(func(w http.ResponseWriter, _ *http.Request) { page(w, "<p>Thanks</p>") }))
+	mux.HandleFunc("GET /spa/orders", func(w http.ResponseWriter, _ *http.Request) { page(w, `<p>Orders</p><a href="/members/">Members</a>`) })
 
 	// The user name first, and the password on another page. Its button only
 	// works with JavaScript.
@@ -474,6 +530,8 @@ customElements.define("shop-login", class extends HTMLElement {
   async home(root, token) {
     const r = await fetch("/api/me", { headers: { Authorization: "Bearer " + token } });
     root.textContent = "Hello, " + (await r.json()).user;
+    // Only who has signed in, and in a browser, gets to this one.
+    if (r.ok) document.body.append(Object.assign(document.createElement("a"), { href: ["", "spa", "or" + "ders"].join("/"), textContent: "Orders" }));
   }
 });
 </script></body></html>`
