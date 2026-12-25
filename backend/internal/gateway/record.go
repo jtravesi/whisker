@@ -1,7 +1,10 @@
 package gateway
 
 import (
+	"cmp"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +19,8 @@ const (
 	// maxNotApproved bounds the addresses kept for one host: a name can
 	// give a new one every time.
 	maxNotApproved = 64
+	// maxStart bounds the URLs that the start URL redirects to.
+	maxStart = 10
 )
 
 type group struct {
@@ -40,12 +45,23 @@ type record struct {
 	answered map[scope.Host]bool
 	// pages are those asked for, and whether they gave a response.
 	pages map[string]bool
+	// start has the start URL and those it redirects to. watch: there is one.
+	start      map[string]bool
+	watch      bool
+	startError int
+	startWell  bool
 }
 
-func newRecord(pages []string) *record {
-	r := &record{groups: map[group]int64{}, problems: map[problem][]netip.Addr{}, answered: map[scope.Host]bool{}, pages: make(map[string]bool, len(pages))}
+func newRecord(pages []string, start string) *record {
+	r := &record{
+		start:  map[string]bool{},
+		groups: map[group]int64{}, problems: map[problem][]netip.Addr{}, answered: map[scope.Host]bool{}, pages: make(map[string]bool, len(pages)),
+	}
 	for _, p := range pages {
 		r.pages[p] = false
+	}
+	if u, err := url.Parse(start); err == nil && start != "" {
+		r.start[urlKey(u)], r.watch = true, true
 	}
 	return r
 }
@@ -88,19 +104,62 @@ func (r *record) request() {
 	r.sent++
 }
 
-func (r *record) answer(h scope.Host, path string) {
-	if path == "" {
-		path = "/"
+// refused says whether a status code tells nothing about the page: the target
+// did not let the scan see it, or failed. What was there can still be there,
+// which is not so for a page that does not exist.
+func refused(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotAcceptable, http.StatusProxyAuthRequired,
+		http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusUnavailableForLegalReasons:
+		return true
 	}
+	return status >= http.StatusInternalServerError
+}
+
+// urlKey names a URL to compare it, or is empty if it is not one of a site or
+// is too long to keep.
+func urlKey(u *url.URL) string {
+	l, ok := scope.Locate(u.String())
+	if !ok || len(l.Escaped)+len(u.RawQuery) > scope.MaxURLBytes {
+		return ""
+	}
+	return l.HostPort() + l.Escaped + "?" + u.RawQuery
+}
+
+func (r *record) answer(h scope.Host, u url.URL, method string, resp *http.Response) {
 	page := ""
-	if len(r.pages) > 0 { // the map itself never changes
-		page = scope.Location{Host: h, Path: path}.PageID()
+	// What these answer can be right when the page itself is refused, as with
+	// the questions that a browser asks before a request to another site.
+	if len(r.pages) > 0 && method != http.MethodOptions && method != http.MethodHead && !refused(resp.StatusCode) {
+		page = scope.Location{Host: h, Path: cmp.Or(u.Path, "/")}.PageID()
+	}
+	asked, next := "", ""
+	if r.watch && method == http.MethodGet {
+		asked = urlKey(&u)
+		if to := resp.Header.Get("Location"); to != "" && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			if ref, err := u.Parse(to); err == nil {
+				next = urlKey(ref)
+			}
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.answered[h] = true
 	if _, ok := r.pages[page]; ok {
 		r.pages[page] = true
+	}
+	if asked == "" || !r.start[asked] {
+		return
+	}
+	switch {
+	case next != "":
+		if len(r.start) < maxStart {
+			r.start[next] = true
+		}
+	case resp.StatusCode < http.StatusBadRequest:
+		r.startWell = true
+	case r.startError == 0:
+		r.startError = resp.StatusCode
 	}
 }
 
@@ -121,6 +180,9 @@ func (r *record) state(hosts []scope.Host, final bool) State {
 				out.Problems = append(out.Problems, Problem{Host: h, Reason: why, Addresses: slices.Clone(addrs)})
 			}
 		}
+	}
+	if !r.startWell {
+		out.StartError = r.startError
 	}
 	if final {
 		for _, g := range r.order {

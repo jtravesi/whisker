@@ -2954,6 +2954,13 @@ components:
               type: integer
               format: int64
               description: Those outside its scope, which were not let through
+        start_error:
+          type: integer
+          minimum: 400
+          maximum: 999
+          description: >-
+            Status code of the target's start URL, or of where it redirects, once the job ends, if
+            it only answered with errors. The scan may have missed flaws: the target may be refusing it.
         files:
           type: object
           description: What the tool looked at, once done; absent for tools that do not report it (`trivy-*`)

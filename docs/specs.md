@@ -362,6 +362,7 @@ Targets, their scope and their authorisation are in F-002.
 
 **How it ends**
 - The job fails with one of the reasons of F-004, or with one of these: the target cannot be reached, its certificate is not valid, or its address is not allowed. The last one happens when a name now resolves to an address without approval; if it can be approved, the admins are asked.
+- When the start URL, or the page it redirects to, only answers with errors (4xx or 5xx), the scan goes on, because other pages can work. Its page and the findings lists warn that it may have missed flaws, with the status code.
 - When it reaches the time limit, the job fails with the reason "timeout", but the findings ZAP had until then are kept and the page says they are partial. This is the exception to F-004, where a failed job keeps none.
 - Cancelling stops the traffic within 10 seconds. A cancelled job keeps no findings.
 - A job interrupted by a worker restart starts again from the beginning, if its target's address approvals are still valid.
@@ -383,7 +384,7 @@ Targets, their scope and their authorisation are in F-002.
 
 - So a header missing on 40 pages is one vulnerability, which lists the URLs affected. At most 500 are kept per scan, with the total.
 - In the path, segments that are numbers or UUIDs count as equal: `/orders/1` and `/orders/2` are the same.
-- A vulnerability becomes `fixed` when a later scan of the same target no longer finds it, if its ZAP job finished, ran that rule, and got a response from at least one of the URLs affected. A passive scan never fixes what only the active scan can find.
+- A vulnerability becomes `fixed` when a later scan of the same target no longer finds it, if its ZAP job finished, ran that rule, and could see at least one of the URLs affected. An answer of 401, 403, 406, 407, 408, 429, 451 or 5xx does not count: the target refused whisker or failed, so the vulnerability can still be there. Neither does the answer to a `HEAD` or `OPTIONS` request. So one that is solved by refusing access to its page stays `open` until a person marks it as `fixed`. A passive scan never fixes what only the active scan can find.
 - A scan only changes vulnerabilities of its own target. Those of a deleted target keep their status until someone changes it.
 - A vulnerability is **new** when the newest finished scan of its target is the first that found it. Nothing is new in a target's first finished scan. For the SAST categories, "new" now refers to the project's newest finished SAST scan, so scans of one mode do not hide what is new in the other.
 - Known limits, documented for users: a passive issue marked as a false positive or accepted risk covers the pages found later on that host, and moving a page to another path gives a new vulnerability.

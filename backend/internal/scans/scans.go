@@ -166,9 +166,11 @@ type Job struct {
 	Partial bool
 	// Of scans of a target: the phase is the last one, and the figures are
 	// those so far.
-	Phase      *string
-	URLs       *int32
-	Requests   *Requests
+	Phase    *string
+	URLs     *int32
+	Requests *Requests
+	// StartError is the status code of the start URL, if it only gave errors.
+	StartError *int32
 	StartedAt  *time.Time
 	FinishedAt *time.Time
 }
@@ -635,7 +637,7 @@ func attachJobs(ctx context.Context, q *sqlc.Queries, scans []Scan, ids []uuid.U
 			Tool: j.Tool, Status: Status(j.Status), FailReason: j.FailReason, Findings: j.Findings,
 			StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 			Manifests: j.Manifests, DatabaseUpdatedAt: j.DatabaseUpdatedAt,
-			Partial: j.Partial, Phase: j.Phase, URLs: j.Urls,
+			Partial: j.Partial, Phase: j.Phase, URLs: j.Urls, StartError: j.StartError,
 		}
 		if j.RequestsSent != nil && j.RequestsBlocked != nil {
 			job.Requests = &Requests{Sent: *j.RequestsSent, Blocked: *j.RequestsBlocked}

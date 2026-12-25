@@ -334,6 +334,7 @@ Built in the findings part of 0.3, from the drawn patterns:
 - Parameter says "None" without a reason, and Evidence is left out when the tool gives none. Path template belongs to 0.5, with the correlation of code and HTTP.
 - The affected URLs have no method: only the URL is kept. The list is left out when the only URL is that of the location. With more than 500, it says how many are kept.
 - The note of a cut text gives what whisker keeps, 16 KB, not how long it was.
+- **Approved, not drawn**: when the start URL only answers with errors, the scan page and the findings lists have the notice of Partial results, with the status code and, on the scan page, what to check.
 
 The user in the sidebar is always an admin in these boards; the role that matters is the one in the project header. The light sources use the off-palette values of iteration 1b; the existing tokens are kept.
 

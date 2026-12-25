@@ -104,7 +104,7 @@ func (s *Scheduler) permission(ctx context.Context, job ToolJob) (gateway.Scan, 
 	q, t := sqlc.New(s.pool), job.Target
 	out := gateway.Scan{
 		Mode: gateway.Passive, Scope: t.Scope, RequestsPerSecond: t.RequestsPerSecond,
-		AcceptInvalidCertificates: t.AcceptInvalidCerts, Approved: []gateway.Approval{},
+		AcceptInvalidCertificates: t.AcceptInvalidCerts, Approved: []gateway.Approval{}, Start: t.StartURL,
 	}
 	if t.Full {
 		out.Mode = gateway.Full
@@ -478,7 +478,11 @@ func (s *Scheduler) keepFigures(ctx context.Context, log *slog.Logger, job ToolJ
 
 // storeAccess stores what the access of a job did, once the job has ended.
 func storeAccess(ctx context.Context, q *sqlc.Queries, job ToolJob, st gateway.State) error {
-	n, err := q.SetScanJobFigures(ctx, sqlc.SetScanJobFiguresParams{ID: job.ID, RequestsSent: st.Sent, RequestsBlocked: st.BlockedTotal})
+	figures := sqlc.SetScanJobFiguresParams{ID: job.ID, RequestsSent: st.Sent, RequestsBlocked: st.BlockedTotal}
+	if st.StartError != 0 {
+		figures.StartError = new(int32(st.StartError)) //nolint:gosec // a status code
+	}
+	n, err := q.SetScanJobFigures(ctx, figures)
 	if err != nil || n == 0 || len(st.Blocked) == 0 {
 		return err
 	}

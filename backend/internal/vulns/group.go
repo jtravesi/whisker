@@ -31,7 +31,7 @@ type Target struct {
 	ID uuid.UUID
 	// Rules that ran until the end.
 	Rules []string
-	// Answered are the pages (scope.Location.PageID) that gave a response, of
+	// Answered are the pages (scope.Location.PageID) that could be seen, of
 	// those with vulnerabilities that the scan could fix.
 	Answered []string
 	// Partial: the job ran out of time, so it fixes nothing.

@@ -126,10 +126,15 @@ export function FindingsPage() {
         <>
           {pending && <ActiveNotice scan={pending} base={base} showing={selected} />}
           {selected ? (
-            <OutcomeNotice scan={selected} />
+            <OutcomeNotice scan={selected} base={base} />
           ) : (
             newest.map((x) => (
-              <OutcomeNotice key={x.id} scan={x} earlier={finished.some((y) => precedes(y, x))} />
+              <OutcomeNotice
+                key={x.id}
+                scan={x}
+                base={base}
+                earlier={finished.some((y) => precedes(y, x))}
+              />
             ))
           )}
           {findings.isError && !findings.data ? (

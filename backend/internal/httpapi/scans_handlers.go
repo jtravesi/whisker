@@ -134,6 +134,9 @@ func toScan(s scans.Scan) Scan {
 		}
 		job.Manifests, job.DatabaseUpdatedAt = optInt64(j.Manifests), j.DatabaseUpdatedAt
 		job.Phase, job.Urls = (*ScanJobPhase)(j.Phase), optInt64(j.URLs)
+		if j.StartError != nil {
+			job.StartError = new(int(*j.StartError))
+		}
 		if j.Partial {
 			job.Partial = &j.Partial
 		}

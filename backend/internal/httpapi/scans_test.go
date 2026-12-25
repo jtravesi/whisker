@@ -329,7 +329,7 @@ func TestScanOfTargetShape(t *testing.T) {
 		},
 		Jobs: []scans.Job{{
 			Tool: "zap", Status: scans.StatusFailed, FailReason: new(scans.JobFailTimeout), Partial: true, Findings: new(int32(3)),
-			Phase: new("active"), URLs: new(int32(40)), Requests: &scans.Requests{Sent: 900, Blocked: 12},
+			Phase: new("active"), URLs: new(int32(40)), Requests: &scans.Requests{Sent: 900, Blocked: 12}, StartError: new(int32(403)),
 		}},
 	}
 	rec := serve(w.h, http.MethodGet, w.scansPath()+"/"+uuid.NewString(), "", w.as("viewer")...)
@@ -345,7 +345,7 @@ func TestScanOfTargetShape(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"allowed_paths":[],"excluded_paths":[]`) {
 		t.Errorf("scope: %s", rec.Body)
 	}
-	if j := s.Jobs[0]; !*j.Partial || *j.Findings != 3 || *j.Phase != ScanJobPhaseActive || *j.Urls != 40 || j.Requests.Sent != 900 || j.Requests.Blocked != 12 {
+	if j := s.Jobs[0]; !*j.Partial || *j.Findings != 3 || *j.Phase != ScanJobPhaseActive || *j.Urls != 40 || j.Requests.Sent != 900 || j.Requests.Blocked != 12 || *j.StartError != 403 {
 		t.Errorf("job = %+v", j)
 	}
 }

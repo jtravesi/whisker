@@ -1667,6 +1667,8 @@ export interface components {
                  */
                 blocked: number;
             };
+            /** @description Status code of the target's start URL, or of where it redirects, once the job ends, if it only answered with errors. The scan may have missed flaws: the target may be refusing it. */
+            start_error?: number;
             /** @description What the tool looked at, once done; absent for tools that do not report it (`trivy-*`) */
             files?: {
                 /** Format: int64 */

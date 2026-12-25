@@ -447,6 +447,7 @@ func TestTargetJobOutcomes(t *testing.T) {
 				{Method: "GET", URL: "https://cdn.example.com/a.js", Reason: gateway.ReasonHost, Count: 2},
 				{URL: "", Reason: gateway.ReasonMalformed, Count: 1},
 			}
+			f.access.state.StartError = 403
 			f.sched.Process(f.ctx, f.claim())
 			got := f.get(s.ID)
 			j := got.Jobs[0]
@@ -462,6 +463,12 @@ func TestTargetJobOutcomes(t *testing.T) {
 			}
 			if j.Requests == nil || *j.Requests != (Requests{Sent: 12, Blocked: 3}) {
 				t.Errorf("requests = %+v", j.Requests)
+			}
+			if j.StartError == nil || *j.StartError != 403 {
+				t.Errorf("start error = %v", deref(j.StartError))
+			}
+			if f.access.opened[0].Start != got.Target.StartURL {
+				t.Errorf("start URL = %q", f.access.opened[0].Start)
 			}
 			if c.partial && (j.URLs == nil || *j.URLs != 5) {
 				t.Errorf("URLs = %v", deref(j.URLs))

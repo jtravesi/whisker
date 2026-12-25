@@ -4,7 +4,14 @@ import { Link } from "react-router";
 import { Icon } from "../../components/icons.tsx";
 import { Button, Notice } from "../../components/ui.tsx";
 import p from "../projects/projects.module.css";
-import { formatCount, listNames, TOOLS, type Scan, type ScanJob } from "../scans/format.ts";
+import {
+  formatCount,
+  listNames,
+  startError,
+  TOOLS,
+  type Scan,
+  type ScanJob,
+} from "../scans/format.ts";
 import s from "./findings.module.css";
 
 const FAILURE_PHRASES: Record<NonNullable<ScanJob["fail_reason"]>, string> = {
@@ -23,12 +30,30 @@ const FAILURE_PHRASES: Record<NonNullable<ScanJob["fail_reason"]>, string> = {
  */
 export function OutcomeNotice({
   scan,
-  earlier = false,
+  base,
+  earlier,
 }: {
   scan: Scan;
+  /** Path of its project. */
+  base: string;
   /** Findings of earlier scans fill in for the tools that failed. */
   earlier?: boolean;
 }) {
+  const status = startError(scan);
+  return (
+    <>
+      <EndNotice scan={scan} earlier={earlier ?? false} />
+      {status !== null && (
+        <Notice tone="warning" icon="alert">
+          <strong>Scan #{scan.number} may have missed flaws.</strong> The start URL answered{" "}
+          {status}. <Link to={`${base}/scans/${scan.id}`}>Scan details</Link>
+        </Notice>
+      )}
+    </>
+  );
+}
+
+function EndNotice({ scan, earlier }: { scan: Scan; earlier: boolean }) {
   const rest = earlier
     ? "Findings of the tools that did not finish are from earlier scans."
     : "Showing findings from the tools that finished.";

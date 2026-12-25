@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -839,6 +840,9 @@ func TestProxyPagesThatAnswered(t *testing.T) {
 		if r.URL.Path == "/gone" {
 			rw.WriteHeader(http.StatusNotFound)
 		}
+		if status, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/status")); err == nil {
+			rw.WriteHeader(status)
+		}
 	})
 	id := func(path string) string {
 		return scope.Location{Host: host("app.example.com", 80), Path: path}.PageID()
@@ -849,14 +853,93 @@ func TestProxyPagesThatAnswered(t *testing.T) {
 	scan.Approved = []Approval{{host("app.example.com", 80), netip.MustParseAddr("10.0.0.5")}}
 	other := scope.Location{Host: host("down.example.com", 80), Path: "/"}.PageID()
 	scan.Pages = []string{id("/"), id("/orders/1"), id("/gone"), id("/never"), id("/logout"), other}
+	// Those that do not let the scan see the page say nothing about it.
+	refusals := []string{"/status401", "/status403", "/status406", "/status407", "/status408", "/status429", "/status451", "/status500", "/status503"}
+	for _, path := range refusals {
+		scan.Pages = append(scan.Pages, id(path))
+	}
 	c := start(t, w.scans(t), scan)
 	for _, u := range []string{"http://app.example.com", "http://app.example.com/orders/22?a=b", "http://app.example.com/gone",
 		"http://app.example.com/logout", "http://app.example.com/more", "http://down.example.com/"} {
 		c.send("GET", u)
 	}
+	for _, path := range refusals {
+		if status, _ := c.send("GET", "http://app.example.com"+path); path != fmt.Sprint("/status", status) {
+			t.Errorf("%s = %d", path, status)
+		}
+	}
+	// These are answered well, but they do not show the page.
+	for _, method := range []string{http.MethodOptions, http.MethodHead} {
+		c.send(method, "http://app.example.com/never")
+	}
 	want := []string{id("/"), id("/orders/1"), id("/gone")}
 	slices.Sort(want)
 	if got := c.finish().Pages; !slices.Equal(got, want) {
 		t.Errorf("pages = %q, want %q", got, want)
+	}
+}
+
+// The worker warns when the start URL only answers with errors.
+func TestProxyStartError(t *testing.T) {
+	const start1 = "http://app.example.com/tenants/42?route=shop"
+	for _, x := range []struct {
+		name string
+		// Each one is a method, a path, and the status and Location to answer.
+		sends []string
+		want  int
+	}{
+		{"never asked", []string{"GET /other 403"}, 0},
+		{"refused", []string{"GET /tenants/42?route=shop 403", "GET /tenants/42?route=shop 503", "GET /other 200"}, 403},
+		{"well later", []string{"GET /tenants/42?route=shop 503", "GET /tenants/42?route=shop 200", "GET /tenants/42?route=shop 500"}, 0},
+		{"well with another method", []string{"GET /tenants/42?route=shop 404", "OPTIONS /tenants/42?route=shop 200", "HEAD /tenants/42?route=shop 200"}, 404},
+		{"well in others like it", []string{"GET /tenants/42?route=shop 403", "GET /tenants/7?route=shop 200", "GET /tenants/42?route=help 200"}, 403},
+		{"not a redirect", []string{"GET /tenants/42?route=shop 304"}, 0},
+		{"redirects to an error", []string{"GET /tenants/42?route=shop 302 /in", "GET /in 301 http://app.example.com:80/login?a=1#top", "GET /login?a=1 403"}, 403},
+		{"redirects to a page", []string{"GET /tenants/42?route=shop 302 ../login", "GET /login 200", "GET /login 403"}, 0},
+		{"redirects to itself", []string{"GET /tenants/42?route=shop 302 " + start1, "GET /tenants/42?route=shop 429"}, 429},
+		{"redirects out", []string{"GET /tenants/42?route=shop 302 https://other.example.com/", "GET /other 500"}, 0},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			w := newWorld()
+			w.set("app.example.com", "1.1.1.1")
+			w.serve(t, "1.1.1.1:80", false, func(rw http.ResponseWriter, r *http.Request) {
+				status, _ := strconv.Atoi(r.Header.Get("Status"))
+				if to := r.Header.Get("To"); to != "" {
+					rw.Header().Set("Location", to)
+				}
+				rw.WriteHeader(status)
+			})
+			scan := valid()
+			scan.Approved, scan.Scope, scan.Start = nil, scope.Scope{Hosts: []scope.Host{host("app.example.com", 80)}}, start1
+			c := start(t, w.scans(t), scan)
+			c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			for _, send := range x.sends {
+				f := append(strings.Fields(send), "")
+				c.send(f[0], "http://app.example.com"+f[1], "Status", f[2], "To", f[3])
+			}
+			if got := c.finish().StartError; got != x.want {
+				t.Errorf("start error = %d, want %d", got, x.want)
+			}
+		})
+	}
+	scan := valid()
+	if scan.Start = "/"; scan.validate() == nil {
+		t.Error("a start URL without a host is valid")
+	}
+}
+
+// Redirects come from the target, so what they add is bounded.
+func TestRecordStartLimit(t *testing.T) {
+	r := newRecord(nil, "http://a.example/0")
+	for i := range 100 {
+		resp := &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {fmt.Sprint("/", i+1)}}}
+		r.answer(host("a.example", 80), url.URL{Scheme: "http", Host: "a.example", Path: fmt.Sprint("/", i)}, http.MethodGet, resp)
+	}
+	if len(r.start) != maxStart {
+		t.Errorf("%d URLs", len(r.start))
+	}
+	long := url.URL{Scheme: "http", Host: "a.example", Path: "/", RawQuery: strings.Repeat("q", scope.MaxURLBytes)}
+	if key := urlKey(&long); key != "" {
+		t.Errorf("a key of %d bytes", len(key))
 	}
 }
