@@ -188,6 +188,9 @@ func inUTF8(kind string, body []byte) []byte {
 // nobody has looked at the credentials yet.
 func (e *engine) deliver(ctx context.Context, s *session, m message) (*answer, error) {
 	for range maxRedirects {
+		if t, ok := newAttempt(m.method, m.url, m.body, func(text string) bool { return e.hide.Hide(text) != text }); ok {
+			e.attempts = append(e.attempts, t)
+		}
 		a, err := e.send(ctx, s, m)
 		if err != nil {
 			return nil, err

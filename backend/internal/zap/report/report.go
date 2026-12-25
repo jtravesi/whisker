@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 )
 
 const (
@@ -54,6 +55,9 @@ type Config struct {
 	Collect     int64 `json:"collect"`
 	MemoryBytes int64 `json:"memory_bytes"`
 	OutputBytes int64 `json:"output_bytes"`
+	// SignIn is how to sign in, in a gray box scan (F-008). The credentials
+	// come through the gateway's handover.
+	SignIn *engine.Config `json:"sign_in,omitempty"`
 }
 
 // Line is one line of the output: exactly one of its fields is set. Start
@@ -63,6 +67,10 @@ type Line struct {
 	Progress *Progress `json:"progress,omitempty"`
 	Finding  *Finding  `json:"finding,omitempty"`
 	End      *End      `json:"end,omitempty"`
+	// Session says how the one of a gray box scan goes, and Code is the
+	// number of the one-time code that is about to be used.
+	Session *engine.Session `json:"session,omitempty"`
+	Code    int64           `json:"code,omitempty"`
 }
 
 // Start says what the image has.
@@ -75,11 +83,12 @@ type Start struct {
 // Phase is what a job is doing.
 type Phase string
 
-// Phases, in order (F-007).
+// Phases, in order (F-007, F-008).
 const (
-	Crawling Phase = "crawling"
-	Passive  Phase = "passive"
-	Active   Phase = "active"
+	SigningIn Phase = "signing_in"
+	Crawling  Phase = "crawling"
+	Passive   Phase = "passive"
+	Active    Phase = "active"
 )
 
 // Progress is how a running job goes.
@@ -104,6 +113,8 @@ type Finding struct {
 	// URLs affected, at most MaxURLs, and how many there were.
 	URLs     []string `json:"urls"`
 	URLTotal int      `json:"url_total"`
+	// Unsure: its request was sent while the session was lost.
+	Unsure bool `json:"unsure,omitempty"`
 }
 
 // Reasons why a job ended before finishing.
@@ -113,6 +124,8 @@ const (
 	StoppedOutput = "output"
 	// StoppedError: ZAP no longer said how it was going.
 	StoppedError = "error"
+	// StoppedSession: the session was lost, and there was no way back.
+	StoppedSession = "session"
 )
 
 // End closes the output: without it, the job did not finish.
@@ -122,6 +135,8 @@ type End struct {
 	// Unreached is the gateway's reason when the start URL never gave a
 	// response. There are no findings then.
 	Unreached string `json:"unreached,omitempty"`
+	// SignIn says why it could not sign in. There are no findings either.
+	SignIn *engine.Result `json:"sign_in,omitempty"`
 	// Rules that ran until the end.
 	Rules []int `json:"rules"`
 	URLs  int   `json:"urls"`
@@ -143,15 +158,32 @@ type Message struct {
 // Masked replaces the values that nobody should read later.
 const Masked = "[masked]"
 
-// NewMessage prepares a message, and returns also the values it masked.
-func NewMessage(head, body string) (Message, []string) {
-	head, secrets := mask(strings.TrimRight(head, "\r\n"))
+// Hidden is what stands for something of the test user.
+const Hidden = "[hidden]"
+
+// maxHidden is how much of a body is searched for what has to be hidden, and
+// maxValue the longest value: the end of what was cut could have half of one.
+const (
+	maxHidden = 256 << 10
+	maxValue  = 16 << 10
+)
+
+// NewMessage prepares a message, and returns also the values it masked. hide
+// takes out what whisker knows of the test user, before anything is cut.
+func NewMessage(head, body string, hide func(string) string) (Message, []string) {
+	head, secrets := mask(hide(strings.TrimRight(head, "\r\n")))
 	m := Message{}
 	if body != "" {
 		if kind, binary := binaryType(head, body); binary {
 			m.BinaryType, m.BinarySize = kind, int64(len(body))
 			body = ""
 		}
+	}
+	if len(body) > maxHidden {
+		body, m.Cut = hide(body[:maxHidden]), true
+		body = body[:max(0, len(body)-maxValue)]
+	} else {
+		body = hide(body)
 	}
 	m.Text = head
 	if body != "" {
@@ -211,6 +243,9 @@ func Cut(s string, n int) string {
 func mask(head string) (string, []string) {
 	var secrets []string
 	hide := func(v string) string {
+		if v == Hidden {
+			return v
+		}
 		if v != "" && v != Masked {
 			secrets = append(secrets, v)
 		}
@@ -316,16 +351,23 @@ func binaryType(head, body string) (string, bool) {
 	return "", false
 }
 
-// Last returns the last progress in the output of a running job, which may
-// end in the middle of a line.
-func Last(output []byte) (Progress, bool) {
+// Last returns the last progress and the last state of the session in the
+// output of a running job, which may end in the middle of a line.
+func Last(output []byte) (Progress, *engine.Session, bool) {
 	var found Progress
+	var session *engine.Session
 	ok := false
 	for line := range strings.Lines(string(output)) {
 		var l Line
-		if strings.HasSuffix(line, "\n") && strings.HasPrefix(line, `{"progress":`) && json.Unmarshal([]byte(line), &l) == nil && l.Progress != nil {
+		if !strings.HasSuffix(line, "\n") || !strings.HasPrefix(line, `{"progress":`) && !strings.HasPrefix(line, `{"session":`) || json.Unmarshal([]byte(line), &l) != nil {
+			continue
+		}
+		if l.Progress != nil {
 			found, ok = *l.Progress, true
 		}
+		if l.Session != nil {
+			session = l.Session
+		}
 	}
-	return found, ok
+	return found, session, ok
 }

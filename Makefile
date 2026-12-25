@@ -126,7 +126,7 @@ check-gateway:
 # through the real scope-gateway: a passive scan and a full one, at the same
 # time (about a minute and a half). Everything happens in an internal network
 # made here: nothing goes out.
-ZAP_SANDBOX := --network none $(GATEWAY_SANDBOX) --memory 3g --memory-swap 3g --cpus 2 --pids-limit 1024 \
+ZAP_SANDBOX := --network none $(GATEWAY_SANDBOX) --memory 3g --memory-swap 3g --cpus 2 --pids-limit $$pids \
 	--tmpfs /tmp:size=805306368,mode=1777,noexec,nosuid,nodev
 
 check-zap:
@@ -134,11 +134,11 @@ check-zap:
 	@docker build -q --build-context backend=./backend -t whisker-zap:local tools/zap >/dev/null
 	@docker build -q -t whisker-target-shop:local tests/targets/shop >/dev/null
 	@dir=$$(mktemp -d); chmod 755 "$$dir"; id=whisker-zapcheck-$$$$; \
-	trap 'docker rm -f $$id-gateway $$id-app $$id-access $$id-passive $$id-full >/dev/null 2>&1; \
+	trap 'docker rm -f $$id-gateway $$id-app $$id-access $$id-passive $$id-full $$id-form $$id-spa >/dev/null 2>&1; \
 		docker volume rm -f $$id-control $$id-scans >/dev/null 2>&1; \
 		docker network rm $$id >/dev/null 2>&1; rm -rf "$$dir"' EXIT; \
 	$(CHECK) run --rm --no-deps -e CGO_ENABLED=0 -v $$dir:/work backend-dev go build -o /work/check ./internal/zap/zapcheck || exit 1; \
-	mine="docker run --rm --network none -u $$(id -u):$$(id -g) -v $$dir:/work --entrypoint /work/check whisker-backend:local"; \
+	mine="docker run --rm -e SCANS --network none -u $$(id -u):$$(id -g) -v $$dir:/work --entrypoint /work/check whisker-backend:local"; \
 	$$mine prepare /work && \
 	docker network create --internal $$id >/dev/null && \
 	docker run -d --name $$id-app --network $$id $(GATEWAY_SANDBOX) whisker-target-shop:local >/dev/null && \
@@ -146,16 +146,18 @@ check-zap:
 	docker run -d --name $$id-gateway --network $$id $(GATEWAY_SANDBOX) --add-host host.docker.internal:$$app \
 		-v $$id-control:/run/whisker-control -v $$id-scans:/run/whisker-scans --tmpfs /run/whisker-gateway:uid=65532,mode=0700 \
 		-v $$dir/stack:/run/whisker-stack:ro --entrypoint /usr/local/bin/scopegateway whisker-backend:local >/dev/null && \
-	docker run -d --name $$id-access --network none $(GATEWAY_SANDBOX) -v $$dir:/work:ro -v $$id-control:/run/whisker-control:ro \
+	docker run -d --name $$id-access -e SCANS --network none $(GATEWAY_SANDBOX) -v $$dir:/work:ro -v $$id-control:/run/whisker-control:ro \
 		--entrypoint /work/check whisker-backend:local access >/dev/null && \
 	for i in $$(seq 100); do docker logs $$id-access 2>&1 | grep -q open && break; sleep 0.1; done && \
-	n=0; for scan in passive full; do n=$$((n + 1)); \
+	n=0; for scan in passive full form spa; do n=$$((n + 1)); \
+		case " $${SCANS:-$$scan} " in *" $$scan "*) ;; *) continue ;; esac; \
+		case $$scan in form | spa) pids=1536 ;; *) pids=1024 ;; esac; \
 		docker run --name $$id-$$scan $(ZAP_SANDBOX) --env-file $$dir/$$scan.env \
 			--mount type=volume,src=$$id-scans,dst=/scan,readonly,volume-subpath=00000000-0000-4000-8000-00000000000$$n \
 			whisker-zap:local > $$dir/$$scan.out 2> $$dir/$$scan.err & \
 	done; wait; \
 	docker stop -t 20 $$id-access >/dev/null && docker logs $$id-access > $$dir/states.json 2>/dev/null && \
-	docker logs $$id-app > $$dir/app.log 2>&1 && $$mine verify /work || \
+	docker logs $$id-app > $$dir/app.log 2>&1 && { [ -z "$$KEEP" ] || cp -r $$dir $$KEEP; } && $$mine verify /work || \
 	{ tail -n 20 $$dir/*.err; docker logs $$id-gateway 2>&1 | tail -n 5; exit 1; }
 
 # Signs in to tests/targets/shop in every way (F-008), with the browser of the

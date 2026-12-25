@@ -72,6 +72,9 @@ const (
 	JobFailUnreachable = "target_unreachable"
 	JobFailCertificate = "invalid_certificate"
 	JobFailAddress     = "address_not_allowed"
+	// JobFailSignIn and JobFailSession are only for gray box scans (F-008).
+	JobFailSignIn  = "sign_in_failed"
+	JobFailSession = "session_lost"
 )
 
 var (

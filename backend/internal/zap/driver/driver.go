@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/zap/report"
 )
 
@@ -39,7 +41,9 @@ const (
 	// Threads of the active scan. Each one may have a browser.
 	activeThreads = 3
 	maxDepth      = 10
-	browserTries  = 2
+	// missedDepth is how far links are followed to find what the browser missed.
+	missedDepth  = 2
+	browserTries = 2
 	// maxFailures is how many times in a row ZAP may not say how it goes.
 	maxFailures = 5
 	// startPolls is how many polls the crawl with a browser has to start.
@@ -60,6 +64,10 @@ type job struct {
 	poll  time.Duration
 	space func() float64
 	start time.Time
+	// keeper has the session, in a gray box scan, and lost closes when there
+	// is none any more.
+	keeper *engine.Keeper
+	lost   <-chan struct{}
 
 	// stopped is one of report's reasons, once the job must end.
 	stopped string
@@ -67,12 +75,26 @@ type job struct {
 	end     report.End
 }
 
-// Run runs the job. An error means that there is no result.
-func Run(ctx context.Context, cfg report.Config, out io.Writer, log *slog.Logger) error {
+// Run runs the job. An error means that there is no result. creds are only for
+// a gray box scan.
+func Run(ctx context.Context, cfg report.Config, creds engine.Credentials, out io.Writer, log *slog.Logger) error {
 	start := time.Now()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	addr, err := forward(ctx, filepath.Join(report.ScanDir, gateway.ScanSocket))
+	lines := &writer{w: out, left: cfg.OutputBytes}
+	var keeper *engine.Keeper
+	var addr *net.TCPAddr
+	var err error
+	socket := filepath.Join(report.ScanDir, gateway.ScanSocket)
+	if cfg.SignIn == nil {
+		addr, err = forward(ctx, socket)
+	} else if keeper, err = engine.Keep(ctx, *cfg.SignIn, creds, socket, engine.Options{
+		Full: cfg.Full,
+		Say:  func(s engine.Session) { _ = lines.line(report.Line{Session: &s}) },
+		Code: func(n int64) error { return lines.line(report.Line{Code: n}) },
+	}, log); err == nil {
+		addr = keeper.Addr()
+	}
 	if err != nil {
 		return err
 	}
@@ -81,8 +103,10 @@ func Run(ctx context.Context, cfg report.Config, out io.Writer, log *slog.Logger
 		return err
 	}
 	defer stop()
-	j := &job{cfg: cfg, zap: zap, dead: dead, log: log, poll: time.Second, space: freeSpace, start: start}
-	j.out = &writer{w: out, left: cfg.OutputBytes}
+	j := &job{cfg: cfg, zap: zap, dead: dead, log: log, poll: time.Second, space: freeSpace, start: start, out: lines}
+	if keeper != nil {
+		j.keeper, j.lost = keeper, keeper.Lost()
+	}
 	return j.run(ctx)
 }
 
@@ -90,10 +114,23 @@ func (j *job) run(ctx context.Context) error {
 	if err := j.configure(ctx); err != nil {
 		return err
 	}
+	if j.keeper != nil {
+		j.progress(report.SigningIn, 0)
+		if failed, err := j.keeper.Start(); err != nil {
+			return err
+		} else if failed != nil {
+			failed.Picture = nil
+			j.end.SignIn = failed
+			return j.out.line(report.Line{End: &j.end})
+		}
+	}
 	j.progress(report.Crawling, 0)
 	reason, err := j.reach(ctx)
 	if err != nil {
 		return err
+	}
+	if j.gone() {
+		return j.collect(ctx)
 	}
 	if reason != "" {
 		j.end.Unreached = reason
@@ -106,13 +143,34 @@ func (j *job) run(ctx context.Context) error {
 	for _, phase := range phases {
 		if err := phase(ctx); errors.Is(err, errStopped) {
 			j.log.Warn("the job ends early", "reason", j.stopped, "phase", j.last.Phase)
+			if j.keeper != nil {
+				j.keeper.Stop() // or ZAP would wait for it
+			}
 			j.halt(ctx)
 			break
 		} else if err != nil {
 			return err
 		}
 	}
+	if j.keeper != nil {
+		j.gone()
+		j.keeper.Stop()
+	}
 	return j.collect(ctx)
+}
+
+// gone says whether there is no session any more, which ends the job. What
+// ZAP was doing may have ended before because of that.
+func (j *job) gone() bool {
+	select {
+	case <-j.lost:
+		if j.stopped == "" {
+			j.stopped = report.StoppedSession
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 // halt stops all that ZAP is doing, to read what it found until now.
@@ -147,6 +205,8 @@ func (j *job) wait(ctx context.Context, done func() (bool, error)) error {
 		case err != nil:
 			failures++
 			j.log.Warn("ZAP does not say how it goes", "error", err)
+		case j.gone():
+			return errStopped
 		case ok:
 			return nil
 		default:
@@ -168,6 +228,9 @@ func (j *job) wait(ctx context.Context, done func() (bool, error)) error {
 			return ctx.Err()
 		case <-j.dead:
 			return errors.New("ZAP stopped")
+		case <-j.lost:
+			j.gone()
+			return errStopped
 		case <-time.After(j.poll):
 		}
 	}
@@ -288,6 +351,17 @@ func patterns(cfg report.Config) (include, exclude []string) {
 
 type zapMessage struct {
 	RequestHeader, RequestBody, ResponseHeader, ResponseBody string
+	// Timestamp is when it was sent, and RTT how long it took, in
+	// milliseconds.
+	Timestamp, RTT string
+}
+
+// times are when it was sent and answered.
+func (m zapMessage) times() (sent, answered time.Time) {
+	at, _ := strconv.ParseInt(m.Timestamp, 10, 64)
+	took, _ := strconv.ParseInt(m.RTT, 10, 64)
+	sent = time.UnixMilli(at)
+	return sent, sent.Add(time.Duration(took) * time.Millisecond)
 }
 
 var gatewayHeader = regexp.MustCompile(`(?im)^` + gateway.Header + `:[ \t]*([a-z_]+)`)
@@ -382,15 +456,21 @@ func (j *job) crawl(ctx context.Context) error {
 		})
 		return limited, err
 	}
-	var spider struct{ Scan string }
-	if err := j.zap.call(ctx, "spider/action/scan", map[string]string{"url": j.cfg.StartURL, "contextName": contextName}, &spider); err != nil {
+	links := func(limit time.Duration) error {
+		var spider struct{ Scan string }
+		if err := j.zap.call(ctx, "spider/action/scan", map[string]string{"url": j.cfg.StartURL, "contextName": contextName}, &spider); err != nil {
+			return err
+		}
+		_, err := until(limit, "spider/view/status", "100", "spider/action/stop", map[string]string{"scanId": spider.Scan})
 		return err
 	}
-	if _, err := until(limit/2, "spider/view/status", "100", "spider/action/stop", map[string]string{"scanId": spider.Scan}); err != nil {
+	if err := links(limit / 2); err != nil {
 		return err
 	}
+	pauses := j.pauses()
 	// On a busy computer the browser may take too long to start.
 	for try := 1; try <= browserTries; try++ {
+		j.browse(true)
 		if err := j.zap.call(ctx, "ajaxSpider/action/scan", map[string]string{"url": j.cfg.StartURL, "contextName": contextName}, nil); err != nil {
 			return err
 		}
@@ -398,6 +478,7 @@ func (j *job) crawl(ctx context.Context) error {
 			return err
 		}
 		limited, err := until(limit, "ajaxSpider/view/status", "stopped", "ajaxSpider/action/stop", nil)
+		j.browse(false)
 		if err != nil {
 			return err
 		}
@@ -412,12 +493,39 @@ func (j *job) crawl(ctx context.Context) error {
 		}
 		j.log.Warn("the headless browser found nothing", "try", try)
 	}
+	// The browser goes on without the pages that take long, as they do while
+	// the session is renewed. Then the links in those that it found are
+	// followed, because ZAP starts from all the pages that it knows. Not far:
+	// where any address has an answer, relative links make longer ones forever.
+	if j.pauses() > pauses && time.Since(begin) < limit {
+		if err := j.zap.call(ctx, "spider/action/setOptionMaxDepth", map[string]string{"Integer": strconv.Itoa(missedDepth)}, nil); err != nil {
+			return err
+		}
+		if err := links(limit); err != nil {
+			return err
+		}
+	}
 	urls, err := j.found(ctx)
 	if err != nil {
 		return err
 	}
 	j.progress(report.Crawling, urls)
 	return nil
+}
+
+// pauses is how many times the session has been renewed.
+func (j *job) pauses() int {
+	if j.keeper == nil {
+		return 0
+	}
+	return j.keeper.Pauses()
+}
+
+// browse says that a new browser is about to crawl, or that it has ended.
+func (j *job) browse(on bool) {
+	if j.keeper != nil {
+		j.keeper.Browse(on)
+	}
 }
 
 // browserStarts waits until the crawl with a browser has started. ZAP answers

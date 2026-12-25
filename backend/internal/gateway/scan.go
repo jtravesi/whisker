@@ -52,6 +52,9 @@ type Scan struct {
 	// target. NTLM signs in a connection, not a request: sharing them would
 	// mix sessions.
 	OwnConnections bool `json:"own_connections,omitempty"`
+	// Needed are the requests that a login test recorded: a passive scan can
+	// send those too, to sign in (F-008).
+	Needed []Request `json:"needed,omitempty"`
 	// Handover is what the tool of the scan gets once, through HandoverSocket:
 	// the credentials never are in the settings of its container.
 	Handover Secret `json:"-"`
@@ -110,6 +113,9 @@ func (s Scan) validate() error {
 	}
 	if _, ok := scope.Locate(s.Start); !ok && s.Start != "" {
 		return errors.New("invalid start URL")
+	}
+	if len(s.Needed) > maxNeeded || len(s.Needed) > 0 && s.Mode != Passive {
+		return errors.New("invalid requests to sign in")
 	}
 	for _, a := range s.Approved {
 		if !slices.Contains(hosts, a.Host) || !a.Address.IsValid() || a.Address != a.Address.Unmap() {

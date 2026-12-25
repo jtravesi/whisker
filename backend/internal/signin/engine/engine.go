@@ -27,8 +27,10 @@ type engine struct {
 	creds Credentials
 	start *url.URL
 	log   *slog.Logger
-	out   io.Writer
+	emit  func(Line) error
 	hide  signin.Hider
+	// known only has the credentials.
+	known signin.Hider
 
 	// shared is for everything but NTLM, which signs in a connection: it has
 	// one of its own.
@@ -53,7 +55,15 @@ type engine struct {
 	typed string
 	// secretTyped: a credential was typed, and the next click sends it.
 	secretTyped bool
+	// attempts are the requests that had a credential.
+	attempts []attempt
+	// first is a page to look at before the others, to see if there is a
+	// session.
+	first *url.URL
 }
+
+// has says whether a text has one of the credentials.
+func (e *engine) has(text string) bool { return e.known.Hide(text) != text }
 
 // Run signs in and writes how it goes, one JSON line at a time, on out. An
 // error means that there is no result, and never has a credential. socket is
@@ -61,38 +71,66 @@ type engine struct {
 func Run(ctx context.Context, cfg Config, creds Credentials, socket string, out io.Writer, log *slog.Logger) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	e := &engine{cfg: cfg, creds: creds, out: out, log: log, used: cfg.LastCode, shared: newTransport(socket), single: newTransport(socket)}
-	e.single.MaxConnsPerHost = 1
-	var err error
-	if e.start, err = parse(cfg.StartURL); err != nil {
+	e, err := newEngine(cfg, creds, newTransport(socket), newTransport(socket), log)
+	if err != nil {
 		return err
 	}
+	e.emit = func(l Line) error {
+		b, err := json.Marshal(l)
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(append(b, '\n'))
+		return err
+	}
+	defer e.stop()
+	_, result, err := e.signIn(ctx)
+	if err != nil {
+		return err
+	}
+	return e.write(Line{Result: result})
+}
+
+func newEngine(cfg Config, creds Credentials, shared, single *http.Transport, log *slog.Logger) (*engine, error) {
+	e := &engine{cfg: cfg, creds: creds, log: log, used: cfg.LastCode, shared: shared, single: single}
+	single.MaxConnsPerHost = 1
+	var err error
+	if e.start, err = parse(cfg.StartURL); err != nil {
+		return nil, err
+	}
 	e.creds.HideIn(&e.hide)
-	limited, cancel := context.WithTimeout(ctx, max(time.Duration(cfg.Seconds)*time.Second-reserve, time.Second))
+	e.creds.HideIn(&e.known)
+	return e, nil
+}
+
+// stop ends the browser.
+func (e *engine) stop() {
+	if e.browser != nil {
+		e.browser.stop()
+	}
+	if e.close != nil {
+		e.close()
+	}
+}
+
+// signIn signs in once and says how it went. Only when it passed, there is an
+// outcome.
+func (e *engine) signIn(ctx context.Context) (*outcome, *Result, error) {
+	limited, cancel := context.WithTimeout(ctx, max(time.Duration(e.cfg.Seconds)*time.Second-reserve, time.Second))
 	defer cancel()
-	defer func() {
-		if e.browser != nil {
-			e.browser.stop()
-		}
-		if e.close != nil {
-			e.close()
-		}
-	}()
-	result, err := e.run(limited)
+	out, result, err := e.run(limited)
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		var f *failure
 		switch {
 		case limited.Err() != nil:
 			f = &failure{reason: ReasonTimeout}
 		case !errors.As(err, &f):
-			return err
+			return nil, nil, err
 		}
-		result = e.failed(f)
-	}
-	if result.Status != Passed {
+		out, result = nil, e.failed(f)
 		last, cancel := context.WithTimeout(ctx, reserve*3/4)
 		defer cancel()
 		e.snap(last)
@@ -101,7 +139,7 @@ func Run(ctx context.Context, cfg Config, creds Credentials, socket string, out 
 			result.URL = e.ended
 		}
 	}
-	return e.write(Line{Result: e.hidden(result)})
+	return out, e.hidden(result), nil
 }
 
 // HideIn tells what to hide.
@@ -141,14 +179,7 @@ func decodeList(raw string) []string {
 	return out
 }
 
-func (e *engine) write(l Line) error {
-	b, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
-	_, err = e.out.Write(append(b, '\n'))
-	return err
-}
+func (e *engine) write(l Line) error { return e.emit(l) }
 
 // enter starts a step, and with it ends the one before.
 func (e *engine) enter(s Step) {
@@ -211,14 +242,14 @@ func (e *engine) way(s *session) http.RoundTripper {
 	return way{e.shared}
 }
 
-// whole reads each answer before it returns it. NTLM has one connection, and
+// whole reads each refusal before it returns it. NTLM has one connection, and
 // its library sends the next message without having read the one before.
 type whole struct{ next http.RoundTripper }
 
 func (w whole) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := w.next.RoundTrip(r)
-	if err != nil {
-		return nil, err
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		return resp, err
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPage))
 	_ = resp.Body.Close()
@@ -236,10 +267,10 @@ func (e *engine) browse(ctx context.Context) error {
 	life, end := context.WithCancel(context.WithoutCancel(ctx))
 	e.close = end
 	var err error
-	if e.watcher, err = observe(life, way{e.shared}); err != nil {
+	if e.watcher, err = observe(life, way{e.shared}, e.has); err != nil {
 		return err
 	}
-	e.browser, err = launch(ctx, e.watcher.listener.Addr())
+	e.browser, err = launch(ctx, e.watcher.relay.addr())
 	return err
 }
 
@@ -270,7 +301,7 @@ func (e *engine) code(ctx context.Context) (string, error) {
 	}
 }
 
-func (e *engine) run(ctx context.Context) (*Result, error) {
+func (e *engine) run(ctx context.Context) (*outcome, *Result, error) {
 	var out *outcome
 	var err error
 	switch e.cfg.Method {
@@ -288,7 +319,7 @@ func (e *engine) run(ctx context.Context) (*Result, error) {
 		err = errors.New("unknown sign-in method")
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	e.enter(StepCheck)
 	// Before anything else is read or shown, and again with what changes.
@@ -296,14 +327,16 @@ func (e *engine) run(ctx context.Context) (*Result, error) {
 	proof, err := e.verify(ctx, out)
 	e.remember(out.session)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	e.leave(Done)
 	r := &Result{Status: Passed, Step: StepCheck, Proof: proof}
 	if ends := e.ends(out, proof); !ends.IsZero() {
 		r.Ends = &ends
 	}
-	return r, nil
+	out.proof = *proof
+	out.proof.Cookies = slices.Clone(proof.Cookies) // what is shown is hidden
+	return out, r, nil
 }
 
 // remember hides what carries the session too.
@@ -317,17 +350,7 @@ func (e *engine) remember(s *session) {
 
 func (e *engine) hideSession(values []string) {
 	for _, v := range values {
-		e.hide.AddSession(v)
-		// The page can show what is inside.
-		if plain := strings.Trim(v, `"`); plain != v {
-			e.hide.AddSession(plain)
-		}
-		if plain, err := url.PathUnescape(v); err == nil {
-			e.hide.AddSession(plain)
-		}
-		if _, token, ok := strings.Cut(v, " "); ok {
-			e.hide.AddSession(token)
-		}
+		e.hide.AddSession(written(v)...)
 	}
 }
 
@@ -354,6 +377,9 @@ func (e *engine) verify(ctx context.Context, out *outcome) (*Proof, error) {
 			return c.person(ctx, *check)
 		}
 		queue := slices.Concat(out.pages, []*url.URL{e.start})
+		if e.first != nil {
+			queue = slices.Insert(queue, 0, e.first)
+		}
 		if out.last != nil {
 			queue = append(queue, out.last.url)
 			if out.last.ok() {

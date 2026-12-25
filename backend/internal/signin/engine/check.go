@@ -91,25 +91,12 @@ func (c *checker) person(ctx context.Context, check signin.Check) (*Proof, error
 			return nil, &failure{reason: ReasonPage, url: clean(a.url), detail: strconv.Itoa(a.status)}
 		}
 	}
-	has := func(a *answer) bool {
-		return strings.Contains(string(a.body), check.Text) || strings.Contains(read(a).text, check.Text)
-	}
-	// The page did not let in, so what it shows does not matter.
-	shut := func(a *answer) bool {
-		return a.status == 0 || a.status == http.StatusUnauthorized || a.status == http.StatusForbidden || a.location() != nil
-	}
-	in := func(a *answer) bool { return !shut(a) && has(a) }
-	out := func(a *answer) bool { return shut(a) || !has(a) }
-	if check.SignedOut {
-		in = func(a *answer) bool { return a.ok() && !has(a) }
-		out = func(a *answer) bool { return shut(a) || has(a) }
-	}
 	switch {
-	case !in(with):
+	case !shows(with, check):
 		// Without the text, it may also be that the check is wrong.
-		c.signedOut = c.signedOut || shut(with) || check.SignedOut && has(with) || read(with).form
+		c.signedOut = c.signedOut || shut(with) || check.SignedOut && has(with, check.Text) || read(with).form
 		return nil, nil
-	case !out(without):
+	case !lacks(without, check):
 		return nil, &failure{reason: ReasonCheck, url: clean(u)}
 	}
 	p := &Proof{URL: clean(u), With: c.show(with), Without: c.show(without)}
@@ -119,6 +106,28 @@ func (c *checker) person(ctx context.Context, check signin.Check) (*Proof, error
 		p.Shows = check.Text
 	}
 	return c.carried(p, u), nil
+}
+
+func has(a *answer, text string) bool {
+	return strings.Contains(string(a.body), text) || strings.Contains(read(a).text, text)
+}
+
+// shut: the page did not let in, so what it shows does not matter.
+func shut(a *answer) bool {
+	return a.status == 0 || a.status == http.StatusUnauthorized || a.status == http.StatusForbidden || a.location() != nil
+}
+
+// shows says whether a page is the one of who has signed in, and lacks
+// whether it is the one of who has not. Some are neither.
+func shows(a *answer, check signin.Check) bool {
+	if check.SignedOut {
+		return a.ok() && !has(a, check.Text)
+	}
+	return !shut(a) && has(a, check.Text)
+}
+
+func lacks(a *answer, check signin.Check) bool {
+	return shut(a) || has(a, check.Text) == check.SignedOut
 }
 
 // away says whether a page redirected to a host that is out of the scope, as
@@ -166,7 +175,7 @@ func (c *checker) find(ctx context.Context, queue []*url.URL) (*Proof, error) {
 }
 
 func (c *checker) compare(ctx context.Context, u *url.URL, with *answer) *Proof {
-	if c.out(with) {
+	if c.e.asks(with) {
 		c.signedOut = true
 		return nil
 	}
@@ -195,13 +204,13 @@ func (c *checker) compare(ctx context.Context, u *url.URL, with *answer) *Proof 
 	return p
 }
 
-// out says whether an answer asks to sign in.
-func (c *checker) out(a *answer) bool {
+// asks says whether an answer asks to sign in.
+func (e *engine) asks(a *answer) bool {
 	if a.status == http.StatusUnauthorized || a.status == http.StatusForbidden || a.status == http.StatusProxyAuthRequired {
 		return true
 	}
 	next := a.location()
-	return next != nil && (signInRE.MatchString(next.Path) && !signInRE.MatchString(a.url.Path) || halfRE.MatchString(next.Path))
+	return next != nil && (slices.Contains(e.cfg.Scope.SignIn, hostOf(next)) || signInRE.MatchString(next.Path) && !signInRE.MatchString(a.url.Path) || halfRE.MatchString(next.Path))
 }
 
 // words looks for what is only in one of the answers.
@@ -269,6 +278,6 @@ func (c *checker) carried(p *Proof, u *url.URL) *Proof {
 	if len(p.Cookies) == 0 && len(headers) == 0 {
 		p.Cookies = others
 	}
-	p.Headers = headers
+	p.Headers, p.page = headers, u
 	return p
 }

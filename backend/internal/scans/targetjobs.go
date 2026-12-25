@@ -20,6 +20,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/targets"
 	"github.com/jtravesi/whisker/backend/internal/vulns"
 )
@@ -47,10 +48,12 @@ type Access interface {
 
 // Progress is how a running job of a target goes.
 type Progress struct {
-	// Phase is crawling, passive or active.
+	// Phase is signing_in, crawling, passive or active.
 	Phase string
 	// URLs found so far.
 	URLs int
+	// Session is the one of a gray box scan, once it says something of it.
+	Session *engine.Session
 }
 
 // Watched is a Tool that says how its job goes, from the last lines that it

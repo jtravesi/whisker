@@ -120,6 +120,10 @@ func config(full bool) report.Config {
 	return cfg
 }
 
+func scopeOf(cfg report.Config) scope.Scope {
+	return scope.Scope{Hosts: cfg.Hosts, Allowed: cfg.Allowed, Excluded: cfg.Excluded}
+}
+
 // newJob is a job against the fake, without starting anything.
 func newJob(t *testing.T, f *fakeZAP, cfg report.Config) (*job, *bytes.Buffer) {
 	t.Helper()

@@ -164,9 +164,9 @@ func TestResult(t *testing.T) {
 
 	out, pic, err := read(engine.Result{
 		Status: engine.Failed, Step: engine.StepCheck, Reason: engine.ReasonHost, Host: &login, Gateway: "made_up", Picture: picture(t, 20, 20), Ends: new(time.Now()),
-		Detail: strings.Repeat("x", maxDetail-20) + " Password%2DValue-1 \x00 and more, much more", URL: "https://a.example.com/?p=Password-Value-1",
+		Detail: strings.Repeat("x", 200-20) + " Password%2DValue-1 \x00 and more, much more", URL: "https://a.example.com/?p=Password-Value-1",
 	})
-	if err != nil || len(pic) == 0 || out.Picture != nil || out.Ends != nil || out.Host == nil || out.Gateway != "" || len([]rune(out.Detail)) != maxDetail || out.URL != "https://a.example.com/?p=[hidden]" {
+	if err != nil || len(pic) == 0 || out.Picture != nil || out.Ends != nil || out.Host == nil || out.Gateway != "" || len([]rune(out.Detail)) != 200 || out.URL != "https://a.example.com/?p=[hidden]" {
 		t.Fatalf("failed = %+v, %v", out, err)
 	}
 	if b, _ := json.Marshal(out); strings.Contains(string(b), "Value") || strings.Contains(string(b), `\u0000`) {
@@ -185,7 +185,7 @@ func TestResult(t *testing.T) {
 	p := proof()
 	p.Shows, p.Cookies, p.With.Status, p.Without.Location = "Password-Value-1", slices.Repeat([]string{strings.Repeat("c", 500)}, 50), -5, "https://a.example.com/Password-Value-1"
 	out, pic, err = read(engine.Result{Status: engine.Passed, Step: engine.StepCheck, Proof: p, Picture: picture(t, 20, 20), Detail: "x", URL: "x", Host: &login})
-	if err != nil || pic != nil || out.Detail != "" || out.Host != nil || out.Proof.Shows != "[hidden]" || len(out.Proof.Cookies) != maxNames || len([]rune(out.Proof.Cookies[0])) != maxName ||
+	if err != nil || pic != nil || out.Detail != "" || out.Host != nil || out.Proof.Shows != "[hidden]" || len(out.Proof.Cookies) != 20 || len([]rune(out.Proof.Cookies[0])) != 100 ||
 		out.Proof.With.Status != 0 || out.Proof.Without.Location != "https://a.example.com/[hidden]" {
 		t.Errorf("passed = %+v, %v", out, err)
 	}

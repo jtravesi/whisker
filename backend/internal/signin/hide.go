@@ -59,6 +59,9 @@ func (h *Hider) AddSession(values ...string) {
 	}
 }
 
+// HideAll hides every text from now on: something could not be remembered.
+func (h *Hider) HideAll() { h.full = true }
+
 func (h *Hider) add(s string, anywhere bool) {
 	if s == "" {
 		return

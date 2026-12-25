@@ -12,6 +12,9 @@ func TestLocate(t *testing.T) {
 		"https://App.example.com/a?b=c#d": {"https://App.example.com/a?b=c", Host{Name: "app.example.com", Port: 443}, "/a", "/a"},
 		"http://[::1]/x":                  {"http://[::1]/x", Host{Name: "::1", Port: 80}, "/x", "/x"},
 		"http://a.example/%2e%2e/etc":     {"http://a.example/%2e%2e/etc", Host{Name: "a.example", Port: 80}, "/../etc", "/%2e%2e/etc"},
+		// What whisker hid.
+		"http://a.example/s/[hidden]/x?s=[hidden]":     {"http://a.example/s/[hidden]/x?s=[hidden]", Host{Name: "a.example", Port: 80}, "/s/[hidden]/x", "/s/[hidden]/x"},
+		"http://a.example/s/%5Bhidden%5D/x?s=[hidden]": {"http://a.example/s/[hidden]/x?s=[hidden]", Host{Name: "a.example", Port: 80}, "/s/[hidden]/x", "/s/%5Bhidden%5D/x"},
 		// Attacks that a browser would write in another way.
 		"http://a.example/?q=<b> \n\"":                      {"http://a.example/?q=<b>%20%0A\"", Host{Name: "a.example", Port: 80}, "/", "/"},
 		"http://a.example/s?q=" + strings.Repeat("a", 3000): {"http://a.example/s", Host{Name: "a.example", Port: 80}, "/s", "/s"},

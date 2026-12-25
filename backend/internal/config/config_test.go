@@ -447,7 +447,7 @@ func TestProxyConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.Listen != ":2375" || p.Socket != "/var/run/docker.sock" || p.UploadsVolume != "whisker_uploads" || p.TrivyDBVolume != "whisker_trivy-db" || p.GatewayScansVolume != "whisker_gateway-scans" || len(p.Images) != 2 ||
-		p.MaxMemory != 8192<<20 || p.MaxNanoCPUs != 4e9 || p.MaxPids != 1024 || p.MaxLogBytes != 512<<20 {
+		p.MaxMemory != 8192<<20 || p.MaxNanoCPUs != 4e9 || p.MaxPids != 1536 || p.MaxLogBytes != 512<<20 {
 		t.Fatalf("got %+v", p)
 	}
 	for key, val := range map[string]string{

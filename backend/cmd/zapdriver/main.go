@@ -1,6 +1,6 @@
 // Command zapdriver is the program of the ZAP image (tools/zap). It runs one
-// ZAP job (F-007), or one login test (F-008), which only uses the browser of
-// the image. The worker gives it the job in a variable, and it writes the
+// ZAP job (F-007, F-008), or one login test (F-008), which only uses the
+// browser of the image. The worker gives it the job in a variable, and it writes the
 // result to its output. See internal/zap/driver and internal/signin/engine.
 package main
 
@@ -28,8 +28,12 @@ func main() {
 		err = loginTest(ctx, raw, log)
 	} else {
 		var cfg report.Config
-		if err = json.Unmarshal([]byte(os.Getenv(report.ConfigEnv)), &cfg); err == nil {
-			err = driver.Run(ctx, cfg, os.Stdout, log)
+		var creds engine.Credentials
+		if err = json.Unmarshal([]byte(os.Getenv(report.ConfigEnv)), &cfg); err == nil && cfg.SignIn != nil {
+			creds, err = credentials(ctx)
+		}
+		if err == nil {
+			err = driver.Run(ctx, cfg, creds, os.Stdout, log)
 		}
 	}
 	stop()
@@ -44,14 +48,24 @@ func loginTest(ctx context.Context, raw string, log *slog.Logger) error {
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return err
 	}
-	secret, err := gateway.ReadHandover(ctx, report.ScanDir)
+	creds, err := credentials(ctx)
 	if err != nil {
 		return err
 	}
+	return engine.Run(ctx, cfg, creds, filepath.Join(report.ScanDir, gateway.ScanSocket), os.Stdout, log)
+}
+
+// credentials reads those that the worker left, before anything else runs in
+// the container.
+func credentials(ctx context.Context) (engine.Credentials, error) {
+	secret, err := gateway.ReadHandover(ctx, report.ScanDir)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(secret)
 	var creds engine.Credentials
 	if json.Unmarshal(secret, &creds) != nil {
-		return errors.New("invalid credentials in the handover") // never what they are
+		return nil, errors.New("invalid credentials in the handover") // never what they are
 	}
-	clear(secret)
-	return engine.Run(ctx, cfg, creds, filepath.Join(report.ScanDir, gateway.ScanSocket), os.Stdout, log)
+	return creds, nil
 }

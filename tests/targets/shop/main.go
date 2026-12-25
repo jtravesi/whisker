@@ -114,7 +114,7 @@ func main() {
 	}
 	users := &accounts{
 		life: life, sso: env("SHOP_SSO", "http://localhost:8001"),
-		sessions: map[string]session{}, codes: map[string]bool{}, nonces: map[string]bool{}, ntlm: map[string]*ntlmState{}, once: onceCookie,
+		sessions: map[string]session{}, opened: map[string]int{}, codes: map[string]bool{}, nonces: map[string]bool{}, ntlm: map[string]*ntlmState{}, once: onceCookie,
 	}
 	shop := handler(env("SHOP_OUTSIDE", "http://outside.example/"), users)
 	cert, err := certificate()
