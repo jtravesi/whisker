@@ -55,6 +55,11 @@ const (
 	ActionTargetAuthorised         Action = "target_authorised"
 	ActionTargetAuthorisationEnded Action = "target_authorisation_ended"
 
+	// Test users of targets (docs/specs.md, F-008).
+	ActionTestUserAdded   Action = "test_user_added"
+	ActionTestUserUpdated Action = "test_user_updated"
+	ActionTestUserDeleted Action = "test_user_deleted"
+
 	// Private addresses of targets (docs/specs.md, F-002).
 	ActionPrivateAddressRequested Action = "private_address_requested"
 	ActionPrivateAddressApproved  Action = "private_address_approved"

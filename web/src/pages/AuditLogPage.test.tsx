@@ -56,6 +56,13 @@ describe("audit labels", () => {
   it("names the target and the private address", () => {
     const project = { id: "7a1c2b1e-0000-4000-8000-0000000000a1", name: "acme-webshop" };
     const details = { target_name: "portal", fields: ["hosts"] };
+    expect(
+      actionLabel({
+        action: "test_user_deleted",
+        details: { target_name: "staging-shop", test_user_name: "Customer" },
+        project,
+      }),
+    ).toBe("Test user deleted in acme-webshop: Customer (staging-shop)");
     expect(actionLabel({ action: "target_updated", details, project })).toBe(
       "Target updated in acme-webshop: portal",
     );

@@ -71,6 +71,12 @@ const (
 // to what it reads, and any other operation keeps the default limit.
 var uploadPath = regexp.MustCompile(`^/api/v1/projects/[^/]+/uploads$`)
 
+// testUserPath is where test users are added and edited (F-008), and
+// maxTestUserBody has room for a recorded script of 1 MB inside JSON.
+var testUserPath = regexp.MustCompile(`^/api/v1/projects/[^/]+/targets/[^/]+/test-users(/[^/]+)?$`)
+
+const maxTestUserBody = 2 << 20
+
 type declaredSizeKey struct{}
 
 // declaredSize returns the upload's Content-Length, or -1 when the client
@@ -83,12 +89,17 @@ func declaredSize(ctx context.Context) int64 {
 }
 
 // bodyLimits caps request bodies: the upload endpoint at maxUpload, with
-// streaming deadlines, and everything else at limit.
+// streaming deadlines, test users at maxTestUserBody, and everything else at
+// limit.
 func bodyLimits(limit, maxUpload int64) func(http.Handler) http.Handler {
 	def := limitBody(limit)
 	return func(next http.Handler) http.Handler {
-		capped := def(next)
+		capped, testUsers := def(next), limitBody(maxTestUserBody)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if (r.Method == http.MethodPost || r.Method == http.MethodPut) && testUserPath.MatchString(r.URL.Path) {
+				testUsers.ServeHTTP(w, r)
+				return
+			}
 			if r.Method != http.MethodPost || !uploadPath.MatchString(r.URL.Path) {
 				capped.ServeHTTP(w, r)
 				return
