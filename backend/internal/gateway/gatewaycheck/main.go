@@ -26,6 +26,9 @@ import (
 // Ports of the application. Each scan has one; nobody has the last.
 var ports = map[string]int{"1": 8001, "2": 8002, "": 8003}
 
+// handover is what the second scan gets once.
+const handover = "for the tool"
+
 func scanID(n string) uuid.UUID { return uuid.MustParse("00000000-0000-4000-8000-00000000000" + n) }
 
 func main() {
@@ -84,6 +87,9 @@ func open(ctx context.Context) error {
 			Mode: gateway.Passive, RequestsPerSecond: 50, Scope: scope.Scope{Hosts: []scope.Host{h}, Excluded: []string{"/logout"}},
 			Approved: []gateway.Approval{{Host: h, Address: scope.ThisComputerAddress}},
 		}
+		if n == "2" {
+			s.Handover = gateway.Secret(handover)
+		}
 		for {
 			_, err := c.Open(ctx, scanID(n), s)
 			if err == nil {
@@ -101,6 +107,14 @@ func open(ctx context.Context) error {
 
 // scan is the tool of scan n, with only the folder of its scan.
 func scan(ctx context.Context, n, address string) error {
+	if n == "2" {
+		if got, err := gateway.ReadHandover(ctx, "/scan"); err != nil || string(got) != handover {
+			return fmt.Errorf("handover of %d bytes, %w", len(got), err)
+		}
+	}
+	if _, err := gateway.ReadHandover(ctx, "/scan"); err == nil {
+		return errors.New("there is a handover, or it can be read twice")
+	}
 	files, err := os.ReadDir("/scan")
 	if err != nil || len(files) != 1 || files[0].Name() != gateway.ScanSocket {
 		return fmt.Errorf("the folder of the scan has %v, %w", files, err)

@@ -25,6 +25,12 @@ type conn struct {
 
 	once    sync.Once
 	release func()
+
+	// own is the way to the target of this connection alone, for scans with
+	// OwnConnections.
+	mu     sync.Mutex
+	own    *ownConn
+	closed bool
 }
 
 const unreadAnswer = "HTTP/1.1 400 Bad Request\r\n" + Header + ": " + string(ReasonMalformed) +
@@ -50,6 +56,13 @@ func (c *conn) Close() error {
 	c.once.Do(func() {
 		if c.release != nil {
 			c.release()
+		}
+		c.mu.Lock()
+		own := c.own
+		c.closed = true
+		c.mu.Unlock()
+		if own != nil {
+			own.transport.CloseIdleConnections()
 		}
 	})
 	return c.Conn.Close()

@@ -3670,6 +3670,7 @@ components:
         - too_large
         - address_not_allowed
         - address_not_approved
+        - sign_in_limit
 
     BlockedRequest:
       type: object

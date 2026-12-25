@@ -13,12 +13,14 @@ import (
 // Mode is what a scan may send.
 type Mode string
 
-// Modes (F-007).
+// Modes (F-007, F-008).
 const (
 	// Passive only sends GET, HEAD and OPTIONS.
 	Passive Mode = "passive"
 	// Full sends any method.
 	Full Mode = "full"
+	// LoginTest sends any method, and records what signing in needs (F-008).
+	LoginTest Mode = "login_test"
 )
 
 // MaxRequestsPerSecond is the highest speed of a target (F-002).
@@ -39,7 +41,19 @@ type Scan struct {
 	Pages []string `json:"pages,omitempty"`
 	// Start is the start URL, to know whether it only gives errors.
 	Start string `json:"start,omitempty"`
+	// ClientCertificate is for targets that ask for one (F-008).
+	ClientCertificate *ClientCertificate `json:"client_certificate,omitempty"`
+	// OwnConnections gives each connection of the tool its own with the
+	// target. NTLM signs in a connection, not a request: sharing them would
+	// mix sessions.
+	OwnConnections bool `json:"own_connections,omitempty"`
+	// Handover is what the tool of the scan gets once, through HandoverSocket:
+	// the credentials never are in the settings of its container.
+	Handover Secret `json:"-"`
 }
+
+// hosts are all those that the scan may reach.
+func (s Scan) hosts() []scope.Host { return slices.Concat(s.Scope.Hosts, s.Scope.SignIn) }
 
 // MaxPages bounds Scan.Pages.
 const MaxPages = 10000
@@ -55,7 +69,7 @@ type Approval struct {
 // validate refuses what is not written as whisker stores it: comparing it
 // with a request could go wrong.
 func (s Scan) validate() error {
-	if s.Mode != Passive && s.Mode != Full {
+	if s.Mode != Passive && s.Mode != Full && s.Mode != LoginTest {
 		return errors.New("unknown mode")
 	}
 	if s.RequestsPerSecond < 1 || s.RequestsPerSecond > MaxRequestsPerSecond {
@@ -64,7 +78,14 @@ func (s Scan) validate() error {
 	if n := len(s.Scope.Hosts); n == 0 || n > scope.MaxHosts {
 		return fmt.Errorf("%d hosts", n)
 	}
-	for _, h := range s.Scope.Hosts {
+	if len(s.Scope.SignIn) > scope.MaxSignInHosts {
+		return errors.New("too many sign-in hosts")
+	}
+	if slices.ContainsFunc(s.Scope.SignIn, func(h scope.Host) bool { return slices.Contains(s.Scope.Hosts, h) }) {
+		return errors.New("a sign-in host is an allowed one too")
+	}
+	hosts := s.hosts()
+	for _, h := range hosts {
 		if same, err := scope.ParseHost(h.Name, h.Port); err != nil || same != h {
 			return errors.New("invalid host")
 		}
@@ -86,9 +107,20 @@ func (s Scan) validate() error {
 		return errors.New("invalid start URL")
 	}
 	for _, a := range s.Approved {
-		if !slices.Contains(s.Scope.Hosts, a.Host) || !a.Address.IsValid() || a.Address != a.Address.Unmap() {
+		if !slices.Contains(hosts, a.Host) || !a.Address.IsValid() || a.Address != a.Address.Unmap() {
 			return errors.New("invalid approval")
 		}
+	}
+	if c := s.ClientCertificate; c != nil {
+		if slices.ContainsFunc(c.Hosts, func(h scope.Host) bool { return !slices.Contains(hosts, h) }) {
+			return errors.New("a client certificate for another host")
+		}
+		if _, err := c.pair(); err != nil {
+			return err
+		}
+	}
+	if len(s.Handover) > MaxHandover {
+		return errors.New("handover too large")
 	}
 	return nil
 }
@@ -115,6 +147,8 @@ const (
 	// ReasonAddressNotApproved: the host has a private address that no admin
 	// has approved for it.
 	ReasonAddressNotApproved Reason = "address_not_approved"
+	// ReasonSignInLimit: too many requests to the sign-in hosts.
+	ReasonSignInLimit Reason = "sign_in_limit"
 )
 
 // Reasons why an allowed request got no response. They are not blocked
@@ -124,6 +158,9 @@ const (
 	ReasonUnreachable Reason = "unreachable"
 	ReasonCertificate Reason = "invalid_certificate"
 	ReasonNoResponse  Reason = "no_response"
+	// ReasonClientCertificate: the target refused the client certificate, or
+	// wants one.
+	ReasonClientCertificate Reason = "client_certificate_refused"
 	// ReasonGateway: the gateway does not know which networks are whisker's,
 	// so it connects to nothing.
 	ReasonGateway Reason = "gateway_not_ready"
@@ -144,6 +181,8 @@ type Problem struct {
 	Reason Reason `json:"reason"`
 	// Addresses without approval, for ReasonAddressNotApproved.
 	Addresses []netip.Addr `json:"addresses,omitempty"`
+	// Alert is what the target said, for ReasonClientCertificate.
+	Alert string `json:"alert,omitempty"`
 }
 
 // State is what happened in a scan so far.
@@ -164,4 +203,7 @@ type State struct {
 	// StartError is the first status code of 400 or more that the start URL,
 	// or where it redirects, answered a GET with. 0 if one was answered well.
 	StartError int `json:"start_error,omitempty"`
+	// Needed are the requests of a LoginTest that a passive scan would not
+	// send. Only in the answer to closing a scan.
+	Needed []Request `json:"needed,omitempty"`
 }

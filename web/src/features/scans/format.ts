@@ -80,6 +80,7 @@ const BLOCKED_REASONS: Record<BlockedReason, string> = {
   too_large: "Request too large",
   address_not_allowed: "Address that can never be scanned",
   address_not_approved: "Private address not approved",
+  sign_in_limit: "Too many requests to sign-in hosts",
 };
 
 export function blockedReasonText(reason: BlockedReason, passive: boolean): string {

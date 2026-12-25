@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,7 +27,8 @@ const (
 	maxScans   = 16
 	// maxSessions also counts the closed ones that are not forgotten yet.
 	maxSessions = 4 * maxScans
-	maxScan     = 1 << 20
+	// A handover takes a third more in JSON.
+	maxScan = 8 << 20
 	// The most that 1,000 groups with long URLs take.
 	maxFinalState = 16 << 20
 )
@@ -110,12 +112,27 @@ func (s *Scans) Open(ctx context.Context, id uuid.UUID, scan Scan) ([]byte, erro
 	if err != nil {
 		return nil, errors.Join(err, s.root.RemoveAll(dir))
 	}
+	var handover net.Listener
+	if len(scan.Handover) > 0 {
+		if handover, err = Listen(ctx, filepath.Join(s.dir, dir, HandoverSocket)); err != nil {
+			return nil, errors.Join(err, l.Close(), s.root.RemoveAll(dir))
+		}
+	}
+	secret := scan.Handover
+	scan.Handover = nil
 	p, err := newProxy(scan, s.network, l, s.logger.With("scan", id))
 	if err != nil {
+		if handover != nil {
+			err = errors.Join(err, handover.Close())
+		}
 		return nil, errors.Join(err, l.Close(), s.root.RemoveAll(dir))
 	}
+	if handover != nil {
+		context.AfterFunc(p.ctx, func() { _ = handover.Close() })
+		go handOver(handover, secret)
+	}
 	s.open[id] = &session{proxy: p, seen: s.now()}
-	s.logger.Info("scan opened", "scan", id, "mode", string(scan.Mode), "hosts", len(scan.Scope.Hosts))
+	s.logger.Info("scan opened", "scan", id, "mode", string(scan.Mode), "hosts", len(scan.Scope.Hosts), "sign_in_hosts", len(scan.Scope.SignIn))
 	return p.authority.pem, nil
 }
 
@@ -128,7 +145,7 @@ func (s *Scans) State(id uuid.UUID) (State, error) {
 		return State{}, ErrScanNotOpen
 	}
 	o.seen = s.now()
-	return o.proxy.record.state(o.proxy.scan.Scope.Hosts, false), nil
+	return o.proxy.record.state(o.proxy.scan.hosts(), false), nil
 }
 
 // Close ends the access of a scan at once, and returns all that happened in
@@ -152,7 +169,7 @@ func (s *Scans) end(id uuid.UUID, o *session) {
 	if err := s.root.RemoveAll(id.String()); err != nil {
 		s.logger.Error("remove the socket of a scan", "scan", id, "error", err)
 	}
-	final := o.proxy.record.state(o.proxy.scan.Scope.Hosts, true)
+	final := o.proxy.record.state(o.proxy.scan.hosts(), true)
 	o.proxy, o.final, o.seen = nil, &final, s.now()
 	s.logger.Info("scan closed", "scan", id, "sent", final.Sent, "blocked", final.BlockedTotal)
 }
@@ -226,14 +243,14 @@ func (s *Scans) Handler() http.Handler {
 		})
 	}
 	handle("PUT /scans/{id}", func(r *http.Request, id uuid.UUID) (any, error) {
-		var scan Scan
+		var sent wire
 		dec := json.NewDecoder(r.Body)
 		// A rule that this gateway does not know must not be left out.
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&scan); err != nil {
+		if err := dec.Decode(&sent); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidScan, err)
 		}
-		cert, err := s.Open(r.Context(), id, scan)
+		cert, err := s.Open(r.Context(), id, sent.scan())
 		return opened{Certificate: string(cert)}, err
 	})
 	handle("GET /scans/{id}", func(_ *http.Request, id uuid.UUID) (any, error) { return s.State(id) })
@@ -291,7 +308,7 @@ func (c *Control) call(ctx context.Context, method string, id uuid.UUID, in, out
 // time State was asked for.
 func (c *Control) Open(ctx context.Context, id uuid.UUID, scan Scan) ([]byte, error) {
 	var out opened
-	err := c.call(ctx, http.MethodPut, id, scan, &out)
+	err := c.call(ctx, http.MethodPut, id, toWire(scan), &out)
 	return []byte(out.Certificate), err
 }
 

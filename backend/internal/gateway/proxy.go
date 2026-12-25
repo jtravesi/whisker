@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -60,8 +61,12 @@ type proxy struct {
 	record    *record
 	limiter   *rate.Limiter
 	transport *http.Transport
-	server    *http.Server
-	tunnels   *queue
+	// certified presents the client certificate, if there is one.
+	certificate *tls.Certificate
+	certified   *http.Transport
+	signIn      window
+	server      *http.Server
+	tunnels     *queue
 
 	ctx    context.Context //nolint:containedctx // the life of the scan
 	cancel context.CancelFunc
@@ -78,22 +83,13 @@ func newProxy(scan Scan, network Network, l net.Listener, logger *slog.Logger) (
 		// No bursts: a target asked for one request per second gets that.
 		limiter: rate.NewLimiter(rate.Limit(scan.RequestsPerSecond), 1),
 	}
-	p.ctx, p.cancel = context.WithCancel(context.Background())
-	// Without HTTP/2, which a custom DialContext leaves out: one request at
-	// a time in each connection.
-	p.transport = &http.Transport{
-		DialContext: p.dial,
-		TLSClientConfig: &tls.Config{
-			MinVersion:         tls.VersionTLS12,
-			InsecureSkipVerify: scan.AcceptInvalidCertificates, //nolint:gosec // G402: an option of the target
-		},
-		TLSHandshakeTimeout:    handshakeTimeout,
-		ResponseHeaderTimeout:  answerTimeout,
-		IdleConnTimeout:        idleTimeout,
-		MaxIdleConnsPerHost:    maxConns,
-		MaxResponseHeaderBytes: maxTargetHeader,
-		DisableCompression:     true,
+	if scan.ClientCertificate != nil {
+		if p.certificate, err = scan.ClientCertificate.pair(); err != nil {
+			return nil, err
+		}
 	}
+	p.ctx, p.cancel = context.WithCancel(context.Background())
+	p.transport, p.certified = p.newTransport(false), p.newTransport(true)
 	p.server = &http.Server{
 		Handler:                      p,
 		DisableGeneralOptionsHandler: true,
@@ -114,12 +110,38 @@ func newProxy(scan Scan, network Network, l net.Listener, logger *slog.Logger) (
 	return p, nil
 }
 
+// newTransport returns how to reach the targets. Without HTTP/2, which a
+// custom DialContext leaves out: one request at a time in each connection.
+func (p *proxy) newTransport(certified bool) *http.Transport {
+	var cert *tls.Certificate
+	if certified {
+		cert = p.certificate
+	}
+	return &http.Transport{
+		DialContext: p.dial,
+		TLSClientConfig: &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: p.scan.AcceptInvalidCertificates, //nolint:gosec // G402: an option of the target
+			// Also when the target wants one of another issuer: its answer
+			// says more than not sending it.
+			GetClientCertificate: present(cert),
+		},
+		TLSHandshakeTimeout:    handshakeTimeout,
+		ResponseHeaderTimeout:  answerTimeout,
+		IdleConnTimeout:        idleTimeout,
+		MaxIdleConnsPerHost:    maxConns,
+		MaxResponseHeaderBytes: maxTargetHeader,
+		DisableCompression:     true,
+	}
+}
+
 // close ends the access of the scan: it cuts every connection, with the
 // tool and with the targets.
 func (p *proxy) close() {
 	p.cancel()
 	_ = p.server.Close()
 	p.transport.CloseIdleConnections()
+	p.certified.CloseIdleConnections()
 }
 
 // connState notes when a connection waits for its next request.
@@ -157,7 +179,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.block(w, r, u, why)
 		return
 	}
-	p.forward(w, r, u, h)
+	p.forward(w, r, c, u, h)
 }
 
 // check reads where a request goes, in one way only, and says why it cannot
@@ -190,6 +212,13 @@ func (p *proxy) check(r *http.Request, tunnel *scope.Host) (url.URL, scope.Host,
 	if tunnel != nil && h != *tunnel {
 		return u, h, ReasonHostMismatch
 	}
+	if slices.Contains(p.scan.Scope.SignIn, h) {
+		// Only to sign in, which may take any path and method (SEC-06).
+		if r.ContentLength > maxRequestBody {
+			return u, h, ReasonTooLarge
+		}
+		return u, h, ""
+	}
 	switch err := p.scan.Scope.Check(h, u.EscapedPath()); {
 	case errors.Is(err, scope.ErrHostNotAllowed):
 		return u, h, ReasonHost
@@ -201,7 +230,7 @@ func (p *proxy) check(r *http.Request, tunnel *scope.Host) (url.URL, scope.Host,
 	if !p.scan.Scope.AnyPath() && hasHeader(r.Header, pathHeaders) {
 		return u, h, ReasonPathAmbiguous
 	}
-	if p.scan.Mode != Full && !harmless(r) {
+	if p.scan.Mode == Passive && !harmless(r) {
 		return u, h, ReasonMethod
 	}
 	if r.ContentLength > maxRequestBody {
@@ -307,7 +336,7 @@ func (p *proxy) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.Host = authorityOf(h, 443)
-	if !slices.Contains(p.scan.Scope.Hosts, h) {
+	if !slices.Contains(p.scan.hosts(), h) {
 		p.block(w, r, u, ReasonHost)
 		return
 	}
@@ -371,19 +400,29 @@ func passOn(from http.Header) http.Header {
 	return h
 }
 
-func (p *proxy) forward(w http.ResponseWriter, r *http.Request, u url.URL, h scope.Host) {
+func (p *proxy) forward(w http.ResponseWriter, r *http.Request, c *conn, u url.URL, h scope.Host) {
 	if err := p.limiter.Wait(r.Context()); err != nil {
 		// The scan ended, or the tool did not wait.
 		panic(http.ErrAbortHandler)
 	}
+	signIn := slices.Contains(p.scan.Scope.SignIn, h)
+	if signIn && !p.signIn.allow(time.Now()) {
+		p.block(w, r, u, ReasonSignInLimit)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), exchangeTimeout)
 	defer cancel()
-	again := false
+	var asked atomic.Bool
+	ctx = context.WithValue(ctx, askedKey{}, &asked)
+	again, over := false, false
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		// Transport sends some requests again when the target had closed the
 		// connection. Those wait for their turn too.
 		GotConn: func(info httptrace.GotConnInfo) {
-			if again && p.limiter.Wait(ctx) != nil {
+			if again && signIn && !over {
+				over = !p.signIn.allow(time.Now())
+			}
+			if again && (over || p.limiter.Wait(ctx) != nil) {
 				_ = info.Conn.Close()
 			}
 			again = true
@@ -400,9 +439,19 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, u url.URL, h sco
 	if _, ok := out.Header["User-Agent"]; !ok {
 		out.Header["User-Agent"] = []string{""} // or Go sends its own
 	}
-	resp, err := p.transport.RoundTrip(out)
+	if p.scan.Mode == LoginTest && !harmless(r) {
+		p.record.need(r.Method, u)
+	}
+	resp, err := p.transportOf(c, h).RoundTrip(out)
+	if err != nil && over {
+		p.block(w, r, u, ReasonSignInLimit)
+		return
+	}
+	if errors.Is(err, errConnectionEnded) {
+		panic(http.ErrAbortHandler) // closes the tool's too
+	}
 	if err != nil {
-		p.failed(w, r, u, h, err)
+		p.failed(w, r, u, h, err, asked.Load())
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -420,6 +469,9 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, u url.URL, h sco
 		if _, ok := header[name]; !ok {
 			header[name] = nil // or the server adds one, which the target did not send
 		}
+	}
+	if p.scan.OwnConnections && resp.Close {
+		header.Set("Connection", "close")
 	}
 	w.WriteHeader(resp.StatusCode)
 	if err := stream(w, resp.Body); err != nil {
@@ -458,7 +510,7 @@ func stream(w http.ResponseWriter, body io.Reader) error {
 }
 
 // failed records why an allowed request got no response, and answers.
-func (p *proxy) failed(w http.ResponseWriter, r *http.Request, u url.URL, h scope.Host, err error) {
+func (p *proxy) failed(w http.ResponseWriter, r *http.Request, u url.URL, h scope.Host, err error, asked bool) {
 	if r.Context().Err() != nil {
 		panic(http.ErrAbortHandler)
 	}
@@ -479,6 +531,9 @@ func (p *proxy) failed(w http.ResponseWriter, r *http.Request, u url.URL, h scop
 	case errors.As(err, &cert):
 		why = ReasonCertificate
 		p.record.problem(h, why)
+	case refusedCertificate(alertOf(err), asked):
+		why = ReasonClientCertificate
+		p.record.refusedCertificate(h, alertOf(err))
 	case errors.As(err, &tooLarge):
 		p.block(w, r, u, ReasonTooLarge)
 		return
