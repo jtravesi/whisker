@@ -420,7 +420,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - The screen asks for accounts made for testing, never those of a real person.
 - Credentials are write-only (SEC-40, SEC-41): passwords, TOTP seeds, client secrets, the values of headers and cookies, those that the steps of a login page type, private keys of certificates, and recorded scripts. They are stored encrypted, and nobody can read them again: the screen only says which ones are set, by whom and when. Replacing one means typing it again.
 - Any value written in the body of a login request, besides the marks, is not a credential: Managers and admins can read it. The mark of the password is required, so that nobody writes the password there.
-- Changing the method, an address or host that receives the credentials, the steps, the body or a recorded script asks for the credentials again, so that saved ones cannot be sent somewhere new. Removing one of the hosts that receive a certificate or a token does not. With HTTP authentication, and with a token or cookie, they are also asked for again when the target's start URL is no longer HTTPS.
+- Changing the method, an address or host that receives the credentials, the steps, the body or a recorded script asks for the credentials again, so that saved ones cannot be sent somewhere new. Removing one of the hosts that receive a certificate or a token does not. Except in a login page or a recorded script, they are also asked for again when the target's start URL is no longer HTTPS.
 - A test user that a queued or running scan uses cannot be edited or deleted. Deleting it deletes its credentials at once; its scans keep its name.
 
 **Sign-in methods**
@@ -445,6 +445,8 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
   - The screen shows who it was issued to, who issued it and when it expires. It warns 30 days before that. With an expired one, neither a login test nor a scan can start.
 - A **recorded script** can only drive the browser. One with any other kind of statement, such as running another script or writing a file, is refused with the name of the statement. It is stored without its comments and without what whisker does not know, such as settings of the browser. The pages it opens are in the scope or on a sign-in host.
 - A login page, login request or token URL is in the target's scope or on one of its sign-in hosts.
+- The token that Login request or OAuth 2.0 gets is sent to the allowed hosts that the target had when the credentials were typed, and only over HTTPS if the start URL was HTTPS. A host added later gets it once all of them are typed again.
+- **whisker signs in, not ZAP**, and tries once each time: what fails is not repeated by itself, except to renew a session during a scan, with the limits below.
 
 **Sign-in hosts**
 - For logins on another host, such as a company's single sign-on, a target has up to 10 sign-in hosts: exact names or addresses with their port, none of which is also an allowed host.
@@ -458,6 +460,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 **Knowing that the session works**
 - By default whisker looks for a page whose answer changes with the session. The person can set it instead: a URL in the scope and an exact text, case sensitive, that is only there when signed in, or only when signed out.
 - It is checked both with and without the session. A check that says the same in both is not valid.
+- whisker never opens a link to sign out while it looks for that page.
 
 **Login test**
 - A Manager or Analyst starts it from the target's page or from New scan. It needs a valid authorisation and approved private addresses, like a scan, and goes through the gateway with the same scope.
@@ -501,7 +504,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - Known limit, documented for users: other secrets that the application itself returns, such as another person's token, are not recognised and can be read in the finding.
 
 **Credentials (SEC-40, SEC-41, SEC-44)**
-- They are used only by the worker, when a scan or a login test starts: the api encrypts them, and then only checks that the key still opens them. Certificates go to the gateway and the rest to ZAP, only for that job, and never in the settings, command line, labels or logs of a container. Errors never contain them.
+- They are used only by the worker, when a scan or a login test starts: the api encrypts them, and then only checks that the key still opens them. Certificates go to the gateway and the rest to the program that signs in, only for that job, and never in the settings, command line, labels or logs of a container. Errors never contain them.
 - Without `SECRETS_ENCRYPTION_KEY` no test user can be saved. If the key changes, they have to be typed again, and whisker says so.
 
 **Screens**

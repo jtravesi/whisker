@@ -34,7 +34,7 @@ Backend language: **Go**. Single static binary per service (`api`, `worker`), sm
 | SAST (code) | Opengrep + project rule packs in `rules/` | LGPL-2.1 (rules: MIT) | Decided |
 | SCA (dependencies) | Trivy (filesystem mode, offline DB) | Apache-2.0 | Decided |
 | Secrets | Trivy secret scanner | Apache-2.0 | Decided |
-| DAST | OWASP ZAP (driven through its local API, authentication helper) | Apache-2.0 | Decided |
+| DAST | OWASP ZAP (driven through its local API). A program of ours signs in | Apache-2.0 | Decided |
 | DAST known issues | Nuclei | MIT | Decided |
 | Verification | sqlmap, Playwright headless browser, interactsh (OOB) | GPLv2 / Apache-2.0 / MIT | Decided |
 | Import | Generic SARIF | — | Proposed |
@@ -114,10 +114,24 @@ Adding a tool = adapter + real output fixtures + parser tests + taxonomy mapping
 - `internal/signin` knows the sign-in methods: their settings, their credentials and what makes them valid. It has no database. `internal/testusers` stores test users, with the access and the audit log of their project.
 - Credentials have a type of their own (`signin.Secret`) that prints as `[hidden]` in logs, errors and JSON. The api returns which ones there are, who set them and when.
 - Each credential is a row, encrypted with `SECRETS_ENCRYPTION_KEY` and bound to its test user and kind: moved to another row it cannot be read. The api tries each one when it reads a test user, to say if the key changed.
-- An edit keeps a credential only if it would go where it was typed for: same method, addresses, hosts, steps, body and script. For HTTP authentication that is the host of the start URL, kept with the test user, because the target can change later. With HTTP authentication and with tokens, whether the start URL was HTTPS is kept too. What signs in has to compare them with the target again.
+- An edit keeps a credential only if it would go where it was typed for: same method, addresses, hosts, steps, body and script. For HTTP authentication that is the host of the start URL, kept with the test user, because the target can change later. Whether the start URL was HTTPS is kept too, except for login pages, scripts and certificates.
+- The token that a login request or OAuth 2.0 gets goes only to the allowed hosts that the target had when the credentials were typed, and only over HTTPS if its start URL was HTTPS. A host added later does not get it until somebody types them again: all of those that get the token, not only one.
+- What signs in compares all of this with the target again (`Settings.Outdated`), because the target can change without the test user.
 - A PKCS#12 file says how much work opening it takes, and Go cannot interrupt that work. The api runs itself (`api open-certificate`) with the file in its standard input, no settings in its environment, one at a time, and kills it after 5 seconds. It returns the certificate, its chain and the key, which are what is stored.
 - A recorded script (Zest) is read against a list of browser statements and written again with only the fields of each one. Anything else is refused, and what could configure the browser, such as `capabilities`, is left out.
 - Requests with a test user can have 2 MB, in nginx and in the api; the others, 1 MB. nginx passes them on as they arrive, without a temporary file.
+
+### Signing in (F-008)
+- **A program of ours signs in, not ZAP** (`internal/signin/engine`). ZAP does not say why a login fails, says that all went well when it did not sign in, does not find a one-time code on a page of its own, and tries again with each request, which can lock the account. It runs in the ZAP image, as another mode of `zapdriver`, with the Firefox that is already there. A login test does not start ZAP.
+- It signs in **once**. A login that fails is never tried again by the program.
+- **Login page** and **recorded script** drive headless Firefox through its driver (WebDriver). A script of ours looks for the fields in the page, its shadow roots and its frames, and the program types in them, on one page or on several, or follows the person's steps. The statements of a recorded script are run by the program too: there is no Zest engine in the image. Nothing is typed in a field for files.
+- Firefox goes through a small proxy inside the container, which opens its HTTPS and passes everything to the gateway. It sees the cookies and headers that the application uses once signed in, also those that only its JavaScript has.
+- The other methods are plain requests from Go. The client certificate is presented by the gateway; the program can ask it to leave the certificate out of a request, to compare.
+- **It is signed in only if a page says so.** It asks for up to 10 pages with the session and as a visitor who has not signed in: the last page, those the application asked for, the start URL and its links, never one that signs out. A page that asks a visitor to sign in, or a link to sign out that only one of them has, is the proof. A cookie that changed is not enough. With a check set by a person, only that one counts. A page that fails, or that sends the visitor to sign in on another host, is not taken for one that lets in.
+- A one-time code is said to the worker by its number before it is used, so that it is not used again, even if the job does not get to its end.
+- What it writes is hidden first (`signin.Hider`): credentials, codes and the values of the session, as they are or written for a URL, JSON, HTML or Base64. It is done before a text is cut, because a part of a credential could not be found later. There is no picture of a page that shows one of them as text.
+- During a scan, the session will be kept by a proxy of the same program between ZAP and the gateway, and not by ZAP. It puts the session in each request, and when an answer says that there is none, it signs in again once while the others wait, and repeats the request. In a trial with sessions of 6 seconds, ZAP got no answer without a session this way. When ZAP asked for the session itself, more than half of its attacks went without one.
+- `make check` signs in to `tests/targets/shop` in every way with the real image and the real gateway (`check-signin`), and checks the reason of each failure, that there was one attempt, and that no credential is in what the job writes.
 
 ### ZAP (F-007)
 - A program of ours, `zapdriver`, runs in the job's container and drives ZAP through its API, which only listens inside the container and has a random key. ZAP's Automation Framework says nothing until it ends; this way a job shows its phase while it runs, keeps what it found when it has to end early, and says which rules finished (F-011).

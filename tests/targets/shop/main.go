@@ -1,8 +1,8 @@
 // Command shop is a small web application with known flaws, for the tests of
 // dynamic scans. NEVER expose it: it is vulnerable on purpose.
 //
-// It keeps no data and runs nothing that it receives: the flaws are only
-// what a scanner sees. See ../README.md for the list.
+// It keeps no data but its sessions, and runs nothing that it receives: the
+// flaws are only what a scanner sees. See ../README.md for the list.
 package main
 
 import (
@@ -44,8 +44,9 @@ func page(w http.ResponseWriter, format string, args ...any) {
 }
 
 // outside is where /away leads: a host that no test has in its scope.
-func handler(outside string) http.Handler {
+func handler(outside string, a *accounts) http.Handler {
 	mux := http.NewServeMux()
+	a.routes(mux)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "basket", Value: "c2VjcmV0LWJhc2tldA"}) // no HttpOnly, no SameSite
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -99,8 +100,23 @@ func env(name, otherwise string) string {
 	return otherwise
 }
 
+func logged(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.Printf("%s %s %q", r.Method, r.Host, r.URL.RequestURI())
+		next.ServeHTTP(w, r)
+	})
+}
+
 func main() {
-	shop := handler(env("SHOP_OUTSIDE", "http://outside.example/"))
+	life, err := time.ParseDuration(env("SHOP_SESSION", "30m"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	users := &accounts{
+		life: life, sso: env("SHOP_SSO", "http://localhost:8001"),
+		sessions: map[string]session{}, codes: map[string]bool{}, nonces: map[string]bool{}, ntlm: map[string]*ntlmState{}, once: onceCookie,
+	}
+	shop := handler(env("SHOP_OUTSIDE", "http://outside.example/"), users)
 	cert, err := certificate()
 	if err != nil {
 		log.Fatal(err)
@@ -109,15 +125,15 @@ func main() {
 		Addr: env("SHOP_ADDR", ":8000"), ReadHeaderTimeout: 5 * time.Second,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
 		// One line for each request, so that a test can see what arrived.
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			log.Printf("%s %s %q", r.Method, r.Host, r.URL.RequestURI())
-			shop.ServeHTTP(w, r)
-		}),
+		Handler: logged(shop), ConnState: users.forget,
 	}
 	secure := &http.Server{
 		Addr: env("SHOP_TLS_ADDR", ":8443"), ReadHeaderTimeout: 5 * time.Second,
 		TLSConfig: srv.TLSConfig, Handler: srv.Handler,
 	}
+	sso := &http.Server{Addr: env("SHOP_SSO_ADDR", ":8001"), ReadHeaderTimeout: 5 * time.Second, Handler: logged(users.signInHost())}
+	go func() { log.Fatal(sso.ListenAndServe()) }()
+	go func() { log.Fatal(mutual(cert).ListenAndServeTLS("", "")) }()
 	go func() { log.Fatal(secure.ListenAndServeTLS("", "")) }()
 	log.Fatal(srv.ListenAndServe())
 }

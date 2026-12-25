@@ -63,6 +63,9 @@ type normaliser struct {
 	// saved is nil when the test user is new.
 	saved *Saved
 	out   Result
+	// opened: a certificate comes with it. again: the token of a login would go
+	// where it did not, so all that gets it has to come again.
+	opened, again bool
 }
 
 // Normalise returns the input as it is stored, or an *InvalidError. cert is
@@ -73,7 +76,7 @@ type normaliser struct {
 // (SEC-44): otherwise, whoever edits a test user could send them to a place
 // of their own.
 func (in Input) Normalise(t Target, cert *OpenedCertificate, saved *Saved) (Result, error) {
-	n := &normaliser{in: in, target: t, saved: saved, out: Result{Method: in.Method, Set: map[Kind]Secret{}}}
+	n := &normaliser{in: in, target: t, saved: saved, opened: cert != nil, out: Result{Method: in.Method, Set: map[Kind]Secret{}}}
 	n.out.Name = strings.TrimSpace(in.Name)
 	switch c := utf8.RuneCountInString(n.out.Name); {
 	case c < 1 || !printable(n.out.Name):
@@ -364,9 +367,17 @@ func (n *normaliser) request(in Request) uses {
 		username: slices.Contains(used, "username"), password: true,
 		code: true, asks: slices.Contains(used, "code"), codeField: FieldRequestBody, unknown: !ok || strings.TrimSpace(in.Body) == "",
 	}
+	// Like the client secret and the password of OAuth 2.0, below.
+	typed := n.in.Credentials.Password
+	if u.asks && n.in.Credentials.TOTPSeed == "" {
+		typed = ""
+	}
 	if old := n.before().Request; old != nil {
 		u.same = old.HTTPMethod == out.HTTPMethod && old.URL == out.URL && old.OpenFirst == out.OpenFirst && old.JSON == out.JSON &&
 			old.Body == out.Body && equal(old.Token, out.Token)
+		out.Goes, u.same = n.goes(old.Goes, typed, u.same)
+	} else {
+		out.Goes, _ = n.goes(Destination{}, typed, false)
 	}
 	n.out.Settings.Request = &out
 	return u
@@ -410,12 +421,39 @@ func (n *normaliser) oauth(in OAuth) uses {
 		n.bad.add(FieldScopes, ReasonInvalid)
 	}
 	u := uses{username: in.PasswordGrant, password: in.PasswordGrant}
+	// The token goes to other hosts only for who types all that gets it: with
+	// one of the two, the other would be the saved one.
+	typed := n.in.Credentials.ClientSecret
+	if in.PasswordGrant && n.in.Credentials.Password == "" {
+		typed = ""
+	}
 	if old := n.before().OAuth; old != nil {
 		u.same = old.TokenURL == out.TokenURL && old.PasswordGrant == out.PasswordGrant && old.BasicHeader == out.BasicHeader
+		out.Goes, u.same = n.goes(old.Goes, typed, u.same)
+	} else {
+		out.Goes, _ = n.goes(Destination{}, typed, false)
 	}
 	n.out.Settings.OAuth = &out
 	n.credential(KindClientSecret, FieldClientSecret, n.text(FieldClientSecret, n.in.Credentials.ClientSecret), u.same)
 	return u
+}
+
+// goes says where the token that a sign-in gets is sent: where it did, when
+// the credentials are the saved ones, and otherwise to the target as it is
+// now. It also returns whether the saved ones can still be used.
+func (n *normaliser) goes(old Destination, typed Secret, same bool) (Destination, bool) {
+	if n.in.Settings.Certificate != nil && !n.opened {
+		typed = "" // the saved certificate may be what gets the token
+	}
+	now := Destination{Hosts: slices.Clone(n.target.Scope.Hosts), Secure: n.target.Secure}
+	if typed != "" || !same {
+		return now, same
+	}
+	if old.outdated(n.target) {
+		n.again = true
+		return now, false
+	}
+	return old, true
 }
 
 func (n *normaliser) http(in HTTPAuth) uses {
@@ -496,7 +534,7 @@ func (n *normaliser) tokens(in Tokens) {
 				n.bad.addAt(FieldTokenValues, i, ReasonInvalid)
 				continue
 			}
-			item.ExpiresAt = expiry(value)
+			item.ExpiresAt = Expiry(value)
 		}
 		if r := n.store(k, &value, same); r != "" {
 			n.bad.addAt(FieldTokenValues, i, r)
@@ -595,7 +633,7 @@ func (n *normaliser) certificate(opened *OpenedCertificate) {
 		value = opened.PEM
 		out.Subject, out.Issuer, out.NotAfter = opened.Subject, opened.Issuer, opened.NotAfter
 	case old != nil:
-		same = within(out.Hosts, old.Hosts)
+		same = within(out.Hosts, old.Hosts) && !n.again
 		out.Subject, out.Issuer, out.NotAfter = old.Subject, old.Issuer, old.NotAfter
 	}
 	n.out.Settings.Certificate = &out
@@ -688,9 +726,9 @@ func marksOf(text string) (used []string, ok bool) {
 	return used, true
 }
 
-// expiry reads when a token ends, if it is one that says so (JWT). Nothing
+// Expiry reads when a token ends, if it is one that says so (JWT). Nothing
 // depends on it but a notice, so its signature does not matter.
-func expiry(s Secret) *time.Time {
+func Expiry(s Secret) *time.Time {
 	m := jwtRE.FindStringSubmatch(s.Reveal())
 	if m == nil {
 		return nil

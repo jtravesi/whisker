@@ -60,9 +60,9 @@ type zestVariables struct {
 	ElementType string            `json:"elementType"`
 }
 
-// statement has the fields of every statement that is allowed. Those a type
+// Statement has the fields of every statement that is allowed. Those a type
 // does not use are not copied.
-type statement struct {
+type Statement struct {
 	Comment        *string   `json:"comment,omitempty"`
 	WindowHandle   *string   `json:"windowHandle,omitempty"`
 	BrowserType    *string   `json:"browserType,omitempty"`
@@ -128,7 +128,7 @@ func parseScript(raw Secret, sc scope.Scope) (Secret, Script, *scriptError) {
 		}
 	}
 	for i, r := range in.Statements {
-		var st statement
+		var st Statement
 		if err := json.Unmarshal(r, &st); err != nil {
 			return "", Script{}, &scriptError{statement: i, reason: ReasonInvalid}
 		}
@@ -188,9 +188,9 @@ func elementType(raw json.RawMessage) string {
 
 // clean returns the statement with only the fields of its type, or why it is
 // refused.
-func (st statement) clean(sc scope.Scope) (statement, Reason) {
+func (st Statement) clean(sc scope.Scope) (Statement, Reason) {
 	yes := true
-	out := statement{ElementType: st.ElementType, Enabled: &yes}
+	out := Statement{ElementType: st.ElementType, Enabled: &yes}
 	var err error
 	window := func() {
 		if st.WindowHandle == nil || !handleRE.MatchString(*st.WindowHandle) {
@@ -223,14 +223,14 @@ func (st statement) clean(sc scope.Scope) (statement, Reason) {
 	case "ZestClientLaunch", "ZestClientWindowOpenUrl":
 		window()
 		if st.URL == nil {
-			return statement{}, ReasonInvalid
+			return Statement{}, ReasonInvalid
 		}
 		u, urlErr := parsePageURL(*st.URL)
 		if urlErr != nil {
-			return statement{}, ReasonInvalid
+			return Statement{}, ReasonInvalid
 		}
 		if !reaches(sc, u) {
-			return statement{}, ReasonOutOfScope
+			return Statement{}, ReasonOutOfScope
 		}
 		out.URL = &u.Text
 		if st.ElementType == "ZestClientLaunch" {
@@ -268,10 +268,10 @@ func (st statement) clean(sc scope.Scope) (statement, Reason) {
 		element()
 		out.X, out.Y = st.X, st.Y
 	default:
-		return statement{}, ReasonStatement
+		return Statement{}, ReasonStatement
 	}
 	if err != nil {
-		return statement{}, ReasonInvalid
+		return Statement{}, ReasonInvalid
 	}
 	return out, ""
 }

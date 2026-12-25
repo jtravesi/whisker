@@ -11,7 +11,7 @@ COMPOSE := docker compose
 CHECK   := docker compose -f docker-compose.check.yml
 E2E     := docker compose -f docker-compose.e2e.yml
 
-.PHONY: help up down logs ps gen check check-backend check-rules check-trivy check-gateway check-zap check-web test-targets secret-key e2e
+.PHONY: help up down logs ps gen check check-backend check-rules check-trivy check-gateway check-zap check-signin check-web test-targets secret-key e2e
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -58,6 +58,8 @@ check-backend:
 	$(MAKE) --no-print-directory check-gateway || status=1; \
 	echo "==> zap"; \
 	wait $$zap_pid || status=1; cat $$zap; rm -f $$zap; \
+	echo "==> sign-in"; \
+	$(MAKE) --no-print-directory check-signin || status=1; \
 	$(CHECK) down --remove-orphans >/dev/null 2>&1; \
 	if [ $$status -ne 0 ]; then echo "check-backend: FAILED" >&2; else echo "check-backend: OK"; fi; \
 	exit $$status
@@ -155,6 +157,14 @@ check-zap:
 	docker stop -t 20 $$id-access >/dev/null && docker logs $$id-access > $$dir/states.json 2>/dev/null && \
 	docker logs $$id-app > $$dir/app.log 2>&1 && $$mine verify /work || \
 	{ tail -n 20 $$dir/*.err; docker logs $$id-gateway 2>&1 | tail -n 5; exit 1; }
+
+# Signs in to tests/targets/shop in every way (F-008), with the browser of the
+# ZAP image, sandboxed like a login test, through the real scope-gateway.
+check-signin:
+	@docker build -q --target runtime -t whisker-backend:local backend >/dev/null
+	@docker build -q --build-context backend=./backend -t whisker-zap:local tools/zap >/dev/null
+	@docker build -q -t whisker-target-shop:local tests/targets/shop >/dev/null
+	@backend/scripts/check-signin.sh '$(CHECK) run --rm --no-deps -e CGO_ENABLED=0 -v $$DIR:/work backend-dev go build -o /work/check ./internal/signin/engine/signincheck'
 
 # Same pattern as check-backend: every step runs, failure is reported at the end.
 check-web:

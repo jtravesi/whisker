@@ -16,9 +16,9 @@ import (
 // Longer than any scan. The keys are only in memory.
 const certificateLife = 30 * 24 * time.Hour
 
-// authority makes the certificates that open the HTTPS of one scan. It is
+// Authority makes the certificates that open the HTTPS of one scan. It is
 // not shared: what a scan's tool trusts is worth nothing outside its scan.
-type authority struct {
+type Authority struct {
 	cert *x509.Certificate
 	pem  []byte
 	key  *ecdsa.PrivateKey
@@ -27,7 +27,8 @@ type authority struct {
 	leaves map[string]*tls.Certificate
 }
 
-func newAuthority() (*authority, error) {
+// NewAuthority returns one with a new key.
+func NewAuthority() (*Authority, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
@@ -44,7 +45,7 @@ func newAuthority() (*authority, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &authority{
+	return &Authority{
 		cert: cert, key: key, leaves: map[string]*tls.Certificate{},
 		pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 	}, nil
@@ -56,8 +57,8 @@ func template() *x509.Certificate {
 	return &x509.Certificate{NotBefore: now.Add(-time.Hour), NotAfter: now.Add(certificateLife)}
 }
 
-// leaf returns the certificate of a host of the scope, so there are few.
-func (a *authority) leaf(name string) (*tls.Certificate, error) {
+// Leaf returns the certificate of a host of the scope, so there are few.
+func (a *Authority) Leaf(name string) (*tls.Certificate, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if c, ok := a.leaves[name]; ok {

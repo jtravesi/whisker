@@ -30,6 +30,10 @@ const (
 	// in again during a long scan, but not to crawl them.
 	signInRequests = 300
 	signInWindow   = 5 * time.Minute
+	// WithoutCertificate is the value of Header with which the tool asks for
+	// a request without the client certificate, to see whether it matters.
+	WithoutCertificate = "without-certificate"
+
 	// maxNeeded bounds State.Needed.
 	maxNeeded = 100
 	// MaxHandover bounds Scan.Handover.
@@ -119,9 +123,9 @@ func (w *window) allow(now time.Time) bool {
 
 // transportOf returns the transport for a request: the one with the client
 // certificate only for its hosts, and one for each connection of the tool
-// when the scan has to keep them apart.
-func (p *proxy) transportOf(c *conn, h scope.Host) http.RoundTripper {
-	certified := p.certificate != nil && slices.Contains(p.scan.ClientCertificate.Hosts, h)
+// when the scan has to keep them apart. bare leaves out the certificate.
+func (p *proxy) transportOf(c *conn, h scope.Host, bare bool) http.RoundTripper {
+	certified := !bare && p.certificate != nil && slices.Contains(p.scan.ClientCertificate.Hosts, h)
 	if !p.scan.OwnConnections {
 		if certified {
 			return p.certified
@@ -130,12 +134,12 @@ func (p *proxy) transportOf(c *conn, h scope.Host) http.RoundTripper {
 	}
 	c.mu.Lock()
 	old := c.own
-	if old != nil && old.host == h {
+	if old != nil && old.host == h && old.certified == certified {
 		c.mu.Unlock()
 		return old.transport
 	}
 	// One of the tool can be for several hosts, unless it is HTTPS.
-	o := &ownConn{host: h, transport: p.newTransport(certified)}
+	o := &ownConn{host: h, certified: certified, transport: p.newTransport(certified)}
 	o.transport.MaxConnsPerHost, o.transport.DisableKeepAlives = 1, c.closed
 	o.transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		// What was signed in went with the first one: the tool has to know.
@@ -164,6 +168,7 @@ var errConnectionEnded = errors.New("the connection of the target ended")
 // ownConn is the connection with a target of a single connection of the tool.
 type ownConn struct {
 	host      scope.Host
+	certified bool
 	transport *http.Transport
 	dialled   atomic.Bool
 }

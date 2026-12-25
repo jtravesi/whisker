@@ -8,7 +8,7 @@ To add one as a target in whisker, use `localhost` and its port, for example `ht
 
 ## shop
 
-A small application of our own, in one Go file without dependencies. It keeps no data and runs nothing that it receives: its flaws are only what a scanner sees. HTTP is on port 8000, and HTTPS on 8443 with a certificate signed by itself.
+A small application of our own, in one Go file without dependencies. It keeps no data but its sessions, and runs nothing that it receives: its flaws are only what a scanner sees. HTTP is on port 8000, and HTTPS on 8443 with a certificate signed by itself.
 
 | Where | What |
 |---|---|
@@ -19,5 +19,24 @@ A small application of our own, in one Go file without dependencies. It keeps no
 | `/offers` | Not a flaw: only JavaScript links to it, so it takes a browser to find it |
 | `/away` | Not a flaw: it redirects to another host, which a scan must not follow |
 | `/logout` | Not a flaw: the tests exclude it from the scope |
+
+It also has every way to sign in (F-008), for `make check-signin`. **Any user name works, always with the same password**, which is in `shop/signin.go` with the other credentials. A user name that starts with `code-` also needs a one-time code; with `code-masked`, its field hides what is typed. Sessions last 30 minutes, or what `SHOP_SESSION` says (`20s`, for example). It writes each attempt to sign in to its log.
+
+| Where | What |
+|---|---|
+| `/login` | A form with an anti-CSRF field, and `/login/code` for the one-time code |
+| `/two` | The user name on one page and the password on another |
+| `/spa` | A single-page application whose token only its JavaScript has. `/api/login` and `/api/me` are its API |
+| `/sso` | Sign-in on another host, on port 8001 |
+| `/late` | A single-page application that takes its time, turns its buttons on when there is something typed, and asks for nothing after signing in |
+| `/memory` | A single-page application that only has its token in memory, and shows a dialog after signing in |
+| `/gate` | The form of `/login`, with status 401 |
+| `/framed` | The form inside a frame |
+| `/odd` | Fields that only steps set by a person can find |
+| `/oauth/token` | OAuth 2.0, with client credentials and with a password |
+| `/basic/`, `/digest/`, `/ntlm/`, `/key/` | HTTP authentication, and an API key in a header |
+| `/once/` | A cookie whose value is good only once |
+| Port 8444 | HTTPS that asks for a client certificate issued to `customer` |
+| `/captcha`, `/sms`, `/quiet`, `/echo`, `/nested` | Logins that cannot end well: they need a person, no page changes, or the page writes the password |
 
 `make check-zap` scans it with the real ZAP and scope-gateway, and fails if one of these is not found or if something leaves the scope.

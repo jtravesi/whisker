@@ -45,7 +45,7 @@ Work is organised by versions, from 0.1 to the 1.0 release. Each version lists t
 ### 0.4 · DAST gray box
 - [x] Claude Design iteration 1f: test users, login test and gray box scans
 - [x] Two test users for each target, with encrypted credentials, and sign-in hosts (F-008)
-- [ ] Sign-in methods: login page, login request, OAuth 2.0, HTTP authentication, token or cookie, client certificate, and recorded script, with TOTP (F-008)
+- [x] Sign-in methods: login page, login request, OAuth 2.0, HTTP authentication, token or cookie, client certificate, and recorded script, with TOTP (F-008)
 - [ ] Login test (F-008)
 - [ ] Gray box scans that keep their session (F-008)
 
