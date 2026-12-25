@@ -1,29 +1,28 @@
 import { useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 
-import { api } from "../api/client.ts";
 import { Button, Notice } from "../components/ui.tsx";
 import { canManage, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
-import { formatDateTime } from "../features/scans/format.ts";
+import { useTargetScans } from "../features/scans/api.ts";
+import { formatDateTime, INTENSITY_LABELS } from "../features/scans/format.ts";
+import { StatusChip } from "../features/scans/parts.tsx";
 import {
   justSaved,
   useAuthorisations,
-  useRefreshTargets,
   useTarget,
   useWaitingAddresses,
 } from "../features/targets/api.ts";
 import {
   changesText,
   hostText,
-  isAddress,
   scopeOf,
   scopeSummary,
-  targetErrorText,
+  recordedText,
   type Authorisation,
-  type HostState,
   type Target,
 } from "../features/targets/format.ts";
+import { HostNotices } from "../features/targets/HostNotices.tsx";
 import {
   ApprovalChip,
   AuthorisationChip,
@@ -39,6 +38,7 @@ import {
   DeleteTargetDialog,
 } from "../features/targets/TargetDialogs.tsx";
 import s from "../features/targets/targets.module.css";
+import a from "../features/users/admin.module.css";
 
 /** A target with its scope and its authorisation (design: Targets, target page). */
 export function TargetPage() {
@@ -82,7 +82,7 @@ export function TargetPage() {
         {editable && (
           <TargetActions
             target={t}
-            base={base}
+            project={project.name}
             onAuthorise={authorise}
             onDelete={() => setDialog("delete")}
           />
@@ -95,14 +95,17 @@ export function TargetPage() {
       )}
       {recorded && (
         <Notice tone="success" icon="check">
-          Authorisation recorded for {t.name}.
+          {recordedText(t.name, t.hosts)}
         </Notice>
       )}
       <HostNotices projectId={project.id} target={t} editable={editable} />
       <div className={s.columns}>
-        <Card title="Scope">
-          <ScopeView scope={scopeOf(t)} limits={t} />
-        </Card>
+        <div className={s.stack}>
+          <Card title="Scope">
+            <ScopeView scope={scopeOf(t)} limits={t} />
+          </Card>
+          <RecentScans projectId={project.id} projectName={project.name} targetId={t.id} />
+        </div>
         <AuthorisationCard
           projectId={project.id}
           target={t}
@@ -133,9 +136,6 @@ export function TargetPage() {
   );
 }
 
-/** Says it of a host: "a.example:443 resolves to", "10.0.0.1:443 is". */
-const leadsTo = (h: HostState) => `${hostText(h)} ${isAddress(h.host) ? "is" : "resolves to"}`;
-
 /** Offers an admin who has just saved the target to approve what waits (SEC-02). */
 function ApproveOnSave({ targetId }: { targetId: string }) {
   const navigate = useNavigate();
@@ -151,98 +151,52 @@ function ApproveOnSave({ targetId }: { targetId: string }) {
   );
 }
 
-/** What was found about the hosts when the target was saved (SEC-02). */
-function HostNotices({
+/** The newest scans of the target (design: Targets, target page). */
+function RecentScans({
   projectId,
-  target,
-  editable,
+  projectName,
+  targetId,
 }: {
   projectId: string;
-  target: Target;
-  editable: boolean;
+  projectName: string;
+  targetId: string;
 }) {
-  const refresh = useRefreshTargets();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const unchecked = target.hosts.some((h) => h.status === "unchecked");
-  const unresolved = target.hosts.filter((h) => h.status === "unresolved");
-  const pending = target.hosts.filter((h) => h.approval === "pending");
-  const denied = target.hosts.filter((h) => h.approval === "refused" || h.approval === "revoked");
-
-  async function askAgain() {
-    setBusy(true);
-    setError("");
-    const failed = "The request could not be sent. Check your connection and try again.";
-    try {
-      const { error: err, response } = await api.POST(
-        "/api/v1/projects/{projectId}/targets/{targetId}/address-requests",
-        { params: { path: { projectId, targetId: target.id } } },
-      );
-      if (!response.ok) setError(targetErrorText(err, failed));
-      await refresh();
-    } catch {
-      setError(failed);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+  const scans = useTargetScans(projectId, targetId);
   return (
-    <>
-      {error && (
-        <Notice tone="error" icon="alert">
-          {error}
-        </Notice>
+    <Card title="Recent scans">
+      {scans.isError && !scans.data && (
+        <p className={s.small}>The scans could not be loaded. Reload the page to try again.</p>
       )}
-      {unchecked && (
-        <Notice tone="warning" icon="alert">
-          <strong>The hosts of this target have not been checked.</strong> It was saved before
-          whisker looked for private addresses. A Manager must edit it and save it again before the
-          first scan.
-        </Notice>
-      )}
-      {unresolved.map((h) => (
-        <Notice key={hostText(h)} tone="warning" icon="alert">
-          <strong>{hostText(h)} did not resolve to any address</strong> when the target was last
-          saved. Check the name. whisker looks it up again when a scan starts.
-        </Notice>
-      ))}
-      {pending.map((h) => (
-        <Notice key={hostText(h)} tone="warning" icon="lock">
-          <strong>
-            {h.this_computer
-              ? `${hostText(h)} is the computer where whisker runs.`
-              : `${leadsTo(h)} a private address.`}
-          </strong>{" "}
-          An admin of whisker must approve it before any scan reaches it. Admins see the request in
-          Users › Private addresses.
-        </Notice>
-      ))}
-      {denied.map((h) => (
-        <Notice key={hostText(h)} tone="error" icon="lock">
-          <strong>
-            {h.approval === "refused"
-              ? `An admin refused the private address of ${hostText(h)}.`
-              : `An admin revoked the approval of ${hostText(h)}.`}
-          </strong>{" "}
-          {h.refusal_reason && `Reason: “${h.refusal_reason}”. `}
-          Scans cannot reach it.
-        </Notice>
-      ))}
-      {denied.length > 0 && editable && (
-        <div>
-          <Button
-            variant="secondary"
-            icon="refresh"
-            className={s.smallButton}
-            disabled={busy}
-            onClick={() => void askAgain()}
-          >
-            Ask again
-          </Button>
+      {scans.data?.length === 0 && <p className={s.small}>Never scanned</p>}
+      {scans.data && scans.data.length > 0 && (
+        <div className={a.tableWrap}>
+          <table className={a.table}>
+            <thead>
+              <tr>
+                <th scope="col">Scan</th>
+                <th scope="col">Intensity</th>
+                <th scope="col">Status</th>
+                <th scope="col">Started</th>
+              </tr>
+            </thead>
+            <tbody>
+              {scans.data.map((x) => (
+                <tr key={x.id}>
+                  <td>
+                    <Link to={`/projects/${projectName}/scans/${x.id}`}>#{x.number}</Link>
+                  </td>
+                  <td>{x.intensity ? INTENSITY_LABELS[x.intensity] : "—"}</td>
+                  <td>
+                    <StatusChip status={x.status} />
+                  </td>
+                  <td>{x.started_at ? formatDateTime(x.started_at) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
-    </>
+    </Card>
   );
 }
 

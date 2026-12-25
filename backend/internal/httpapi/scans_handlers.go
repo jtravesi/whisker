@@ -68,6 +68,7 @@ func scanError(err error) (scanErrorResponse, bool) {
 		{scans.ErrNotConfirmed, http.StatusBadRequest, "confirmation_required"},
 		{targets.ErrNotFound, http.StatusNotFound, "not found"},
 		{targets.ErrNotAuthorised, http.StatusConflict, "target_not_authorised"},
+		{targets.ErrChanged, http.StatusConflict, "target_changed"},
 		{targets.ErrNotChecked, http.StatusConflict, "target_not_checked"},
 		{targets.ErrNotApproved, http.StatusConflict, "address_not_approved"},
 		{scans.ErrScanFinished, http.StatusConflict, "scan_finished"},
@@ -181,7 +182,7 @@ func (s *Server) LaunchScan(ctx context.Context, req LaunchScanRequestObject) (L
 		return scanErrorResponse{status: http.StatusBadRequest, code: "invalid request"}, nil
 	}
 	l := scans.Launch{
-		Mode: string(req.Body.Mode), UploadID: req.Body.UploadId, TargetID: req.Body.TargetId, Tools: make([]string, 0, len(req.Body.Tools)),
+		Mode: string(req.Body.Mode), UploadID: req.Body.UploadId, TargetID: req.Body.TargetId, TargetVersion: req.Body.TargetVersion, Tools: make([]string, 0, len(req.Body.Tools)),
 		AcceptChanges: req.Body.AcceptDataChanges != nil && *req.Body.AcceptDataChanges,
 	}
 	switch {
@@ -270,7 +271,7 @@ func toLaunchers(us []scans.User) []UserRef {
 
 // toScanFilter converts parameters that the spec has already validated.
 func toScanFilter(r ListScansParams) scans.Filter {
-	f := scans.Filter{Statuses: values[scans.Status](r.Status), Modes: values[string](r.Mode), LaunchedBy: r.LaunchedBy}
+	f := scans.Filter{Statuses: values[scans.Status](r.Status), Modes: values[string](r.Mode), LaunchedBy: r.LaunchedBy, TargetID: r.TargetId}
 	f.Limit, f.Offset = pageOf(r.Limit, r.Offset)
 	return f
 }

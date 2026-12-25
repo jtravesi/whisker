@@ -27,6 +27,15 @@ LEFT JOIN users e ON e.id = a.ended_by
 WHERE a.target_id = ANY(@target_ids::uuid[])
 ORDER BY a.target_id, a.number DESC;
 
+-- The newest scan of each target that has any.
+-- name: LatestTargetScans :many
+SELECT t.id::uuid AS target_id, s.id, s.number, s.created_at
+FROM unnest(@target_ids::uuid[]) AS t (id)
+CROSS JOIN LATERAL (
+    SELECT l.id, l.number, l.created_at FROM scans l
+    WHERE l.target_id = t.id ORDER BY l.number DESC LIMIT 1
+) s;
+
 -- name: ListTargetAuthorisations :many
 SELECT sqlc.embed(a), r.username AS recorded_by_username, e.username AS ended_by_username
 FROM target_authorisations a

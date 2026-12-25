@@ -7,11 +7,12 @@ const parse = (search: string, all = false) => parseScanFilters(new URLSearchPar
 
 describe("scan filters", () => {
   it("reads and writes the URL", () => {
-    const search = `project=webshop&status=done&status=failed&launched_by=${ID}&page=2`;
+    const search = `project=webshop&status=done&status=failed&mode=black_box&launched_by=${ID}&page=2`;
     const f = parse(search, true);
     expect(f).toEqual({
       project: "webshop",
       status: ["done", "failed"],
+      mode: ["black_box"],
       launchedBy: ID,
       page: 1,
     });
@@ -23,6 +24,10 @@ describe("scan filters", () => {
     expect(parse("status=open&status=failed&status=queued&status=failed").status).toEqual([
       "queued",
       "failed",
+    ]);
+    expect(parse("mode=gray_box&mode=black_box&mode=sast&mode=sast").mode).toEqual([
+      "sast",
+      "black_box",
     ]);
     expect(parse("launched_by=jdoe").launchedBy).toBeNull();
     expect(parse(`launched_by=${ID.toUpperCase()}`).launchedBy).toBe(ID);
@@ -40,5 +45,6 @@ describe("scan filters", () => {
   it("does not count the page as a filter", () => {
     expect(hasScanFilters(parse("page=3"))).toBe(false);
     expect(hasScanFilters(parse("status=done"))).toBe(true);
+    expect(hasScanFilters(parse("mode=sast"))).toBe(true);
   });
 });

@@ -1,25 +1,28 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 
 import { api } from "../api/client.ts";
 import { Button, cx, Notice } from "../components/ui.tsx";
-import { canAnalyse, errorCode, isArchived } from "../features/projects/format.ts";
+import { canAnalyse, canManage, errorCode, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import { useProjectCode, useRefreshScans, useScanTools } from "../features/scans/api.ts";
+import { BlackBoxForm, Choice } from "../features/scans/BlackBoxForm.tsx";
 import {
   isUsable,
+  MODE_LABELS,
   MODE_SHORT,
   scanErrorText,
   toolLine,
   TOOLS,
+  type ScanMode,
   type ScanTool,
 } from "../features/scans/format.ts";
 import s from "../features/scans/scans.module.css";
 import { UploadPanel, useUploadFlow } from "../features/scans/UploadPanel.tsx";
 
 /**
- * New scan (design: ScanNew, 0.1 frame): the source code panel, the tools,
- * and the launch bar. Analysts and above, on active projects.
+ * New scan (designs: ScanNew, 0.1 frame, and ScanNew03): the mode, what it
+ * scans, its tools and the launch bar. Analysts and above, on active projects.
  */
 export function ScanNewPage() {
   const { project, me } = useProjectContext();
@@ -37,11 +40,30 @@ export function ScanNewPage() {
       </Notice>
     );
   }
-  return <NewScanForm projectId={project.id} projectName={project.name} />;
+  return (
+    <NewScanForm
+      projectId={project.id}
+      projectName={project.name}
+      manager={canManage(project, me)}
+    />
+  );
 }
 
-function NewScanForm({ projectId, projectName }: { projectId: string; projectName: string }) {
+function NewScanForm({
+  projectId,
+  projectName,
+  manager,
+}: {
+  projectId: string;
+  projectName: string;
+  manager: boolean;
+}) {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const wanted = params.get("target");
+  // The code panel's state is here, so that an upload goes on while the
+  // other mode is open.
+  const [mode, setMode] = useState<ScanMode>(wanted ? "black_box" : "sast");
   const refresh = useRefreshScans(projectId);
   const code = useProjectCode(projectId);
   const maxBytes = code.data?.max_archive_bytes;
@@ -96,8 +118,47 @@ function NewScanForm({ projectId, projectName }: { projectId: string; projectNam
       : []),
   ].join(" · ");
 
+  const modes = (
+    <fieldset className={s.choices}>
+      <legend>Mode</legend>
+      <div className={s.choiceGrid}>
+        <Choice
+          name="mode"
+          icon="code"
+          title={MODE_LABELS.sast}
+          checked={mode === "sast"}
+          onChoose={() => setMode("sast")}
+        >
+          Source code. Opengrep, Trivy dependencies and secrets.
+        </Choice>
+        <Choice
+          name="mode"
+          icon="globe"
+          title={MODE_LABELS.black_box}
+          checked={mode === "black_box"}
+          onChoose={() => setMode("black_box")}
+        >
+          A target URL. ZAP, no login.
+        </Choice>
+      </div>
+    </fieldset>
+  );
+  if (mode === "black_box") {
+    return (
+      <>
+        {modes}
+        <BlackBoxForm
+          projectId={projectId}
+          projectName={projectName}
+          manager={manager}
+          wanted={wanted}
+        />
+      </>
+    );
+  }
   return (
     <>
+      {modes}
       <div className={s.newGrid}>
         <UploadPanel flow={flow} maxBytes={maxBytes} />
         <section className={s.section} aria-labelledby="tools-title">

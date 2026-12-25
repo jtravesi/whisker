@@ -3,12 +3,13 @@ import type { components } from "../../api/schema.gen.ts";
 import type { Project } from "../projects/format.ts";
 import { ProjectOptions, Select } from "../projects/parts.tsx";
 import a from "../users/admin.module.css";
-import { SCAN_STATUSES, type ScanFilters } from "./filters.ts";
-import { STATUS_LABELS } from "./format.ts";
+import { SCAN_MODES, SCAN_STATUSES, type ScanFilters } from "./filters.ts";
+import { MODE_LABELS, STATUS_LABELS } from "./format.ts";
 
 const STATUS_OPTIONS = SCAN_STATUSES.map((value) => ({ value, label: STATUS_LABELS[value] }));
+const MODE_OPTIONS = SCAN_MODES.map((value) => ({ value, label: MODE_LABELS[value] }));
 
-/** Filters of the scan lists (design: Scans). Mode arrives with a second mode (0.3). */
+/** Filters of the scan lists (design: Scans). */
 export function ScanFilterBar({
   filters: f,
   projects,
@@ -43,6 +44,13 @@ export function ScanFilterBar({
         values={f.status}
         options={STATUS_OPTIONS}
         onChange={(status) => onChange({ status })}
+      />
+      <MultiSelect
+        label="Mode"
+        width={130}
+        values={f.mode}
+        options={MODE_OPTIONS}
+        onChange={(mode) => onChange({ mode })}
       />
       <Select
         label="Launched by"

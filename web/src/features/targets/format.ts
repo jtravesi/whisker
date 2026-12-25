@@ -44,6 +44,34 @@ export function targetApproval(hosts: HostState[]): Approval | undefined {
   return FURTHEST.find((a) => hosts.some((h) => h.approval === a));
 }
 
+/** Whether nothing about the hosts stops a scan from launching (SEC-02). */
+export function hostsReady(hosts: HostState[]): boolean {
+  return hosts.every(
+    (h) => h.status !== "unchecked" && (h.approval === undefined || h.approval === "approved"),
+  );
+}
+
+/** Whether a target is still as a scan of it found it. */
+export function sameTarget(now: Target, then: components["schemas"]["ScanTarget"]): boolean {
+  const key = (t: Pick<Target, SharedField>, s: Scope) =>
+    JSON.stringify([
+      t.name,
+      t.start_url,
+      t.max_requests_per_second,
+      t.accept_invalid_certificates,
+      s.hosts.map(hostText).sort(),
+      [...s.allowed_paths].sort(),
+      [...s.excluded_paths].sort(),
+    ]);
+  return key(now, scopeOf(now)) === key(then, then.scope);
+}
+type SharedField = "name" | "start_url" | "max_requests_per_second" | "accept_invalid_certificates";
+
+/** What follows once an authorisation is recorded (design: Targets). */
+export function recordedText(name: string, hosts: HostState[]): string {
+  return `Authorisation recorded for ${name}.${hostsReady(hosts) ? " Scans can launch." : ""}`;
+}
+
 /** "shop.example.com:443", "[fd00::1]:443". */
 export function hostText({ host, port }: Host): string {
   return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;

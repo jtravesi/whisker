@@ -177,9 +177,11 @@ type Job struct {
 type Launch struct {
 	Mode string
 	// UploadID is for ModeSAST. The rest, but Tools, is for ModeBlackBox.
-	UploadID  *uuid.UUID
-	TargetID  *uuid.UUID
-	Intensity string
+	UploadID *uuid.UUID
+	TargetID *uuid.UUID
+	// TargetVersion is the one the person saw; nil accepts any.
+	TargetVersion *int32
+	Intensity     string
 	// AcceptChanges: the person accepts that data in the target may change.
 	AcceptChanges bool
 	Tools         []string
@@ -229,7 +231,7 @@ func (s *Service) validate(l Launch) error {
 	available := s.cfg.Available
 	switch l.Mode {
 	case ModeSAST:
-		if l.UploadID == nil || l.TargetID != nil || l.Intensity != "" || l.AcceptChanges {
+		if l.UploadID == nil || l.TargetID != nil || l.TargetVersion != nil || l.Intensity != "" || l.AcceptChanges {
 			return ErrInvalid
 		}
 	case ModeBlackBox:
@@ -379,6 +381,9 @@ func useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams
 	if err != nil {
 		return nil, err
 	}
+	if l.TargetVersion != nil && *l.TargetVersion != t.Version {
+		return nil, targets.ErrChanged
+	}
 	if err := t.Scannable(); err != nil {
 		return nil, err
 	}
@@ -431,6 +436,7 @@ type Filter struct {
 	Statuses   []Status
 	Modes      []string
 	LaunchedBy *uuid.UUID
+	TargetID   *uuid.UUID
 	// Limit and Offset choose the page.
 	Limit, Offset int32
 }
@@ -478,13 +484,13 @@ func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UU
 			}
 		}
 		rows, err := q.ListScans(ctx, sqlc.ListScansParams{
-			UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID, Statuses: statuses, Modes: f.Modes, LaunchedBy: f.LaunchedBy, Lim: f.Limit, Off: f.Offset,
+			UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID, Statuses: statuses, Modes: f.Modes, LaunchedBy: f.LaunchedBy, TargetID: f.TargetID, Lim: f.Limit, Off: f.Offset,
 		})
 		if err != nil {
 			return err
 		}
 		n, err := q.CountScans(ctx, sqlc.CountScansParams{
-			UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID, Statuses: statuses, Modes: f.Modes, LaunchedBy: f.LaunchedBy,
+			UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID, Statuses: statuses, Modes: f.Modes, LaunchedBy: f.LaunchedBy, TargetID: f.TargetID,
 		})
 		if err != nil {
 			return err

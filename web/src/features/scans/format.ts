@@ -8,6 +8,9 @@ import { formatDate } from "../projects/format.ts";
 export type Scan = components["schemas"]["Scan"];
 export type ScanJob = components["schemas"]["ScanJob"];
 export type ScanTool = components["schemas"]["ScanTool"];
+export type ScanIntensity = components["schemas"]["ScanIntensity"];
+export type ScanPhase = NonNullable<ScanJob["phase"]>;
+export type BlockedReason = components["schemas"]["BlockedReason"];
 export type ScanMode = components["schemas"]["ScanMode"];
 export type ScanStatus = components["schemas"]["ScanStatus"];
 export type ScanJobStatus = components["schemas"]["ScanJobStatus"];
@@ -37,6 +40,52 @@ export const MODE_LABELS: Record<ScanMode, string> = {
 };
 /** The mode as the New scan launch bar names it. */
 export const MODE_SHORT: Record<ScanMode, string> = { sast: "SAST", black_box: "Black box" };
+
+export const INTENSITY_LABELS: Record<ScanIntensity, string> = { passive: "Passive", full: "Full" };
+/** What ZAP does, on its card (design: ScanDetail03) and on New scan (ScanNew03). */
+export const ZAP_KIND: Record<ScanIntensity, string> = {
+  passive: "Crawl and passive scan",
+  full: "Crawl, passive and active scan",
+};
+export const ZAP_STEPS: Record<ScanIntensity, string> = {
+  passive: "Crawl and passive scan",
+  full: "Crawl, passive scan and active scan",
+};
+
+export const PHASE_LABELS: Record<ScanPhase, string> = {
+  crawling: "Crawling",
+  passive: "Passive scan",
+  active: "Active scan",
+};
+
+/** The phases of a scan, in their order. */
+export function phasesOf(intensity: ScanIntensity): ScanPhase[] {
+  return intensity === "full" ? ["crawling", "passive", "active"] : ["crawling", "passive"];
+}
+
+/** " during the active scan", to end a sentence; nothing before the first phase. */
+export function phaseText(phase: ScanPhase | undefined): string {
+  if (!phase) return "";
+  return phase === "crawling" ? " during the crawl" : ` during the ${phase} scan`;
+}
+
+const BLOCKED_REASONS: Record<BlockedReason, string> = {
+  host_not_allowed: "Host or port not in scope",
+  path_not_allowed: "Path not in scope",
+  path_ambiguous: "Ambiguous path",
+  method_not_allowed: "Method not allowed",
+  host_mismatch: "Host differs from the connection",
+  protocol_not_allowed: "Protocol not allowed",
+  malformed: "Malformed request",
+  too_large: "Request too large",
+  address_not_allowed: "Address that can never be scanned",
+  address_not_approved: "Private address not approved",
+};
+
+export function blockedReasonText(reason: BlockedReason, passive: boolean): string {
+  const text = BLOCKED_REASONS[reason];
+  return reason === "method_not_allowed" && passive ? `${text} in a passive scan` : text;
+}
 
 export const SCAN_FAIL_LABELS: Record<NonNullable<Scan["fail_reason"]>, string> = {
   upload_rejected: "Upload rejected",
@@ -155,9 +204,14 @@ export function isUsable(u: Pick<CodeUpload, "status" | "files_deleted_at">): bo
   return u.status !== "rejected" && !u.files_deleted_at;
 }
 
-/** What a scan ran on: the archive of its code, or its target. */
+/** The host of a target's start URL, which is how the designs name it. */
+export function siteName(url: string): string {
+  return URL.canParse(url) ? new URL(url).hostname : url;
+}
+
+/** What a scan ran on: the archive of its code, or the site of its target. */
 export function inputName(scan: Pick<Scan, "upload" | "target">): string {
-  return scan.upload?.file_name ?? scan.target?.name ?? "—";
+  return scan.upload?.file_name ?? (scan.target ? siteName(scan.target.start_url) : "—");
 }
 
 /** The findings column: blank while the scan runs, else the sum of its jobs. */
@@ -236,6 +290,13 @@ const ERRORS: Record<string, string> = {
   archived: "This project is archived. Restore it to launch scans.",
   invalid_upload: "This upload no longer exists. Upload the code again.",
   tool_unavailable: "A selected tool is not available on this server.",
+  target_not_authorised:
+    "Testing the current scope of this target is not authorised. A Manager must record it.",
+  target_changed:
+    "The target changed while this page was open. This is its scope now: check it and launch again.",
+  target_not_checked:
+    "The hosts of this target have not been checked. A Manager must edit it and save it again.",
+  address_not_approved: "This target has a private address without the approval of an admin.",
   scan_finished: "This scan has already finished.",
   forbidden: "Your role in this project does not allow this.",
   "not found": "This scan or project no longer exists.",

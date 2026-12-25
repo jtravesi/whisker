@@ -252,7 +252,7 @@ Implementation notes for the 0.2 scoring screens, second part: adjusting the CVS
 
 Implementation notes for the 0.2 scans screens: the global Scans page and the filters (F-011):
 - The sidebar has the designed Scans entry, between Projects and Findings. The project's Scans tab has the same filters, but for Project, and shows them once the project has a scan.
-- **Approved difference from the design**: Status takes several values, with the list of checkboxes of the Findings filters. The Mode filter, tagged 0.2, waits for 0.3: until then there is one mode.
+- **Approved difference from the design**: Status takes several values, with the list of checkboxes of the Findings filters. The Mode filter, tagged 0.2, came in 0.3 with the second mode, and works in the same way.
 - "Launched by" lists usernames, like the column, without the display names drawn.
 - As in Findings, the Project filter lists archived projects last, as "a-old (archived)", and their scans show only when chosen. Changing the project clears "Launched by".
 - States that are not drawn: with no scans in any project it says "Scans are launched from a project. Those of all your projects appear here."; a project in the URL that does not exist, or is not visible, says so; someone from a link who launched none of the scans is "Unknown user".
@@ -308,7 +308,7 @@ States the specs need that are not drawn, to be built from the drawn patterns:
 - The target in the lists of scans: its name under the mode.
 
 Built in the targets part of 0.3, from the drawn patterns:
-- Last scan, Recent scans and New scan with this target, and the sentences about launching and cancelling scans, wait for black box scans.
+- "Scans can launch" is only said when nothing about the hosts stops them.
 - The target's page for Managers has the row's Edit and ••• menu in its header, and Record authorisation in the Authorisation card. Previous records opens in place.
 - The hosts' states are notices under the title: waiting for an admin, refused with its reason, revoked, not resolved, and saved before addresses were checked. Ask again is below them.
 - An address that can never be scanned is refused next to its host, without saying which kind it is.
@@ -317,6 +317,16 @@ Built in the targets part of 0.3, from the drawn patterns:
 - People are shown by their username, which is what the API gives.
 - This computer (`localhost`): "This computer" as the address, and "is the computer where whisker runs" in the target's notice. Its port where whisker is published is refused next to the host.
 - An admin saves a target with addresses waiting: the Approve dialog opens on the target's page. With several, it lists each address and its host, and approves them all. If one fails, it stays open with that one.
+
+Built in the scans part of 0.3, from the drawn patterns:
+- The sentences about private addresses on New scan are those of the target's page, after "Waiting for an admin.", with "Ask again" for Managers once an address was refused or revoked. Hosts that were never checked also say why launching is disabled.
+- A link to New scan with a target that no longer exists says so, and does not choose another one.
+- Editing the target, like changing the target or the intensity, clears Full's confirmation. If someone edits it while the page is open, launching is refused and the page shows its scope now.
+- "Target unreachable" and "Address not allowed" do not name the host, and the time limit is not given in hours: the API does not have them.
+- The scope used says whether the target was edited or deleted later only when it was. A deleted target has no link.
+- Blocked requests show their total while the scan runs, and the list once it ends, because it is stored then. "Host not in scope" and "Port not in scope" are one reason, "Host or port not in scope"; excluded and not allowed paths are "Path not in scope".
+- In the lists of scans, the target's name is under the mode, and Input has its host.
+- Recent scans has the 5 newest of the target, and Never scanned when it has none.
 
 The user in the sidebar is always an admin in these boards; the role that matters is the one in the project header. The light sources use the off-palette values of iteration 1b; the existing tokens are kept.
 

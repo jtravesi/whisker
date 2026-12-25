@@ -3,8 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client.ts";
+import type { components } from "../api/schema.gen.ts";
 import type { Project } from "../features/projects/format.ts";
-import type { CodeUpload, Scan, ScanJob } from "../features/scans/format.ts";
+import type { CodeUpload, Scan } from "../features/scans/format.ts";
+import type { Target } from "../features/targets/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
 import { vulnerabilityList } from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
@@ -19,6 +21,9 @@ import {
   upload,
   UPLOAD_ID,
 } from "../test/scans.ts";
+import { host, target } from "../test/targets.ts";
+
+type BlockedRequest = components["schemas"]["BlockedRequest"];
 
 stubDialogs();
 
@@ -89,33 +94,6 @@ describe("ScanDetailPage", () => {
     expect(c.getByText("52")).toBeTruthy();
     expect(c.getByText("4,180 files scanned · 31 skipped · 2 with errors")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel scan" })).toBeNull();
-  });
-
-  it("shows a scan of a target, which has no upload", async () => {
-    const { api } = setup(project(), targetScan({ status: "queued", jobs: [queuedZap] }));
-    expect(await screen.findByText("Waiting for a free worker")).toBeTruthy();
-    const facts = (term: string) =>
-      screen.getByText(term, { selector: "dt" }).nextElementSibling?.textContent;
-    expect(facts("Mode")).toBe("Black box");
-    expect(facts("Input")).toBe("staging-shop");
-    expect(api.calls.some((c) => c.path.includes("/uploads/"))).toBe(false);
-  });
-
-  it("says why a scan of a target failed, and when its results are partial", async () => {
-    const failed = (fail_reason: ScanJob["fail_reason"], partial?: boolean) =>
-      targetScan({
-        status: "failed",
-        fail_reason: "tool_failed",
-        jobs: [job({ tool: "zap", status: "failed", fail_reason, partial, files: undefined })],
-      });
-    const first = setup(project(), failed("target_unreachable"));
-    expect((await card("ZAP")).getByText("Target unreachable")).toBeTruthy();
-    expect(screen.getByText(/ZAP found nothing because it did not finish/)).toBeTruthy();
-    first.unmount();
-    setup(project(), failed("timeout", true));
-    expect((await card("ZAP")).getByText("Timeout")).toBeTruthy();
-    expect(screen.getByText("Partial results.")).toBeTruthy();
-    expect(screen.queryByText(/found nothing/)).toBeNull();
   });
 
   it("shows each tool's own counts", async () => {
@@ -317,5 +295,218 @@ describe("ScanDetailPage", () => {
     expect(
       await screen.findByText("This scan does not exist, or you do not have access to it."),
     ).toBeTruthy();
+  });
+});
+
+describe("ScanDetailPage of a black box scan", () => {
+  const TARGET = `${base}/targets/${targetScan().target?.id ?? ""}`;
+  const fresh = target({ id: targetScan().target?.id ?? "", hosts: [host("staging.example.com")] });
+  const facts = (term: string) =>
+    screen.getByText(term, { selector: "dt" }).nextElementSibling?.textContent;
+  const zap = (overrides: Parameters<typeof job>[0]) =>
+    job({ tool: "zap", files: undefined, ...overrides });
+  const blocked = (n: number): BlockedRequest[] =>
+    Array.from({ length: n }, (_, i) => ({
+      method: "GET",
+      url: `https://cdn.example.net/${i}.js`,
+      reason: "host_not_allowed",
+      count: 2,
+    }));
+  const open = (s: Scan, now: Target | null = fresh, extra: Parameters<typeof fakeApi>[0] = {}) =>
+    setup(project(), s, {
+      extra: {
+        [`GET ${TARGET}`]: () =>
+          now ? { status: 200, body: now } : { status: 404, body: { error: "not found" } },
+        ...extra,
+      },
+    });
+
+  it("waits for its turn, without figures", async () => {
+    const { api } = open(targetScan({ status: "queued", jobs: [queuedZap] }));
+    expect(await screen.findByText(/^Waiting for a free worker/)).toBeTruthy();
+    expect(facts("Mode")).toBe("Black box");
+    expect(facts("Intensity")).toBe("Passive");
+    expect(facts("Target")).toBe("staging-shop");
+    expect(screen.queryByText("URLs found")).toBeNull();
+    expect(screen.queryByRole("region", { name: /Blocked requests/ })).toBeNull();
+    expect(api.calls.some((c) => c.path.includes("/uploads/"))).toBe(false);
+  });
+
+  it("shows the phase and the figures while it runs", async () => {
+    const running = zap({
+      status: "running",
+      phase: "active",
+      urls: 1310,
+      requests: { sent: 22870, blocked: 198 },
+      findings: undefined,
+      finished_at: undefined,
+    });
+    const { api } = open(
+      targetScan({ status: "running", intensity: "full", finished_at: undefined, jobs: [running] }),
+    );
+    const c = await card("ZAP");
+    expect(c.getByText("Crawl, passive and active scan")).toBeTruthy();
+    for (const [n, label] of [
+      ["1,310", "URLs found"],
+      ["22,870", "Requests sent"],
+      ["198", "Requests blocked"],
+    ] as const)
+      expect(c.getByText(label).previousElementSibling?.textContent).toBe(n);
+    expect(c.getByText("✓ Crawling")).toBeTruthy();
+    expect(c.getByText("✓ Passive scan")).toBeTruthy();
+    expect(c.queryByText("✓ Active scan")).toBeNull();
+    expect(c.getByText("Active scan", { selector: "strong" })).toBeTruthy();
+    const list = await screen.findByRole("region", { name: "Blocked requests · 198" });
+    expect(within(list).getByText(/The list appears when the scan ends/)).toBeTruthy();
+    expect(within(list).queryByRole("table")).toBeNull();
+    expect(api.calls.some((x) => x.path.includes("blocked-requests"))).toBe(false);
+  });
+
+  it("says what a finished passive scan did, and its scope at launch", async () => {
+    const done = zap({ phase: "passive", urls: 12, requests: { sent: 40, blocked: 0 } });
+    open(targetScan({ jobs: [done] }));
+    const c = await card("ZAP");
+    expect(c.getByText("✓ Passive scan")).toBeTruthy();
+    expect(c.queryByText(/Active scan/)).toBeNull();
+    expect(c.getByText("Passive scan: no active phase, no attacks sent.")).toBeTruthy();
+    const scope = within(screen.getByRole("region", { name: "Scope used by this scan" }));
+    expect(scope.getByText("Authorised by jdoe · 18 Dec 2026")).toBeTruthy();
+    expect(scope.getByText("staging.example.com:443")).toBeTruthy();
+    expect(scope.getByText("/logout")).toBeTruthy();
+    const link = await scope.findByRole("link", { name: "Current target" });
+    expect(link.getAttribute("href")).toContain("/targets/");
+    expect(scope.queryByText(/later/)).toBeNull();
+    // None blocked: there is no list to ask for.
+    expect(screen.getByRole("region", { name: "Blocked requests · 0" })).toBeTruthy();
+  });
+
+  it.each([
+    ["edited", { ...fresh, excluded_paths: [] }, "The target was edited later"],
+    ["deleted", null, "The target was deleted later"],
+  ])("says that the target was %s after the launch", async (_, now, text) => {
+    open(targetScan(), now);
+    expect(await screen.findByText(new RegExp(text))).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Current target" }) === null).toBe(now === null);
+    expect(screen.queryByRole("link", { name: "staging-shop" }) === null).toBe(now === null);
+  });
+
+  it.each([
+    ["target_unreachable", "Target unreachable", /could not connect to the target\. No findings/],
+    ["invalid_certificate", "Invalid certificate", /certificate of the target is not valid/],
+    ["address_not_allowed", "Address not allowed", /an address that is not approved/],
+  ] as const)("says why it failed: %s", async (fail_reason, label, hint) => {
+    const failed = zap({ status: "failed", fail_reason, findings: undefined });
+    open(targetScan({ status: "failed", fail_reason: "tool_failed", jobs: [failed] }));
+    const c = await card("ZAP");
+    expect(c.getByText(label)).toBeTruthy();
+    expect(c.getByText(hint)).toBeTruthy();
+    expect(c.queryByText("URLs found")).toBeNull();
+    expect(screen.getByText(/ZAP found nothing because it did not finish/)).toBeTruthy();
+  });
+
+  it("keeps the partial results of the time limit", async () => {
+    const partial = zap({
+      status: "failed",
+      fail_reason: "timeout",
+      partial: true,
+      findings: 17,
+      phase: "active",
+      urls: 2040,
+      requests: { sent: 61300, blocked: 0 },
+    });
+    open(
+      targetScan({
+        status: "failed",
+        fail_reason: "tool_failed",
+        intensity: "full",
+        jobs: [partial],
+      }),
+    );
+    const c = await card("ZAP");
+    expect(c.getByText("Stopped at the time limit during the active scan.")).toBeTruthy();
+    expect(c.getByText("2,040")).toBeTruthy();
+    const notice = screen.getByText("Partial results.").parentElement;
+    expect(notice?.textContent).toBe(
+      "Partial results. ZAP reached the time limit during the active scan. The 17 findings found so far are kept.",
+    );
+    expect(screen.queryByText(/found nothing/)).toBeNull();
+  });
+
+  it("lists the blocked requests, by reason and page, as plain text", async () => {
+    const hostile = "https://evil.example.net/<img src=x onerror=alert(1)>";
+    const all: BlockedRequest[] = [
+      { method: "", url: hostile, reason: "malformed", count: 1200 },
+      { method: "POST", url: "https://a.example/f", reason: "method_not_allowed", count: 1 },
+      ...blocked(23),
+    ];
+    const done = zap({ phase: "passive", urls: 12, requests: { sent: 40, blocked: 1247 } });
+    const path = `${base}/scans/${SCAN_ID}/blocked-requests`;
+    const { user, api } = open(targetScan({ jobs: [done] }), fresh, {
+      [`GET ${path}`]: (req) => {
+        const q = new URL(req.url).searchParams;
+        const match = all.filter((r) => !q.get("reason") || r.reason === q.get("reason"));
+        const at = Number(q.get("offset"));
+        return {
+          status: 200,
+          body: {
+            requests: match.slice(at, at + Number(q.get("limit"))),
+            total: match.length,
+            reasons: ["malformed", "method_not_allowed", "host_not_allowed"],
+          },
+        };
+      },
+    });
+    const list = within(await screen.findByRole("region", { name: "Blocked requests · 1,247" }));
+    expect(await list.findByText("Showing 1–20 of 25 URLs · 1,247 requests")).toBeTruthy();
+    const row = list.getByText(hostile).closest("tr");
+    expect(row?.textContent).toBe(`—${hostile}Malformed request1,200`);
+    expect(row?.querySelector("a, img")).toBeNull();
+    expect(list.getByText("Method not allowed in a passive scan", { selector: "td" })).toBeTruthy();
+    const button = (name: string) => list.getByRole("button", { name }) as HTMLButtonElement;
+    expect(button("Previous").disabled).toBe(true);
+    await user.click(button("Next"));
+    expect(await list.findByText("Showing 21–25 of 25 URLs · 1,247 requests")).toBeTruthy();
+    expect(button("Next").disabled).toBe(true);
+
+    // Another reason starts from its first page.
+    await user.selectOptions(list.getByLabelText("Reason"), "Host or port not in scope");
+    expect(await list.findByText("Showing 1–20 of 23 URLs")).toBeTruthy();
+    expect(api.calls.filter((c) => c.path === path)).toHaveLength(3);
+  });
+
+  it("waits for the last figures and the list of a scan that was just cancelled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let stopped = false;
+    const now = () =>
+      targetScan({
+        status: "cancelled",
+        finished_at: new Date().toISOString(),
+        jobs: [
+          zap({
+            status: "cancelled",
+            findings: undefined,
+            phase: "crawling",
+            urls: 3,
+            requests: { sent: 9, blocked: stopped ? 2 : 1 },
+          }),
+        ],
+      });
+    try {
+      open(now(), fresh, {
+        [`GET ${base}/scans/${SCAN_ID}`]: () => ({ status: 200, body: now() }),
+        [`GET ${base}/scans/${SCAN_ID}/blocked-requests`]: () => ({
+          status: 200,
+          body: stopped
+            ? { requests: blocked(1), total: 1, reasons: ["host_not_allowed"] }
+            : { requests: [], total: 0, reasons: [] },
+        }),
+      });
+      expect(await screen.findByText(/list of these requests is not available/)).toBeTruthy();
+      stopped = true;
+      await vi.advanceTimersByTimeAsync(3500);
+      expect(await screen.findByText("Showing 1–1 of 1 URL · 2 requests")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

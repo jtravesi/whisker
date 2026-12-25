@@ -340,6 +340,48 @@ func (q *Queries) LatestTargetAuthorisations(ctx context.Context, targetIds []uu
 	return items, nil
 }
 
+const latestTargetScans = `-- name: LatestTargetScans :many
+SELECT t.id::uuid AS target_id, s.id, s.number, s.created_at
+FROM unnest($1::uuid[]) AS t (id)
+CROSS JOIN LATERAL (
+    SELECT l.id, l.number, l.created_at FROM scans l
+    WHERE l.target_id = t.id ORDER BY l.number DESC LIMIT 1
+) s
+`
+
+type LatestTargetScansRow struct {
+	TargetID  uuid.UUID
+	ID        uuid.UUID
+	Number    int32
+	CreatedAt time.Time
+}
+
+// The newest scan of each target that has any.
+func (q *Queries) LatestTargetScans(ctx context.Context, targetIds []uuid.UUID) ([]LatestTargetScansRow, error) {
+	rows, err := q.db.Query(ctx, latestTargetScans, targetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LatestTargetScansRow
+	for rows.Next() {
+		var i LatestTargetScansRow
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.ID,
+			&i.Number,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCurrentTargetAddresses = `-- name: ListCurrentTargetAddresses :many
 SELECT target_id, host, port, address, status, reason FROM target_addresses
 WHERE target_id = ANY($1::uuid[]) AND current

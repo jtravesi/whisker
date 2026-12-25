@@ -252,7 +252,7 @@ func TestTargetAuthorisationStates(t *testing.T) {
 		}
 		return out
 	}
-	if got := state(nil); got.AuthorisationState != NotRecorded || got.Authorisation != nil {
+	if got := state(nil); got.AuthorisationState != NotRecorded || got.Authorisation != nil || got.LastScan != nil {
 		t.Errorf("none: %+v", got)
 	}
 	a := targets.Authorisation{ID: uuid.New(), Scope: cannedTarget().Scope, Reference: "ACME-1", RecordedAt: time.Now()}
@@ -262,5 +262,20 @@ func TestTargetAuthorisationStates(t *testing.T) {
 	a.End = &targets.End{At: time.Now(), Widened: []scope.Change{{Kind: scope.AllowedPathsRemoved}}}
 	if got := state(&a); got.AuthorisationState != ScopeChanged || len(got.Authorisation.End.Widened) != 1 {
 		t.Errorf("ended: %+v", got)
+	}
+}
+
+func TestTargetLastScan(t *testing.T) {
+	w := newProjectWorld(t)
+	tg := cannedTarget()
+	tg.LastScan = &targets.Scan{ID: uuid.New(), Number: 24, CreatedAt: time.Now()}
+	w.fg.target = &tg
+	rec := serve(w.h, http.MethodGet, "/api/v1/projects/"+w.project.String()+"/targets", "", w.as("viewer")...)
+	var list TargetList
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || rec.Code != 200 || len(list.Targets) != 1 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if l := list.Targets[0].LastScan; l == nil || l.Id != tg.LastScan.ID || l.Number != 24 || !l.CreatedAt.Equal(tg.LastScan.CreatedAt) {
+		t.Errorf("last scan: %+v", l)
 	}
 }

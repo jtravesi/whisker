@@ -208,6 +208,9 @@ func toTarget(t targets.Target) Target {
 			out.AuthorisationState = Authorised
 		}
 	}
+	if l := t.LastScan; l != nil {
+		out.LastScan = &TargetLastScan{CreatedAt: l.CreatedAt, Id: l.ID, Number: int64(l.Number)}
+	}
 	return out
 }
 

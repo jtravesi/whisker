@@ -10,6 +10,7 @@ import { NO_SCAN_FILTERS, type ScanFilters } from "./filters.ts";
 import {
   isActive,
   PAGE_SIZE,
+  type BlockedReason,
   type CodeUpload,
   type ProjectCode,
   type Scan,
@@ -25,6 +26,7 @@ const UPLOAD_POLL_MS = 2000;
 const TOOLS_POLL_MS = 10_000;
 
 type ScanList = components["schemas"]["ScanList"];
+type BlockedRequestList = components["schemas"]["BlockedRequestList"];
 type AllScanList = components["schemas"]["AllScanList"];
 
 /** The filters as the API takes them, but for the project. */
@@ -33,6 +35,7 @@ function filterQuery(f: ScanFilters, limit: number) {
     limit,
     offset: f.page * limit,
     ...(f.status.length && { status: [...f.status] }),
+    ...(f.mode.length && { mode: [...f.mode] }),
     ...(f.launchedBy && { launched_by: f.launchedBy }),
   };
 }
@@ -87,6 +90,73 @@ export function useAllScans(projectId: string | null, filters: ScanFilters, enab
   });
 }
 
+/**
+ * The newest scans of a target, for its page. They are read again when the
+ * window gets the focus, not on a timer, like the target itself (SEC-23).
+ */
+export function useTargetScans(projectId: string, targetId: string) {
+  return useQuery({
+    queryKey: [...SCANS_KEY, projectId, "target", targetId],
+    queryFn: async (): Promise<Scan[]> => {
+      const { data, response } = await api.GET("/api/v1/projects/{projectId}/scans", {
+        params: { path: { projectId }, query: { target_id: targetId, limit: 5 } },
+      });
+      if (!data) throw new Error(`GET scans of the target failed: ${response.status}`);
+      return data.scans;
+    },
+  });
+}
+
+/** How long after cancelling a scan its last figures can take. */
+const STOPPING_MS = 30_000;
+
+/**
+ * Whether a scan of a target was cancelled just now: its status changes at
+ * once, and its figures and blocked requests when the worker has stopped it.
+ */
+const isStopping = (scan: Scan) =>
+  scan.status === "cancelled" &&
+  scan.target !== undefined &&
+  Date.now() - Date.parse(scan.finished_at ?? "") < STOPPING_MS;
+
+/** Rows of a page of blocked requests. */
+export const BLOCKED_PAGE = 20;
+
+/** A page of the requests of a scan that were not let through. */
+export function useBlockedRequests(
+  scan: Scan,
+  /** How many there are; the list is read again when it changes. */
+  blocked: number,
+  reason: BlockedReason | null,
+  page: number,
+) {
+  return useQuery({
+    queryKey: [...SCANS_KEY, scan.project_id, "blocked", scan.id, blocked, reason, page],
+    queryFn: async (): Promise<BlockedRequestList> => {
+      const { data, response } = await api.GET(
+        "/api/v1/projects/{projectId}/scans/{scanId}/blocked-requests",
+        {
+          params: {
+            path: { projectId: scan.project_id, scanId: scan.id },
+            query: {
+              limit: BLOCKED_PAGE,
+              offset: page * BLOCKED_PAGE,
+              ...(reason && { reason: [reason] }),
+            },
+          },
+        },
+      );
+      if (!data) throw new Error(`GET blocked requests failed: ${response.status}`);
+      return data;
+    },
+    // They are stored when the scan ends.
+    enabled: blocked > 0 && !isActive(scan.status),
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) =>
+      isStopping(scan) && q.state.data?.reasons.length === 0 ? SCAN_POLL_MS : false,
+  });
+}
+
 /** A scan of the project, or null when it does not exist (or is not visible). */
 export function useScan(projectId: string, scanId: string, enabled = true) {
   return useQuery({
@@ -101,7 +171,10 @@ export function useScan(projectId: string, scanId: string, enabled = true) {
       return data;
     },
     enabled,
-    refetchInterval: (q) => (q.state.data && isActive(q.state.data.status) ? SCAN_POLL_MS : false),
+    refetchInterval: (q) =>
+      q.state.data && (isActive(q.state.data.status) || isStopping(q.state.data))
+        ? SCAN_POLL_MS
+        : false,
   });
 }
 

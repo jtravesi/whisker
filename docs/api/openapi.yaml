@@ -1232,8 +1232,9 @@ paths:
         A scan of a target keeps a copy of it, so later changes to the target do not affect it
         (F-007). It is refused with 404 when the target is not in the project, and with 409
         when testing the target is not authorised (`target_not_authorised`), its hosts were
-        never looked up (`target_not_checked`: saving it again does) or it has a private
-        address without approval (`address_not_approved`). Scans of one target take turns.
+        never looked up (`target_not_checked`: saving it again does), it has a private
+        address without approval (`address_not_approved`) or it is no longer in the version
+        the person saw (`target_changed`). Scans of one target take turns.
 
         Scans on archived projects are refused.
       security:
@@ -1266,6 +1267,12 @@ paths:
         - $ref: "#/components/parameters/ScanStatusFilter"
         - $ref: "#/components/parameters/ScanModeFilter"
         - $ref: "#/components/parameters/ScanLaunchedBy"
+        - name: target_id
+          in: query
+          description: Only those of this target. It may have been deleted since then.
+          schema:
+            type: string
+            format: uuid
         - name: limit
           in: query
           schema:
@@ -2397,6 +2404,21 @@ components:
         path:
           type: string
 
+    TargetLastScan:
+      type: object
+      description: Its newest scan, in any status. Absent when it was never scanned.
+      required: [id, number, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+
     TargetAuthorisation:
       type: object
       required: [id, scope, reference, recorded_by, recorded_at]
@@ -2517,6 +2539,8 @@ components:
           description: Whether the target's current scope is authorised
         authorisation:
           $ref: "#/components/schemas/TargetAuthorisation"
+        last_scan:
+          $ref: "#/components/schemas/TargetLastScan"
         created_by:
           $ref: "#/components/schemas/UserRef"
         created_at:
@@ -2864,6 +2888,13 @@ components:
           type: string
           format: uuid
           description: For `black_box`, which needs it, and only for it
+        target_version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: >-
+            The version of the target the person saw, only for `black_box`. Refused with
+            `target_changed` if it is another. Without it, the scan uses the current one.
         intensity:
           allOf:
             - $ref: "#/components/schemas/ScanIntensity"
@@ -4133,7 +4164,7 @@ components:
         `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload
         was rejected or its code deleted), `upload_used` (another scan uses the upload),
         `tool_unavailable`, `target_not_authorised`, `target_not_checked`,
-        `address_not_approved`, `scan_finished`, `status_changed`, `texts_changed`,
+        `target_changed`, `address_not_approved`, `scan_finished`, `status_changed`, `texts_changed`,
         `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is
         no longer waiting, or no longer approved).
       content:

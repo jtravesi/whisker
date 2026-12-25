@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { Chip, cx } from "../../components/ui.tsx";
 import { Avatar } from "../projects/parts.tsx";
 import {
@@ -83,6 +85,31 @@ export function Person({ user }: { user: { id: string; username: string } }) {
   );
 }
 
+/** A job's card: its tool, what it does and its state. */
+export function JobFrame({
+  job,
+  kind,
+  children,
+}: {
+  job: ScanJob;
+  kind: string;
+  children: ReactNode;
+}) {
+  const tool = TOOLS[job.tool];
+  return (
+    <section className={cx(s.job, job.status === "failed" && s.jobFailed)} aria-label={tool.label}>
+      <div className={s.jobHead}>
+        <div className={s.jobName}>
+          <h3 className={s.jobTitle}>{tool.name}</h3>
+          <span className={s.jobKind}>{kind}</span>
+        </div>
+        <StatusChip status={job.status} />
+      </div>
+      {children}
+    </section>
+  );
+}
+
 /** One card per tool job (design: ScanDetail, Tool job card states). */
 export function JobCard({
   job,
@@ -99,14 +126,7 @@ export function JobCard({
   const failure = job.status === "failed" && job.fail_reason ? JOB_FAILURES[job.fail_reason] : null;
   const extracting = upload?.status === "uploaded" || upload?.status === "extracting";
   return (
-    <section className={cx(s.job, job.status === "failed" && s.jobFailed)} aria-label={tool.label}>
-      <div className={s.jobHead}>
-        <div className={s.jobName}>
-          <h3 className={s.jobTitle}>{tool.name}</h3>
-          <span className={s.jobKind}>{tool.kind}</span>
-        </div>
-        <StatusChip status={job.status} />
-      </div>
+    <JobFrame job={job} kind={tool.kind}>
       {job.status === "queued" && upload !== undefined && (
         <span className={s.jobNote}>
           {extracting ? "Waiting for the archive to be extracted" : "Waiting for a free worker"}
@@ -149,6 +169,6 @@ export function JobCard({
       {job.status === "cancelled" && (
         <span className={s.jobNote}>Stopped before it finished. No findings from this tool.</span>
       )}
-    </section>
+    </JobFrame>
   );
 }

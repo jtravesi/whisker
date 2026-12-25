@@ -119,7 +119,16 @@ function ScanRow({
           )}
         </div>
       </td>
-      <td>{MODE_LABELS[scan.mode]}</td>
+      <td>
+        <div className={s.started}>
+          <span>{MODE_LABELS[scan.mode]}</span>
+          {scan.target && (
+            <span className={s.targetName} title={scan.target.name}>
+              {scan.target.name}
+            </span>
+          )}
+        </div>
+      </td>
       {showProject && (
         <td>
           <Link to={`/projects/${project.name}`} className={s.project} title={project.name}>

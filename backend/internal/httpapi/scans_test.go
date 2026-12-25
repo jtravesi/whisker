@@ -154,6 +154,7 @@ func TestScanErrors(t *testing.T) {
 		{scans.ErrNotConfirmed, 400, "confirmation_required"},
 		{targets.ErrNotFound, 404, "not found"},
 		{targets.ErrNotAuthorised, 409, "target_not_authorised"},
+		{targets.ErrChanged, 409, "target_changed"},
 		{targets.ErrNotChecked, 409, "target_not_checked"},
 		{targets.ErrNotApproved, 409, "address_not_approved"},
 		{errors.New("db on fire"), 500, "internal error"},
@@ -225,6 +226,9 @@ func TestListAllScans(t *testing.T) {
 		t.Errorf("filters: %d, %v, %+v", rec.Code, w.fs.project, w.fs.filter)
 	}
 	w.fs.filter = scans.Filter{}
+	target := uuid.New()
+	want.TargetID = &target
+	query += "&target_id=" + target.String()
 	if rec = serve(w.h, http.MethodGet, w.scansPath()+query, "", w.as("viewer")...); rec.Code != http.StatusOK || !reflect.DeepEqual(w.fs.filter, want) {
 		t.Errorf("filters of a project: %d, %+v", rec.Code, w.fs.filter)
 	}
@@ -237,6 +241,9 @@ func TestListAllScans(t *testing.T) {
 				t.Errorf("%s%s: %d", p, query, rec.Code)
 			}
 		}
+	}
+	if rec := serve(w.h, http.MethodGet, w.scansPath()+"?target_id=shop", "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid target: %d", rec.Code)
 	}
 	if rec := serve(w.h, http.MethodGet, path+"?project_id=webshop", "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
 		t.Errorf("invalid project: %d", rec.Code)
@@ -295,6 +302,12 @@ func TestLaunchScanOnTarget(t *testing.T) {
 	if got := launch(`,"intensity":"full","accept_data_changes":true`); !reflect.DeepEqual(got, want) {
 		t.Errorf("full %+v", got)
 	}
+	version := int32(3)
+	want.TargetVersion = &version
+	if got := launch(`,"intensity":"full","accept_data_changes":true,"target_version":3`); !reflect.DeepEqual(got, want) {
+		t.Errorf("with a version %+v", got)
+	}
+	want.TargetVersion = nil
 	want.AcceptChanges = false
 	if got := launch(`,"intensity":"full"`); !reflect.DeepEqual(got, want) {
 		t.Errorf("not confirmed %+v", got)

@@ -210,6 +210,15 @@ type Target struct {
 	// Authorisation is the newest record, valid or not; nil when testing
 	// the target was never authorised.
 	Authorisation *Authorisation
+	// LastScan is nil when it was never scanned.
+	LastScan *Scan
+}
+
+// Scan is the newest scan of a target.
+type Scan struct {
+	ID        uuid.UUID
+	Number    int32
+	CreatedAt time.Time
 }
 
 // HostStatus is what the last check of a host found.

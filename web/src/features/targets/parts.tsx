@@ -42,17 +42,19 @@ export function ApprovalChip({ target }: { target: Target }) {
 /** Edit and the ••• menu, for who can change the target. */
 export function TargetActions({
   target,
-  base,
+  project,
   onAuthorise,
   onDelete,
 }: {
   target: Target;
-  base: string;
+  /** Its project's name. */
+  project: string;
   onAuthorise: () => void;
   onDelete: () => void;
 }) {
   const navigate = useNavigate();
-  const edit = () => void navigate(`${base}/${target.id}/edit`);
+  const base = `/projects/${project}`;
+  const edit = () => void navigate(`${base}/targets/${target.id}/edit`);
   return (
     <div className={s.actions}>
       <Button variant="secondary" icon="edit" className={s.smallButton} onClick={edit}>
@@ -63,6 +65,11 @@ export function TargetActions({
         actions={[
           { label: "Record authorisation", icon: "shield", onSelect: onAuthorise },
           { label: "Edit", icon: "edit", onSelect: edit },
+          {
+            label: "New scan with this target",
+            icon: "play",
+            onSelect: () => void navigate(`${base}/scans/new?target=${target.id}`),
+          },
           { label: "Delete…", icon: "trash", danger: true, onSelect: onDelete },
         ]}
       />

@@ -340,7 +340,7 @@ Targets, their scope and their authorisation are in F-002.
 - Whoever launches it chooses the intensity, Passive unless they change it:
   - **Passive** crawls the target and analyses its responses. It sends no attacks, and only `GET`, `HEAD` and `OPTIONS` requests.
   - **Full** adds the active scan, which sends attacks and may change data in the target. It can also submit forms while crawling. The screen says so, and launching needs a confirmation that data in the target can change.
-- Launching is refused, with the reason, when the target has no valid authorisation or has a private address that is not approved.
+- Launching is refused, with the reason, when the target has no valid authorisation or has a private address that is not approved, and when it is no longer the version that the person launching it saw.
 - The scan keeps a copy of the target's name, start URL, scope, speed and certificate option, and which authorisation it used. Later changes to the target do not affect it.
 
 **Scope enforcement (SEC-01, SEC-02, SEC-11)**
@@ -550,7 +550,7 @@ Three screens: the **Dashboard** in the sidebar, for every project the caller ca
 
 **Scans page and filters**
 - The Scans page lists scans newest first, 50 per page, with the project of each one. Scans are launched from a project, so it has no New scan button.
-- Filters: Status and Launched by, on the Scans page and in a project's Scans tab, and Project on the Scans page. Status takes one or more values, the others take one. A scan must match every filter.
+- Filters: Status, Mode and Launched by, on the Scans page and in a project's Scans tab, and Project on the Scans page. Status and Mode take one or more values, the others take one. A scan must match every filter.
 - Launched by offers only people who launched a scan the caller can see there.
 - As in the findings lists, the URL keeps the filters and the page, a value that is not valid is ignored, changing a filter goes back to the first page, and a list with no match offers to clear the filters.
 

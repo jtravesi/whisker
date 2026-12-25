@@ -1,18 +1,21 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
-import { Button, Notice } from "../components/ui.tsx";
+import { Button, cx, Notice } from "../components/ui.tsx";
 import { canAnalyse, formatDate } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import { useScan, useUpload } from "../features/scans/api.ts";
 import {
   formatAbsolute,
+  formatCount,
   formatDateTime,
   formatDuration,
   inputName,
+  INTENSITY_LABELS,
   isActive,
   listNames,
   MODE_LABELS,
+  phaseText,
   REJECTIONS,
   TOOLS,
   type CodeUpload,
@@ -21,8 +24,9 @@ import {
 import { JobCard, Person, StatusChip } from "../features/scans/parts.tsx";
 import { CancelScanDialog } from "../features/scans/ScanDialogs.tsx";
 import s from "../features/scans/scans.module.css";
+import { BlockedRequests, ScopeUsed, TargetLink, ZapCard } from "../features/scans/TargetScan.tsx";
 
-/** Scan detail and progress (design: ScanDetail, 0.1 frame and states). */
+/** Scan detail and progress (designs: ScanDetail, 0.1 frame and states, and ScanDetail03). */
 export function ScanDetailPage() {
   const { project, me } = useProjectContext();
   const { scanId = "" } = useParams();
@@ -76,15 +80,34 @@ export function ScanDetailPage() {
             </Button>
           </div>
         </div>
-        <Facts scan={data} />
+        <Facts scan={data} projectName={project.name} />
       </div>
       <ScanNotice scan={data} upload={uploadData ?? null} />
-      <h2 className={s.toolsTitle}>Tools</h2>
-      <div className={s.jobs}>
-        {data.jobs.map((job) => (
-          <JobCard key={job.tool} job={job} upload={uploadData} />
-        ))}
-      </div>
+      {data.target ? (
+        <>
+          <div className={s.targetColumns}>
+            {data.jobs.map((job) => (
+              <ZapCard key={job.tool} job={job} intensity={data.intensity ?? "passive"} />
+            ))}
+            <ScopeUsed
+              projectId={project.id}
+              projectName={project.name}
+              target={data.target}
+              launchedAt={data.created_at}
+            />
+          </div>
+          {data.jobs.some((job) => job.requests) && <BlockedRequests key={data.id} scan={data} />}
+        </>
+      ) : (
+        <>
+          <h2 className={s.toolsTitle}>Tools</h2>
+          <div className={s.jobs}>
+            {data.jobs.map((job) => (
+              <JobCard key={job.tool} job={job} upload={uploadData} />
+            ))}
+          </div>
+        </>
+      )}
       {cancelling && (
         <CancelScanDialog projectId={project.id} scan={data} onClose={() => setCancelling(false)} />
       )}
@@ -92,7 +115,7 @@ export function ScanDetailPage() {
   );
 }
 
-function Facts({ scan }: { scan: Scan }) {
+function Facts({ scan, projectName }: { scan: Scan; projectName: string }) {
   let duration = "—";
   if (scan.started_at && scan.finished_at) {
     duration = formatDuration(scan.started_at, scan.finished_at);
@@ -100,15 +123,34 @@ function Facts({ scan }: { scan: Scan }) {
     duration = `${formatDuration(scan.started_at, new Date().toISOString())} so far`;
   }
   return (
-    <dl className={s.facts}>
+    <dl className={cx(s.facts, scan.target && s.factsTarget)}>
       <div className={s.fact}>
         <dt>Mode</dt>
         <dd>{MODE_LABELS[scan.mode]}</dd>
       </div>
-      <div className={s.fact}>
-        <dt>Input</dt>
-        <dd className={s.factMono}>{inputName(scan)}</dd>
-      </div>
+      {scan.target ? (
+        <>
+          <div className={s.fact}>
+            <dt>Intensity</dt>
+            <dd>{scan.intensity ? INTENSITY_LABELS[scan.intensity] : "—"}</dd>
+          </div>
+          <div className={s.fact}>
+            <dt>Target</dt>
+            <dd className={s.factMono}>
+              <TargetLink
+                projectId={scan.project_id}
+                projectName={projectName}
+                target={scan.target}
+              />
+            </dd>
+          </div>
+        </>
+      ) : (
+        <div className={s.fact}>
+          <dt>Input</dt>
+          <dd className={s.factMono}>{inputName(scan)}</dd>
+        </div>
+      )}
       <div className={s.fact}>
         <dt>Launched by</dt>
         <dd>
@@ -163,12 +205,16 @@ function StateNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }
     const done = scan.jobs.filter((j) => j.status === "done").map((j) => TOOLS[j.tool].label);
     const total = scan.jobs.length;
     // The time limit of a scan of a target keeps what was found until then.
-    const partial = scan.jobs.filter((j) => j.partial).map((j) => TOOLS[j.tool].label);
-    if (partial.length > 0) {
+    const partial = scan.jobs.find((j) => j.partial);
+    if (partial) {
+      const found = partial.findings ?? 0;
       return (
         <Notice tone="warning" icon="alert">
-          <strong>Partial results.</strong> {listNames(partial)} reached the time limit. The
-          findings until then are kept.
+          <strong>Partial results.</strong> {TOOLS[partial.tool].label} reached the time limit
+          {phaseText(partial.phase)}.{" "}
+          {found === 0
+            ? "It had found nothing until then."
+            : `The ${formatCount(found)} ${found === 1 ? "finding" : "findings"} found so far ${found === 1 ? "is" : "are"} kept.`}
         </Notice>
       );
     }

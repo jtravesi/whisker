@@ -40,12 +40,23 @@ test("the scan of a target finds its flaws and stays in its scope", async ({ bro
   );
   expect(scan.jobs[0]?.requests.blocked).toBeGreaterThanOrEqual(blocked.total);
 
-  // Today's pages show it, although it has no upload.
-  await page.goto("/projects/shop/scans");
+  await page.goto("/projects/shop/targets");
+  await expect(page.getByRole("link", { name: "#1" })).toBeVisible();
+  await page.getByRole("link", { name: "shop", exact: true }).last().click();
+  await expect(page.getByRole("row").filter({ hasText: "#1" })).toContainText("Passive");
+  await shot(page, "target-scans");
+  await page.goto("/projects/shop/scans?mode=sast");
+  await expect(page.getByText("No scans match these filters")).toBeVisible();
+  await page.goto("/projects/shop/scans?mode=black_box");
   const row = page.getByRole("row").filter({ hasText: "#1" });
   await expect(row).toContainText("Black box");
   await row.getByRole("link", { name: "#1" }).click();
   await expect(page.getByRole("region", { name: "ZAP" })).toContainText("Done");
+  await expect(page.getByText("✓ Passive scan")).toBeVisible();
+  const list = page.getByRole("region", { name: /^Blocked requests/ });
+  const review = list.getByRole("row").filter({ hasText: "http://localhost:8000/review" });
+  await list.getByLabel("Reason").selectOption("Method not allowed in a passive scan");
+  await expect(review).toContainText("POST");
   await shot(page, "scan-black-box");
   await page.getByRole("button", { name: "View findings" }).click();
   await page.getByRole("link", { name: "Missing Content-Security-Policy header" }).click();
