@@ -409,16 +409,113 @@ Targets, their scope and their authorisation are in F-002.
 **Out of scope for 0.3:** authenticated scans (0.4), Nuclei (0.6), verification (0.6), out-of-band tests (0.7), choosing individual ZAP rules, importing OpenAPI files, WebSocket, client certificates, reaching targets through a proxy, scheduled scans.
 
 ### F-008 DAST: gray box (authenticated)
-- Scan as an authenticated user, built on ZAP's authentication support. Up to **two test users** per target (the second one enables access control verification, F-015). Supported methods:
-  - **Form login**: login URL, field names, username and password.
-  - **Static header or cookie**: bearer token, API key or session cookie provided by the user.
-  - **Browser-based login**: a headless browser performs the login and the session handling is detected automatically (works for SPAs).
-  - **Recorded login script**: multi-step logins recorded and uploaded as a script.
-- **TOTP MFA**: the user may store the TOTP seed; the tool generates codes during login.
-- **Logged-in / logged-out indicators** (auto-detected or configured) so the scan re-authenticates when the session expires.
-- **Login test**: before launching the scan, the user can run a login check from the UI and see whether authentication succeeded.
-- Credentials, TOTP seeds and scripts are stored encrypted (security.md SEC-40/41).
-- Out of reach for now: SSO flows that require human interaction (push MFA, CAPTCHA).
+- Scan a target signed in as a test user, with ZAP, inside the declared scope. A target has up to **two test users**; the second one also enables access control verification (F-015).
+
+#### Acceptance criteria (0.4)
+Targets, their scope and their authorisation are in F-002. What a gray box scan shares with a black box one is in F-007 and is not repeated here.
+
+**Test users**
+- A target has up to two test users. Each has a name of 1–64 characters, unique in the target ignoring case, one sign-in method with its settings, and its credentials.
+- Managers and admins add, edit and delete them. Analysts and Viewers see their name, method and last login test; only Managers and admins see the rest of the settings. In an archived project they are read-only.
+- The screen asks for accounts made for testing, never those of a real person.
+- Credentials are write-only (SEC-40, SEC-41): passwords, TOTP seeds, client secrets, the values of headers, cookies and extra fields, private keys of certificates with their passwords, and recorded scripts. They are stored encrypted, and nobody can read them again: the screen only says that they are set. Replacing one means typing it again.
+- Changing the method, an address or host that receives the credentials, or the steps asks for the credentials again, so that saved ones cannot be sent somewhere new.
+- A test user that a queued or running scan uses cannot be edited or deleted. Deleting it deletes its credentials at once; its scans keep its name.
+
+**Sign-in methods**
+
+| Method | For | Settings |
+|---|---|---|
+| Login page | Forms, single-page applications, user name and password on separate pages, and single sign-on | Page URL, user name and password. A headless browser finds the fields by itself |
+| Login request | APIs and forms that answer with a cookie or a token | URL, form or JSON body with marks for the user name, password and code, an optional page to open first (for its hidden fields), and, for a token, where it is in the answer and which header sends it |
+| OAuth 2.0 | APIs with a token endpoint | Token URL, grant (client credentials or password), client ID and secret, scopes, and how the client identifies itself |
+| HTTP authentication | Basic, Digest and NTLM | User name, password and, for NTLM, an optional domain |
+| Token or cookie | Anything a person has to sign in to: CAPTCHA, SMS or email codes, push approval, passkeys | Up to 10 headers or cookies, and the allowed hosts that receive them: by default, only the start URL's host |
+| Client certificate | Applications where the certificate alone signs in (mutual TLS) | The certificate, as below |
+| Recorded script | Logins that the others cannot do | A Zest script recorded with ZAP's browser extension, up to 1 MB, with marks for the user name, password and code |
+
+- In **Login page**, when the fields are not found, the person can set up to 20 steps: click, type the user name, the password, the code or another value, press Enter, or wait. Each one finds its element with a CSS selector or an XPath.
+- **TOTP**: the Login page, Login request and Recorded script methods can have a seed, as text or as an `otpauth://` address. SHA-1, SHA-256 and SHA-512, 6 or 8 digits, and periods of 30 or 60 seconds. A code is never used twice: whisker waits for the next one.
+- **Client certificate**: any method can also have one, for applications that ask for it besides the login.
+  - It is a PKCS#12 file (`.p12`, `.pfx`) or a PEM file with the certificate and its private key, up to 100 KB, with its password if it has one. A file that cannot be opened, or that has no private key, is refused with the reason.
+  - The person chooses which allowed hosts and sign-in hosts receive it: by default, only the start URL's host.
+  - The gateway presents it, never ZAP: the key does not reach ZAP's container.
+  - The screen shows who it was issued to, who issued it and when it expires. It warns 30 days before that. With an expired one, neither a login test nor a scan can start.
+- A **recorded script** can only drive the browser. One with any other kind of statement, such as running another script or writing a file, is refused with the name of the statement.
+- A login page, login request or token URL is in the target's scope or on one of its sign-in hosts.
+
+**Sign-in hosts**
+- For logins on another host, such as a company's single sign-on, a target has up to 10 sign-in hosts: exact names or addresses with their port, none of which is also an allowed host.
+- Scans talk to them only to sign in. They are never crawled or attacked, and results about them are dropped.
+- They are part of the scope that is authorised: adding one ends the authorisation (SEC-03). Private addresses need an admin's approval, as for any host (SEC-02).
+- The gateway caps the requests to them: 300 in any 5 minutes, enough to sign in again during a long scan but not to crawl them. Over the cap they are blocked, and recorded like the others.
+- The screen says that some providers refuse automated browsers, and that Token or cookie is then the way in.
+
+**Knowing that the session works**
+- By default whisker looks for a page whose answer changes with the session. The person can set it instead: a URL in the scope and an exact text, case sensitive, that is only there when signed in, or only when signed out.
+- It is checked both with and without the session. A check that says the same in both is not valid.
+
+**Login test**
+- A Manager or Analyst starts it from the target's page or from New scan. It needs a valid authorisation and approved private addresses, like a scan, and goes through the gateway with the same scope.
+- It takes 3 minutes at most. One runs at a time in the instance, besides the scans, and the others wait. It can be cancelled.
+- It ends as:
+  - **Passed**: it signed in and the check says so.
+  - **Not confirmed**: it did what was asked, but no page tells whether it is signed in. The person has to set the check.
+  - **Failed**, with the step it reached and why: page not reached, field not found, credentials refused, code refused, certificate refused, a CAPTCHA or another step that needs a person, a host out of the scope (with its name, to add it as a sign-in host), no session found, or timeout.
+- Except when it passes, Managers and Analysts can see a picture of the last page. It is size-limited, made again by whisker as a PNG, and deleted with the next test or when the test user changes. The page can show the user name; it is never taken while a field shows the password as text.
+- The result of the last test is kept, with who ran it and when. Any change to the test user, or to the target's start URL or hosts, leaves it as "not tested".
+- The test records which requests other than `GET`, `HEAD` and `OPTIONS` were needed to sign in: method, host and path. Managers and Analysts can see them.
+
+**Launching**
+- A Manager or Analyst launches a gray box scan on one target, with one of its test users and the intensity, Passive unless they change it. To cover both users, they launch two scans.
+- It is refused, with the reason, in the same cases as a black box scan, and when the last login test of that user is not "passed".
+- **Passive** sends no attacks. It only sends `GET`, `HEAD` and `OPTIONS` requests, plus those the login test recorded, compared like the paths in F-007.
+- **Full** needs a confirmation that says that it acts as the test user: it can change or delete whatever that account can, and even the account itself. It suggests excluding the pages that change the password or delete the account.
+- Requests used to sign in are not attacked, so that the account is not locked. Black box scans cover them.
+
+**During the scan**
+- It signs in before crawling. If that fails, the job fails with "could not sign in" and why, and keeps no findings. It never goes on without a session.
+- It does not follow links to sign out. The usual ones are recognised; others go in the excluded paths.
+- **It keeps the session alive in every phase**, crawling with the browser included:
+  - When it knows when the session or its token expires, it renews it before that.
+  - It checks the session at least once a minute, and whenever an answer looks signed out: a 401, a redirect to the login, or the text of the check.
+  - When the session is lost, it stops sending requests, signs in again, and repeats those that were answered without a session.
+- It stops with "session lost" after 3 failed attempts to sign in in a row, or when the session is lost within a minute of signing in 5 times in a row. There is no other limit to the number of renewals.
+- With Token or cookie it cannot renew the session, so it stops the first time it is lost. When whisker can read the expiry date, it shows it, and warns before launching if it comes before the job's time limit.
+- When it stops with "session lost", the findings until then are kept and marked as partial, as with a timeout.
+- The scan page shows the test user, the method, whether it is signed in, when that was last checked and how many times the session was renewed. If some requests could not be repeated with a session, it says for how long it was lost and that some pages may have been tested without one. A finding whose request was sent in that time says so too.
+- The scan keeps the name of the test user and the method, never its credentials.
+
+**Findings**
+- A finding is the same vulnerability whichever user finds it, or none (F-011). Its page says who found it: without signing in, or the names of the test users.
+- It becomes `fixed` only when nobody finds it any more: for each access that found it (no session, or one test user), the newest scan with that access that could tell no longer does. The rest of the rule is in F-007. If one of those test users was deleted, a person has to mark it.
+- "New" compares each scan with the earlier ones of the same target and access. Nothing is new in the first.
+- Besides the headers that F-007 masks, whisker hides what it knows of the test user in everything it stores of a scan or a login test: requests, responses, evidence, parameters and URLs, blocked ones included.
+  - It hides the credentials, the codes it generated and the session's cookies and tokens, wherever they are, also when they are encoded for a URL, JSON, HTML or Base64. The user name is not hidden.
+  - It does so in the worker, before texts are cut, stored or compared, so that a value cut in half does not show.
+  - A credential of fewer than 6 characters is only hidden where it is the whole value of a field, header or parameter. The screen recommends longer ones.
+- Known limit, documented for users: other secrets that the application itself returns, such as another person's token, are not recognised and can be read in the finding.
+
+**Credentials (SEC-40, SEC-41, SEC-44)**
+- They are decrypted only by the worker, when a scan or a login test starts. Certificates go to the gateway and the rest to ZAP, only for that job, and never in the settings, command line, labels or logs of a container. Errors never contain them.
+- Without `SECRETS_ENCRYPTION_KEY` no test user can be saved. If the key changes, they have to be typed again, and whisker says so.
+
+**Screens**
+- The target's page has its test users, with their last login test, and its sign-in hosts.
+- New scan offers Gray box: target, test user with its last login test, and intensity.
+- The findings lists gain a filter by mode. Those of a project also gain "Found as", a column and a filter: without signing in, or the name of a test user. "Open by scan mode" on the Dashboard and Overview gains Gray box, and each count opens the findings of its mode. A vulnerability found in both modes counts in both.
+
+**Audit log (SEC-60)**
+- Audited events: test user added, edited (names of the changed fields) and deleted, and login test started, with its result. The scan launched event also records the test user.
+
+**API**
+- Test users: list, get, add, edit and delete; `viewer` to read, `manager` to change. Login test: start, read and cancel; `analyst`. No answer ever contains a credential.
+- Authorisation tests cover each role, non-members, admins, archived projects and other projects' IDs (SEC-32).
+
+**Tests (SEC-05)**
+- Integration tests sign in to a local vulnerable app with each method, with and without TOTP, and with a sign-in host apart. They check that a session that expires every minute is kept in each phase, that a wrong password fails without scanning, that sign-in hosts are never crawled or attacked, and that no credential reaches the API, the findings, the logs or the containers' settings.
+
+**Out of scope for 0.4:** solving CAPTCHAs, codes by SMS or email, push approval and passkeys (Token or cookie is the way in), certificates kept in a smart card or another device, both users in one scan, comparing what each user can reach (F-015, 0.6), scans of source code and application together (F-009, 0.5), and saving credentials outside whisker.
 
 ### F-009 White box and correlation
 - Run SAST and authenticated DAST on the same project and link findings that describe the same flaw (code location ↔ HTTP endpoint).
