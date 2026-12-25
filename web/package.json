@@ -1,7 +1,7 @@
 {
   "name": "whisker-web",
   "private": true,
-  "version": "0.3.0-dev",
+  "version": "0.3.0",
   "type": "module",
   "packageManager": "pnpm@12.27.0",
   "engines": {
