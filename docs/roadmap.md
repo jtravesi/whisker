@@ -43,7 +43,7 @@ Work is organised by versions, from 0.1 to the 1.0 release. Each version lists t
 - [x] ZAP crawl, passive and active scan (F-007)
 
 ### 0.4 · DAST gray box
-- [ ] Claude Design iteration: authentication setup and login test
+- [x] Claude Design iteration 1f: test users, login test and gray box scans
 - [ ] Form, header/cookie, browser-based and recorded-script authentication, TOTP, login test, two test users (F-008)
 
 ### 0.5 · White box and first stack (JavaScript/TypeScript)

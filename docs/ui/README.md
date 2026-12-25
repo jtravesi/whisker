@@ -338,6 +338,47 @@ Built in the findings part of 0.3, from the drawn patterns:
 
 The user in the sidebar is always an admin in these boards; the role that matters is the one in the project header. The light sources use the off-palette values of iteration 1b; the existing tokens are kept.
 
+## Iteration 1f (version 0.4, F-008)
+Test users, sign-in hosts, the login test and gray box scans. Reuses the tokens, shell, tables, chips, notices and dialogs of the earlier iterations; there are no new tokens. Each screen comes in dark and light (`*Light.dc.html`). Behaviour: `docs/specs.md`, F-008 (0.4).
+
+| Screen | Source (authoritative) | Notes |
+|---|---|---|
+| Test users and sign-in hosts | `source/TargetUsers.dc.html` | Panels of the target's page: none, one and two users, in use by a scan, Analyst, Viewer, archived project; sign-in hosts in the target form and its preview; loading and errors |
+| Add and edit test user | `source/TestUserForm.dc.html` | Full page with a summary. Seven sign-in methods, steps, one-time code, client certificate, signed-in check; credentials already set and asked for again; validation errors, login URL outside the target, script refused, delete dialog |
+| Login test | `source/LoginTest.dc.html` | Side panel over the target's page or New scan: waiting, running, passed, not confirmed and failed, for Managers and Analysts, with nine reasons |
+| New scan, 0.4 | `source/ScanNew04.dc.html` | Gray box with its test user, Full's own confirmation, a token that ends before the scan does, and why launching is disabled |
+| Scan detail, gray box | `source/ScanDetail04.dc.html` | Test user and method, the sign-in phase, the session while the scan runs, failures and partial results |
+| Lists, finding and chart | `source/GrayBoxExtras.dc.html` | Test user in Scans; Mode and Found as in Findings; who found a finding; hidden credentials; "Open by scan mode" with three modes |
+
+Placement choices made by the design:
+- Test users are a panel under the header of the target's page. Sign-in hosts are another one below the scope, with a dashed border and a key icon, so that they are not taken for hosts that are scanned.
+- Only the method's section of the form changes between methods. The one-time code, the client certificate and the signed-in check are sections of their own.
+- The login test shows its steps as they finish, without a percentage. Each failure says the step, the reason, what to do and, for Managers, a button that fixes it.
+
+States the design describes instead of drawing them:
+- Loading, load errors and saving errors follow the earlier iterations. A saving error keeps what was written, but asks for the credentials again.
+- Archived project: test users are read-only, and Test login and Launch are hidden.
+- OAuth 2.0 with client credentials: the password grant's section without user name and password.
+- Recorded script before choosing a file: the drop zone of iteration 1d.
+
+Where the app differs from the design, because of the specs:
+- **The one-time code is only for Login page, Login request and Recorded script.** The other methods have nowhere to type it.
+- **The current code is only shown while a new seed is being typed**, to compare it with the phone. Once saved, neither the seed nor its codes can be read.
+- **Scripts may only drive the browser.** The text of a refused script leaves out "send requests".
+- A login test waits for any other one in whisker, not only for those of its project. The panel says "Another login test is running", without saying whose.
+- "Requests that signing in needed" lists the ones other than `GET`, `HEAD` and `OPTIONS`, which are those that a passive scan has to allow.
+- "Next renewal" shows only when whisker knows when the session ends.
+- Only admins see the address a name resolves to, for sign-in hosts too (iteration 1e).
+- Limits, versions, path templates such as `/orders/{id}` and the CVSS or tools of the sample data are illustrative.
+
+States the specs need that are not drawn, to be built from the drawn patterns:
+- Test login when the authorisation is not recorded or a private address waits for approval: disabled, with the reasons of New scan.
+- A login test that was cancelled: the last result is "Not tested".
+- A private sign-in host waiting for approval, refused or revoked: the notices of the target's hosts.
+- whisker has no key to encrypt credentials, or it changed: a notice above Save, or next to the credentials that have to be typed again.
+
+The user in the sidebar is always an admin in these boards; the role that matters is the one in the project header. The light sources use the off-palette values of iteration 1b. The greys of the picture of the last page in `LoginTest` belong to the application drawn in it, not to whisker.
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.
