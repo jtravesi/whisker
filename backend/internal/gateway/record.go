@@ -2,9 +2,11 @@ package gateway
 
 import (
 	"cmp"
+	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +23,12 @@ const (
 	maxNotApproved = 64
 	// maxStart bounds the URLs that the start URL redirects to.
 	maxStart = 10
+	// maxValues bounds the values of a session that are remembered, and
+	// minValue and minWord say which ones are long enough to be one: with
+	// only letters, it can be a common word.
+	maxValues = 300
+	minValue  = 8
+	minWord   = 16
 )
 
 type group struct {
@@ -45,6 +53,10 @@ type record struct {
 	answered map[scope.Host]bool
 	alerts   map[scope.Host]string
 	needed   []Request
+	// session has what may be the session of a login test, and full says
+	// that there was more.
+	session map[string]bool
+	full    bool
 	// pages are those asked for, and whether they gave a response.
 	pages map[string]bool
 	// start has the start URL and those it redirects to. watch: there is one.
@@ -56,7 +68,7 @@ type record struct {
 
 func newRecord(pages []string, start string) *record {
 	r := &record{
-		start:  map[string]bool{},
+		start: map[string]bool{}, session: map[string]bool{},
 		groups: map[group]int64{}, problems: map[problem][]netip.Addr{}, answered: map[scope.Host]bool{},
 		alerts: map[scope.Host]string{}, pages: make(map[string]bool, len(pages)),
 	}
@@ -109,10 +121,73 @@ func (r *record) refusedCertificate(h scope.Host, alert string) {
 	r.alerts[h] = alert
 }
 
+// parameters of a path: some applications write the session there
+// (";jsessionid=…").
+var parameters = regexp.MustCompile(`;[^/]*`)
+
+// carries remembers the values of a session that a request sends, or that an
+// answer sets, to hide them in the paths.
+func (r *record) carries(sent http.Header, set []*http.Cookie) {
+	cookies := (&http.Request{Header: sent}).Cookies()
+	values := make([]string, 0, len(cookies)+len(set)+2)
+	for _, c := range slices.Concat(cookies, set) {
+		values = append(values, c.Value)
+	}
+	for _, a := range sent.Values("Authorization") {
+		_, token, _ := strings.Cut(a, " ")
+		values = append(values, a, token)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, v := range values {
+		word := !strings.ContainsFunc(v, func(c rune) bool { return (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') })
+		if len(v) < minValue || (word && len(v) < minWord) || len(v) > maxRecordedURL || r.session[v] {
+			continue
+		}
+		if len(r.session) == maxValues {
+			r.full = true
+			return
+		}
+		r.session[strings.Clone(v)] = true
+	}
+}
+
+// withoutSession returns the requests that were needed, without the values
+// of the session. With too many to remember, it returns no path.
+func (r *record) withoutSession() []Request {
+	values := slices.SortedFunc(maps.Keys(r.session), func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b))
+	})
+	var out []Request
+	for _, n := range r.needed {
+		scheme, rest, _ := strings.Cut(n.URL, "://")
+		host, path, _ := strings.Cut(rest, "/")
+		if r.full {
+			path = hidden
+		}
+		for _, v := range values {
+			for _, written := range []string{v, url.PathEscape(v), url.QueryEscape(v)} {
+				path = strings.ReplaceAll(path, written, hidden)
+			}
+		}
+		n.URL = scheme + "://" + host + "/" + path
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // need records a request that signing in needed.
 func (r *record) need(method string, u url.URL) {
 	u.RawQuery, u.ForceQuery = "", false
-	n := Request{Method: cut(method, maxMethod), URL: cut(u.String(), maxRecordedURL)}
+	whole := parameters.ReplaceAllString(u.String(), "")
+	n := Request{Method: cut(method, maxMethod), URL: cut(whole, maxRecordedURL)}
+	if len(n.URL) < len(whole) {
+		// Without the piece of a name that is left, which could be one of a
+		// session.
+		n.URL = n.URL[:strings.LastIndexByte(n.URL, '/')+1]
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.needed) < maxNeeded && !slices.Contains(r.needed, n) {
@@ -221,7 +296,7 @@ func (r *record) state(hosts []scope.Host, final bool) State {
 			}
 		}
 		slices.Sort(out.Pages)
-		out.Needed = slices.Clone(r.needed)
+		out.Needed = r.withoutSession()
 	}
 	return out
 }

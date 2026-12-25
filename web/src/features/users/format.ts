@@ -70,6 +70,8 @@ export const ACTION_LABELS: Record<string, string> = {
   test_user_added: "Test user added",
   test_user_updated: "Test user updated",
   test_user_deleted: "Test user deleted",
+  login_test_started: "Login test started",
+  login_test_finished: "Login test finished",
   private_address_requested: "Private address requested",
   private_address_approved: "Private address approved",
   private_address_refused: "Private address refused",
@@ -90,6 +92,13 @@ const UPLOAD_REASON_LABELS: Record<string, string> = {
   unsafe_paths: "Unsafe paths",
 };
 
+const LOGIN_TEST_LABELS: Record<string, string> = {
+  passed: "passed",
+  not_confirmed: "not confirmed",
+  failed: "failed",
+  cancelled: "cancelled",
+};
+
 const VULNERABILITY_STATUS_LABELS: Record<string, string> = STATUS_LABELS;
 
 const ROLE_LABELS: Record<string, string> = { admin: "Admin", user: "User" };
@@ -106,7 +115,7 @@ const PROJECT_ROLE_LABELS: Record<string, string> = {
  * or "Member role changed in acme-webshop: Analyst → Manager". Upload events
  * add the file name or the rejection reason, scan events the scan number,
  * triage events the statuses, target events the target, test user events also
- * the test user, and private address events also the address and its host.
+ * the test user, login test events how it ended, and private address events also the address and its host.
  */
 export function actionLabel(
   e: Pick<AuditEvent, "action" | "details" | "project" | "reason">,
@@ -142,11 +151,11 @@ export function actionLabel(
     const n = e.details.number;
     return typeof n === "number" ? `${base} in ${project}: #${n}` : `${base} in ${project}`;
   }
-  if (e.action.startsWith("test_user_")) {
-    const { target_name: target, test_user_name: user } = e.details;
-    return typeof target === "string" && typeof user === "string"
-      ? `${base} in ${project}: ${user} (${target})`
-      : `${base} in ${project}`;
+  if (e.action.startsWith("test_user_") || e.action.startsWith("login_test_")) {
+    const { target_name: target, test_user_name: user, result } = e.details;
+    if (typeof target !== "string" || typeof user !== "string") return `${base} in ${project}`;
+    const ended = LOGIN_TEST_LABELS[String(result)];
+    return `${base} in ${project}: ${user} (${target})${ended ? `, ${ended}` : ""}`;
   }
   if (e.action.startsWith("target_") || e.action.startsWith("private_address_")) {
     const { target_name: target, address, host, port } = e.details;

@@ -93,7 +93,7 @@ services:
       # One-time first admin (SEC-25): only the api needs these.
       BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
-      # Encrypts MFA seeds at rest (SEC-40). Generate with `make secret-key`.
+      # Encrypts MFA seeds and credentials of test users at rest (SEC-40). Generate with `make secret-key`.
       # The api refuses to start without it; compose stays usable (make down).
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
     volumes:
@@ -124,6 +124,8 @@ services:
     entrypoint: ["/usr/local/bin/worker"]
     environment:
       <<: *backend-env
+      # The same as the api's, to sign in as the test users of targets (F-008).
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
       # Sandboxed jobs (SEC-10..12): Docker only through docker-proxy.
       DOCKER_PROXY_URL: http://docker-proxy:2375
       UPLOADS_VOLUME: *uploads-volume
@@ -176,7 +178,7 @@ services:
       resources:
         # Each finished tool job holds its output (at most *_MAX_OUTPUT_MB)
         # while it is parsed: the worker refuses to start if this limit is
-        # below (SCAN_CONCURRENCY + ZAP_CONCURRENCY) x 4 x that + 64 MiB.
+        # below (SCAN_CONCURRENCY + ZAP_CONCURRENCY) x 4 x that + 152 MiB.
         limits: {cpus: "1", memory: 768m, pids: 128}
     restart: unless-stopped
 

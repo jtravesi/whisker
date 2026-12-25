@@ -292,7 +292,20 @@ func (t Target) Scannable() error {
 	if !t.Authorised() {
 		return ErrNotAuthorised
 	}
-	for _, c := range t.Checks {
+	return usable(t.Checks)
+}
+
+// SignInReady is Scannable for what signs in, which uses the sign-in hosts
+// too.
+func (t Target) SignInReady() error {
+	if err := t.Scannable(); err != nil {
+		return err
+	}
+	return usable(t.SignInChecks)
+}
+
+func usable(checks []HostCheck) error {
+	for _, c := range checks {
 		if c.Status == HostUnchecked {
 			return ErrNotChecked
 		}

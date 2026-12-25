@@ -1018,6 +1018,7 @@ paths:
       operationId: updateTestUser
       summary: Edit a test user
       description: >
+        A change leaves it as not tested, and cancels its login test if it waits or runs.
         A credential that is left out stays as it was. If the method, an address or host that
         receives it, or the steps change, it is refused with `required_again` until it is sent
         again. Its body can have up to 2 MB, for a recorded script.
@@ -1064,6 +1065,90 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/TestUserConflict"
+
+  /api/v1/projects/{projectId}/targets/{targetId}/test-users/{testUserId}/login-test:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/TargetId"
+      - $ref: "#/components/parameters/TestUserId"
+    get:
+      operationId: getLoginTest
+      summary: Get the last login test of a test user
+      description: >
+        404 when it was never tested, the last test was cancelled, or something that it tried
+        changed since then: the test user, or the start URL or the hosts of the target.
+      security:
+        - sessionCookie: ["project:analyst"]
+      responses:
+        "200":
+          $ref: "#/components/responses/LoginTestResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: startLoginTest
+      summary: Sign in once as a test user, to see if it works
+      description: >
+        One test runs at a time in whisker, for 3 minutes at most, and the others wait. It
+        replaces the last one of this test user.
+      security:
+        - sessionCookie: ["project:analyst"]
+      responses:
+        "201":
+          $ref: "#/components/responses/LoginTestResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/LoginTestConflict"
+    delete:
+      operationId: cancelLoginTest
+      summary: Cancel a login test that waits or runs
+      description: The test user is left as not tested.
+      security:
+        - sessionCookie: ["project:analyst"]
+      responses:
+        "204":
+          description: Login test cancelled
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/LoginTestConflict"
+
+  /api/v1/projects/{projectId}/targets/{targetId}/test-users/{testUserId}/login-test/picture:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/TargetId"
+      - $ref: "#/components/parameters/TestUserId"
+    get:
+      operationId: getLoginTestPicture
+      summary: Get the last page of a login test that did not pass
+      security:
+        - sessionCookie: ["project:analyst"]
+      responses:
+        "200":
+          description: The picture
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/v1/private-addresses:
     get:
@@ -2847,6 +2932,20 @@ components:
         credentials_readable:
           type: boolean
           description: False when they were encrypted with another key, and have to be typed again
+        last_login_test:
+          type: object
+          description: Not there when it is not tested
+          required: [status, by, at]
+          properties:
+            status:
+              $ref: "#/components/schemas/LoginTestStatus"
+            by:
+              type: string
+              description: User name
+            at:
+              type: string
+              format: date-time
+              description: When it ended, or when somebody asked for it if it has not
 
     TestUserList:
       type: object
@@ -3292,6 +3391,196 @@ components:
           description: With `invalid_test_user`, everything that is wrong
           items:
             $ref: "#/components/schemas/TestUserFieldError"
+
+    LoginTestStatus:
+      type: string
+      description: >-
+        `queued` while another test runs, and `running`. `passed`: it signed in, and a page says
+        so. `not_confirmed`: it did what was asked, but no page tells whether it is signed in.
+        `failed`: see its reason.
+      enum: [queued, running, passed, not_confirmed, failed]
+
+    LoginTestStep:
+      type: object
+      required: [step, state]
+      properties:
+        step:
+          type: string
+          description: >-
+            `send_request` is the login request, the one to the token URL, or the first one with
+            HTTP authentication, a token or a certificate. `steps` are those of a person in a
+            login page.
+          enum: [open_page, username, password, code, send_request, steps, script, check_session]
+        state:
+          type: string
+          description: "`skipped`: it was not needed"
+          enum: [pending, running, done, skipped, not_confirmed, failed]
+        milliseconds:
+          type: integer
+          format: int64
+          description: How long it took, once it is done
+
+    LoginTestReason:
+      type: string
+      description: >-
+        Why it failed or was not confirmed. `person_needed`: a CAPTCHA, a code by SMS or something
+        else that needs a person. `nothing_changes`: no page changes with the session.
+        `check_always_same`: the check that a person set says the same with and without it.
+        `address_not_approved`: a host has a new private address, which the admins were asked for.
+        `tool_error`: whisker could not run the test, or stopped in the middle.
+      enum:
+        - page_not_reached
+        - field_not_found
+        - credentials_refused
+        - code_refused
+        - certificate_refused
+        - person_needed
+        - host_out_of_scope
+        - no_session
+        - timeout
+        - nothing_changes
+        - check_always_same
+        - address_not_approved
+        - tool_error
+
+    LoginTest:
+      type: object
+      description: >-
+        Texts and addresses that come from the target have `[hidden]` in the place of the
+        credentials and the session.
+      required: [id, status, started_by, created_at, time_limit_seconds, steps, needed_requests, has_picture]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/LoginTestStatus"
+        started_by:
+          type: string
+          description: User name
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        time_limit_seconds:
+          type: integer
+        ahead:
+          type: integer
+          description: While it waits, how many tests go before, of any project
+        steps:
+          type: array
+          description: >-
+            Those of its sign-in method, in order, and `code` if the page asked for one that the
+            test user has no seed for
+          items:
+            $ref: "#/components/schemas/LoginTestStep"
+        reason:
+          $ref: "#/components/schemas/LoginTestReason"
+        position:
+          type: integer
+          description: >-
+            The step of the person, or the statement of the script, where it failed. The first is 0
+        detail:
+          type: string
+          description: What the target said, or what was not found
+        connection_problem:
+          type: string
+          description: Why a request did not reach the target
+          enum:
+            - path_not_allowed
+            - path_ambiguous
+            - host_mismatch
+            - protocol_not_allowed
+            - malformed
+            - too_large
+            - address_not_allowed
+            - address_not_approved
+            - sign_in_limit
+            - unresolved
+            - unreachable
+            - invalid_certificate
+            - no_response
+            - client_certificate_refused
+            - gateway_not_ready
+        url:
+          type: string
+          description: The page that failed, or the last one
+        host:
+          allOf:
+            - $ref: "#/components/schemas/TargetHost"
+          description: With `host_out_of_scope`, the one to add as a sign-in host
+        proof:
+          $ref: "#/components/schemas/LoginTestProof"
+        session_ends_at:
+          type: string
+          format: date-time
+          description: When the session or its token ends, if it says so
+        needed_requests:
+          type: array
+          description: >-
+            Requests other than `GET`, `HEAD` and `OPTIONS` that signing in sent, at most 100.
+            A passive scan has to allow them.
+          items:
+            $ref: "#/components/schemas/LoginTestRequest"
+        has_picture:
+          type: boolean
+
+    LoginTestRequest:
+      type: object
+      required: [method, url]
+      properties:
+        method:
+          type: string
+        url:
+          type: string
+          description: Without its query or its path parameters
+
+    LoginTestProof:
+      type: object
+      description: A page that changes with the session
+      required: [url, sign_in_form, with, without, cookies, headers]
+      properties:
+        url:
+          type: string
+        shows:
+          type: string
+          description: A text that is only there with the session
+        lacks:
+          type: string
+          description: A text that is only there without it
+        sign_in_form:
+          type: boolean
+          description: There is a form to sign in only without the session
+        with:
+          $ref: "#/components/schemas/LoginTestAnswer"
+        without:
+          $ref: "#/components/schemas/LoginTestAnswer"
+        cookies:
+          type: array
+          description: Names of the new cookies
+          items:
+            type: string
+        headers:
+          type: array
+          description: Names of the headers that carry the session
+          items:
+            type: string
+
+    LoginTestAnswer:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: integer
+          description: 0 when the target refused the connection, for lack of the client certificate
+        location:
+          type: string
+          description: Where it redirects to, without the query
 
     CodeUploadStatus:
       type: string
@@ -4779,6 +5068,23 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/TargetError"
+    LoginTestResponse:
+      description: The login test
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/LoginTest"
+    LoginTestConflict:
+      description: >
+        Codes: `archived`, `login_test_active` (this test user has one that waits or runs),
+        `target_not_authorised`, `target_not_checked`, `address_not_approved` (also of a sign-in
+        host), `test_user_outdated` (the target changed, and the credentials would go somewhere
+        else: they have to be typed again), `credentials_unreadable` (the key of whisker changed),
+        `certificate_expired` and, when cancelling, `login_test_finished`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     InvalidTestUser:
       description: Invalid request. Code `invalid_test_user` when it says which fields are wrong.
       content:

@@ -59,6 +59,9 @@ const (
 	ActionTestUserAdded   Action = "test_user_added"
 	ActionTestUserUpdated Action = "test_user_updated"
 	ActionTestUserDeleted Action = "test_user_deleted"
+	// Login tests of test users.
+	ActionLoginTestStarted  Action = "login_test_started"
+	ActionLoginTestFinished Action = "login_test_finished"
 
 	// Private addresses of targets (docs/specs.md, F-002).
 	ActionPrivateAddressRequested Action = "private_address_requested"

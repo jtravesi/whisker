@@ -63,6 +63,17 @@ describe("audit labels", () => {
         project,
       }),
     ).toBe("Test user deleted in acme-webshop: Customer (staging-shop)");
+    const tested = { target_name: "staging-shop", test_user_name: "Customer" };
+    expect(actionLabel({ action: "login_test_started", details: tested, project })).toBe(
+      "Login test started in acme-webshop: Customer (staging-shop)",
+    );
+    expect(
+      actionLabel({
+        action: "login_test_finished",
+        details: { ...tested, result: "not_confirmed" },
+        project,
+      }),
+    ).toBe("Login test finished in acme-webshop: Customer (staging-shop), not confirmed");
     expect(actionLabel({ action: "target_updated", details, project })).toBe(
       "Target updated in acme-webshop: portal",
     );

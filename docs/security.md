@@ -46,7 +46,7 @@ Baseline: **OWASP ASVS 5.0 level 2**. Requirement IDs (`SEC-xx`) are referenced 
 ## 5. Secrets and data protection
 | ID | Requirement |
 |---|---|
-| SEC-40 | Target credentials, tokens, TOTP seeds, private keys and login scripts encrypted at rest with a key provided via environment, never stored in the DB |
+| SEC-40 | Target credentials, tokens, TOTP seeds, private keys and login scripts encrypted at rest with a key provided via environment, never stored in the DB. Only the api and the worker have the key |
 | SEC-41 | Secrets are never returned by the API, written to logs, included in reports or error messages. The requests and responses stored with HTTP findings hide the credentials and the session of the test user, wherever they are |
 | SEC-42 | Secrets found by the secrets scanner are stored redacted. The lines kept around a code finding leave out those where the same scan found a secret |
 | SEC-43 | Uploaded code and raw outputs have a configurable retention period and can be purged per project |
@@ -64,7 +64,7 @@ Baseline: **OWASP ASVS 5.0 level 2**. Requirement IDs (`SEC-xx`) are referenced 
 ## 7. Audit and logging
 | ID | Requirement |
 |---|---|
-| SEC-60 | Audit log of logins, user/role changes, scans launched (who, which target, which mode), triage changes, report exports, credential changes, targets and their scope, authorisations, private address approvals |
+| SEC-60 | Audit log of logins, user/role changes, scans launched (who, which target, which mode), triage changes, report exports, credential changes, targets and their scope, authorisations, private address approvals, login tests |
 | SEC-61 | Logs are structured and free of secrets and personal data beyond user IDs |
 
 ## 8. Supply chain

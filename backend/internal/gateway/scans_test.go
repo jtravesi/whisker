@@ -114,6 +114,44 @@ func TestControl(t *testing.T) {
 }
 
 // A scan that the gateway cannot read opens nothing.
+// A login test during a scan: together they send no more than the target takes.
+func TestOnePaceForEachTarget(t *testing.T) {
+	s := newWorld().scans(t)
+	target := uuid.New()
+	open := func(target uuid.UUID, perSecond int) uuid.UUID {
+		t.Helper()
+		scan, id := valid(), uuid.New()
+		scan.Target, scan.RequestsPerSecond = target, perSecond
+		if _, err := s.Open(t.Context(), id, scan); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	shut := func(id uuid.UUID) {
+		t.Helper()
+		if _, err := s.Close(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second, other := open(target, 10), open(target, 4), open(uuid.New(), 10)
+	pace := s.open[first].proxy.limiter
+	if s.open[second].proxy.limiter != pace || s.open[other].proxy.limiter == pace {
+		t.Error("the limiter is not that of the target")
+	}
+	if pace.Limit() != 4 {
+		t.Errorf("together: %v per second", pace.Limit())
+	}
+	shut(second)
+	if pace.Limit() != 10 {
+		t.Errorf("alone again: %v per second", pace.Limit())
+	}
+	shut(first)
+	shut(other)
+	if len(s.paces) != 0 {
+		t.Errorf("%d limiters left", len(s.paces))
+	}
+}
+
 func TestOpenInvalid(t *testing.T) {
 	s := newWorld().scans(t)
 	for name, change := range map[string]func(*Scan){

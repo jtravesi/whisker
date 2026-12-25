@@ -106,6 +106,24 @@ type FindingEvidence struct {
 	UrlsTotal          int32
 }
 
+type LoginTest struct {
+	TestUserID uuid.UUID
+	ID         uuid.UUID
+	Status     string
+	StartedBy  uuid.UUID
+	CreatedAt  time.Time
+	StartedAt  *time.Time
+	FinishedAt *time.Time
+	SeenAt     *time.Time
+	Steps      []byte
+	Result     []byte
+}
+
+type LoginTestPicture struct {
+	TestUserID uuid.UUID
+	Png        []byte
+}
+
 type Project struct {
 	ID             uuid.UUID
 	Name           string
@@ -253,6 +271,7 @@ type TargetTestUser struct {
 	CreatedBy uuid.UUID
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	LastCode  int64
 }
 
 type TargetTestUserCredential struct {

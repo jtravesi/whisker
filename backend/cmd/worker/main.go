@@ -1,8 +1,8 @@
 // Command worker runs background jobs: extracting uploaded archives and
 // running scan tool jobs (F-004) in sandboxed containers (through the
-// dockerproxy service, SEC-12), purging expired sessions, deleting unused
-// code uploads and sweeping the upload storage and the extracted-code
-// volumes.
+// dockerproxy service, SEC-12), login tests (F-008), purging expired
+// sessions, deleting unused code uploads and sweeping the upload storage and
+// the extracted-code volumes.
 //
 // `worker extract` is a one-shot command instead: it extracts one uploaded
 // archive and is meant to run inside a sandboxed container (F-003).
@@ -32,8 +32,10 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/logging"
+	"github.com/jtravesi/whisker/backend/internal/logintests"
 	"github.com/jtravesi/whisker/backend/internal/opengrep"
 	"github.com/jtravesi/whisker/backend/internal/scans"
+	"github.com/jtravesi/whisker/backend/internal/secrets"
 	"github.com/jtravesi/whisker/backend/internal/trivy"
 	"github.com/jtravesi/whisker/backend/internal/trivydb"
 	"github.com/jtravesi/whisker/backend/internal/uploads"
@@ -60,6 +62,11 @@ func main() {
 
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	// To sign in as the test users (SEC-40).
+	if err := cfg.RequireSecretsKey(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
@@ -136,8 +143,17 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 	if err != nil {
 		return err
 	}
-	targetScheduler, err := scans.NewTargetScheduler(pool, runner, gateway.NewControl(gateway.ControlSocket), []scans.Tool{zapTool},
+	access := gateway.NewControl(gateway.ControlSocket)
+	targetScheduler, err := scans.NewTargetScheduler(pool, runner, access, []scans.Tool{zapTool},
 		scans.SchedulerConfig{Concurrency: z.Concurrency}, logger)
+	if err != nil {
+		return err
+	}
+	box, err := secrets.New(cfg.SecretsKey)
+	if err != nil {
+		return err
+	}
+	logins, err := logintests.NewWorker(pool, box, runner, access, logintests.Config{Image: z.Image, NanoCPUs: z.NanoCPUs, ScansVolume: z.ScansVolume}, logger)
 	if err != nil {
 		return err
 	}
@@ -148,11 +164,12 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 	wg.Go(func() { extractor.Run(ctx) })
 	wg.Go(func() { scheduler.Run(ctx) })
 	wg.Go(func() { targetScheduler.Run(ctx) })
+	wg.Go(func() { logins.Run(ctx) })
 	// Docker sweeps run apart from the storage sweep: a Docker outage must
 	// not hold up the removal of deleted archives.
 	wg.Go(func() {
 		runEvery(ctx, storageSweepInterval, func(ctx context.Context) {
-			sweepVolumes(ctx, extractor, []*scans.Scheduler{scheduler, targetScheduler}, logger)
+			sweepVolumes(ctx, extractor, []sweeper{scheduler, targetScheduler, logins}, logger)
 		})
 	})
 	wg.Go(func() {
@@ -186,11 +203,11 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 // cgroupMemoryMax is where cgroup v2 publishes the container's memory limit.
 const cgroupMemoryMax = "/sys/fs/cgroup/memory.max"
 
-// memoryNeed estimates the worker's memory when every tool job finishes at
-// once: each holds up to its output cap while it is parsed (the bytes read,
-// buffer growth and the decoded values).
+// memoryNeed estimates the worker's memory when every tool job and a login
+// test finish at once: each holds up to its output cap while it is parsed (the
+// bytes read, buffer growth and the decoded values).
 func memoryNeed(j config.Jobs) int64 {
-	return 64<<20 + int64(j.ScanConcurrency)*4*int64(max(j.Opengrep.MaxOutputBytes, j.Trivy.MaxOutputBytes)) +
+	return 64<<20 + logintests.MemoryNeed + int64(j.ScanConcurrency)*4*int64(max(j.Opengrep.MaxOutputBytes, j.Trivy.MaxOutputBytes)) +
 		int64(j.Zap.Concurrency)*4*int64(j.Zap.MaxOutputBytes)
 }
 
@@ -207,7 +224,7 @@ func checkMemory(j config.Jobs, read func(string) ([]byte, error)) error {
 		return nil //nolint:nilerr // "max": no limit
 	}
 	if need := memoryNeed(j); need > limit {
-		return fmt.Errorf("the worker's memory limit (%d MiB) is below what %d tool jobs may need while their output is parsed (%d MiB): "+
+		return fmt.Errorf("the worker's memory limit (%d MiB) is below what %d tool jobs and a login test may need while their output is parsed (%d MiB): "+
 			"raise it in docker-compose.yml or lower SCAN_CONCURRENCY, OPENGREP_MAX_OUTPUT_MB, TRIVY_MAX_OUTPUT_MB, ZAP_CONCURRENCY or ZAP_MAX_OUTPUT_MB",
 			limit>>20, j.ScanConcurrency+j.Zap.Concurrency, need>>20)
 	}
@@ -280,7 +297,12 @@ func sweepStorage(ctx context.Context, svc *uploads.Service, logger *slog.Logger
 	}
 }
 
-func sweepVolumes(ctx context.Context, svc *extraction.Service, schedulers []*scans.Scheduler, logger *slog.Logger) {
+// sweeper removes the containers of its jobs that were left.
+type sweeper interface {
+	Sweep(ctx context.Context) (int, error)
+}
+
+func sweepVolumes(ctx context.Context, svc *extraction.Service, sweepers []sweeper, logger *slog.Logger) {
 	ctx, cancel := context.WithTimeout(ctx, dockerSweepTimeout)
 	defer cancel()
 	n, err := svc.Sweep(ctx)
@@ -290,7 +312,7 @@ func sweepVolumes(ctx context.Context, svc *extraction.Service, schedulers []*sc
 	if n > 0 {
 		logger.Info("job containers and code volumes removed", "count", n)
 	}
-	for _, s := range schedulers {
+	for _, s := range sweepers {
 		n, err = s.Sweep(ctx)
 		if err != nil && ctx.Err() == nil {
 			logger.Warn("sweep scan job containers", "error", err)

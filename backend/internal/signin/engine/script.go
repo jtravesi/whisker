@@ -19,15 +19,6 @@ func (e *engine) script(ctx context.Context) (*outcome, error) {
 	if err != nil {
 		return nil, err
 	}
-	// What it types may be a credential that is not in a mark.
-	for _, st := range stored.Statements {
-		if st.ElementType == "ZestClientElementSendKeys" && st.Value != nil {
-			e.hide.Add(signin.Literals(*st.Value)...)
-		}
-	}
-	for _, v := range stored.Values {
-		e.hide.Add(signin.Literals(v)...)
-	}
 	if err := e.browse(ctx); err != nil {
 		return nil, err
 	}

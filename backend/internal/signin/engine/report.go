@@ -191,14 +191,19 @@ type failure struct {
 
 func (f *failure) Error() string { return "could not sign in: " + string(f.reason) }
 
-// Handover returns the credentials as the job reads them. The certificate is
-// not one of them: only the gateway has it.
+// Handover returns the credentials as the job reads them.
 func Handover(creds map[signin.Kind]signin.Secret) ([]byte, error) {
+	return json.Marshal(ForJob(creds))
+}
+
+// ForJob are the credentials that the job gets. The certificate is not one of
+// them: only the gateway has it.
+func ForJob(creds map[signin.Kind]signin.Secret) Credentials {
 	out := Credentials{}
 	for k, v := range creds {
 		if k != signin.KindCertificate {
 			out[k] = v.Reveal()
 		}
 	}
-	return json.Marshal(out)
+	return out
 }

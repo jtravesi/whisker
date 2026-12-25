@@ -38,15 +38,16 @@ type Server struct {
 	triage       TriageService
 	targets      TargetService
 	testUsers    TestUserService
+	loginTests   LoginTestService
 	loginLimiter *ipLimiter
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
 // NewServer returns the API handlers.
-func NewServer(authSvc AuthService, auditReader AuditReader, projectSvc ProjectService, uploadSvc UploadService, scanSvc ScanService, findingSvc FindingService, triageSvc TriageService, targetSvc TargetService, testUserSvc TestUserService) *Server {
+func NewServer(authSvc AuthService, auditReader AuditReader, projectSvc ProjectService, uploadSvc UploadService, scanSvc ScanService, findingSvc FindingService, triageSvc TriageService, targetSvc TargetService, testUserSvc TestUserService, loginTestSvc LoginTestService) *Server {
 	return &Server{
-		auth: authSvc, audit: auditReader, projects: projectSvc, uploads: uploadSvc, scans: scanSvc, findings: findingSvc, triage: triageSvc, targets: targetSvc, testUsers: testUserSvc,
+		auth: authSvc, audit: auditReader, projects: projectSvc, uploads: uploadSvc, scans: scanSvc, findings: findingSvc, triage: triageSvc, targets: targetSvc, testUsers: testUserSvc, loginTests: loginTestSvc,
 		loginLimiter: newIPLimiter(loginInterval, loginBurst),
 	}
 }

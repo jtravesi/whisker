@@ -293,7 +293,15 @@ func (s *Server) ListTestUsers(ctx context.Context, req ListTestUsersRequestObje
 	}
 	out := make([]TestUserSummary, 0, len(us))
 	for _, u := range us {
-		out = append(out, TestUserSummary{Id: u.ID, Name: u.Name, Method: SignInMethod(u.Method), CredentialsReadable: u.Readable})
+		s := TestUserSummary{Id: u.ID, Name: u.Name, Method: SignInMethod(u.Method), CredentialsReadable: u.Readable}
+		if l := u.LastTest; l != nil {
+			s.LastLoginTest = &struct {
+				At     time.Time       `json:"at"`
+				By     string          `json:"by"`
+				Status LoginTestStatus `json:"status"`
+			}{At: l.At, By: l.By, Status: LoginTestStatus(l.Status)}
+		}
+		out = append(out, s)
 	}
 	return ListTestUsers200JSONResponse{TestUsers: out}, nil
 }

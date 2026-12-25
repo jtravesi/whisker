@@ -348,7 +348,7 @@ Targets, their scope and their authorisation are in F-002.
 - The gateway checks the host, port and path of every request, inside HTTPS too, and the method in a passive scan. It denies by default: with no scope, or one it cannot read, nothing gets through.
 - Paths are compared after decoding them and resolving `.` and `..`. A request that could be read in two ways is blocked.
 - The gateway resolves names itself, checks the address, and connects to that same address, so a name that changes during the scan cannot lead elsewhere. A redirect is a new request, checked like any other.
-- It enforces the target's requests per second and checks its certificates. ZAP cannot change either.
+- It enforces the target's requests per second, for all that whisker sends to it at the same time, and checks its certificates. ZAP cannot change either.
 - Only HTTP and HTTPS get through. WebSocket and other protocols are blocked.
 - A scan can only use its own scope, also when scans of several projects run at once. When it ends or is cancelled, its access ends.
 - Blocked requests are recorded with the scan, grouped by method, URL without its query string, and reason, with a count. At most 1,000 groups are kept, and the total is always exact. They do not make the scan fail.
@@ -468,9 +468,10 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - It ends as:
   - **Passed**: it signed in and the check says so.
   - **Not confirmed**: it did what was asked, but no page tells whether it is signed in. The person has to set the check.
-  - **Failed**, with the step it reached and why: page not reached, field not found, credentials refused, code refused, certificate refused, a CAPTCHA or another step that needs a person, a host out of the scope (with its name, to add it as a sign-in host), no session found, or timeout.
+  - **Failed**, with the step it reached and why: page not reached, field not found, credentials refused, code refused, certificate refused, a CAPTCHA or another step that needs a person, a host out of the scope (with its name, to add it as a sign-in host), no session found, or timeout. It also fails if a host has a private address that nobody approved, which the admins are then asked for, or if whisker could not run it.
 - Except when it passes, Managers and Analysts can see a picture of the last page. It is size-limited, made again by whisker as a PNG, and deleted with the next test or when the test user changes. The page can show the user name; it is never taken while a field shows the password as text.
-- The result of the last test is kept, with who ran it and when. Any change to the test user, or to the target's start URL or hosts, leaves it as "not tested".
+- The result of the last test is kept, with who ran it and when. Any change to the test user, or to the target's start URL or hosts, leaves it as "not tested". So does cancelling it, and that change, the end of the authorisation or a revoked address cancel one that waits or runs.
+- If whisker stops in the middle of a test, it ends as failed. It is not repeated by itself, because each one is an attempt to sign in.
 - The test records which requests other than `GET`, `HEAD` and `OPTIONS` were needed to sign in: method, host and path. Managers and Analysts can see them.
 
 **Launching**
@@ -513,7 +514,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - The findings lists gain a filter by mode. Those of a project also gain "Found as", a column and a filter: without signing in, or the name of a test user. "Open by scan mode" on the Dashboard and Overview gains Gray box, and each count opens the findings of its mode. A vulnerability found in both modes counts in both.
 
 **Audit log (SEC-60)**
-- Audited events: test user added, edited (names of the changed fields) and deleted, and login test started, with its result. The scan launched event also records the test user.
+- Audited events: test user added, edited (names of the changed fields) and deleted, login test started, and login test finished, with its result (or cancelled). The scan launched event also records the test user.
 
 **API**
 - Test users: list, get, add, edit and delete; `viewer` to read, `manager` to change. Login test: start, read and cancel; `analyst`. No answer ever contains a credential.

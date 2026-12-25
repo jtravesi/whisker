@@ -11,6 +11,7 @@ Go services: `api` (REST API, `cmd/api`) and `worker` (scan pipelines, `cmd/work
 | `internal/auth` | Accounts, Argon2id passwords, sign-in and lockout, sessions, first-admin bootstrap (F-001) |
 | `internal/audit` | Append-only audit log writer and reader (SEC-60) |
 | `internal/secrets` | AES-256-GCM encryption of secrets at rest with `SECRETS_ENCRYPTION_KEY` (SEC-40) |
+| `internal/logintests` | Login tests of test users (F-008): what the api needs, and the queue that the worker runs |
 | `internal/config` | Configuration from environment variables (secrets never logged) |
 | `internal/httpapi` | Handlers and middleware: authorization from the OpenAPI security scopes, CSRF and origin checks, schema validation. `api.gen.go` is generated from `docs/api/openapi.yaml` |
 | `internal/db` | Connection pool and goose migrations (`migrations/`, embedded) |

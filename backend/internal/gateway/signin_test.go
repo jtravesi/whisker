@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -154,6 +155,39 @@ func TestLoginTestRecordsWhatItNeeds(t *testing.T) {
 	}
 	if n := len(r.state(nil, true).Needed); n != maxNeeded {
 		t.Errorf("%d recorded", n)
+	}
+}
+
+// Some applications write the session in the path.
+func TestNeededRequestsHideTheSession(t *testing.T) {
+	r := newRecord(nil, "")
+	need := func(address string) {
+		t.Helper()
+		u, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.need("POST", *u)
+	}
+	need("https://a.example/login;jsessionid=0A1B2C3D4E5F/next;v=1?x=1")
+	need("https://a.example/sessions/tok%2Fen-123456/confirm")
+	need("https://a.example/bearer-77665544")
+	need("https://a.example/accepted")
+	need("https://a.example/" + strings.Repeat("a", 2000) + "/" + strings.Repeat("s", 100))
+	// It is known only later.
+	r.carries(http.Header{"Cookie": {"a=accepted; b=x"}, "Authorization": {"Bearer bearer-77665544"}}, []*http.Cookie{{Name: "s", Value: "tok/en-123456"}})
+	want := []Request{
+		{"POST", "https://a.example/login/next"}, {"POST", "https://a.example/sessions/[hidden]/confirm"}, {"POST", "https://a.example/[hidden]"},
+		{"POST", "https://a.example/accepted"}, {"POST", "https://a.example/" + strings.Repeat("a", 2000) + "/"},
+	}
+	if got := r.state(nil, true).Needed; !slices.Equal(got, want) {
+		t.Errorf("needed = %v, want %v", got, want)
+	}
+	for i := range maxValues + 1 {
+		r.carries(nil, []*http.Cookie{{Name: "s", Value: fmt.Sprintf("value-%06d", i)}})
+	}
+	if got := r.state(nil, true).Needed; !slices.Equal(got, []Request{{"POST", "https://a.example/[hidden]"}}) {
+		t.Errorf("with too many values: %v", got)
 	}
 }
 
