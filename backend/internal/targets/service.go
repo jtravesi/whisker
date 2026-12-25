@@ -200,6 +200,13 @@ func load(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, id *uuid.UU
 		}
 		byID[r.TargetAuthorisation.TargetID].Authorisation = &a
 	}
+	last, err := q.LatestTargetScans(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range last {
+		byID[r.TargetID].LastScan = &Scan{ID: r.ID, Number: r.Number, CreatedAt: r.CreatedAt}
+	}
 	return out, nil
 }
 

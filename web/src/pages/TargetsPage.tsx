@@ -6,8 +6,9 @@ import { Button, Notice } from "../components/ui.tsx";
 import { canManage, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import p from "../features/projects/projects.module.css";
+import { formatDateTime } from "../features/scans/format.ts";
 import { useTargets } from "../features/targets/api.ts";
-import { scopeSummary, type Target } from "../features/targets/format.ts";
+import { recordedText, scopeSummary, type Target } from "../features/targets/format.ts";
 import { ApprovalChip, AuthorisationChip, TargetActions } from "../features/targets/parts.tsx";
 import { AuthoriseDialog, DeleteTargetDialog } from "../features/targets/TargetDialogs.tsx";
 import s from "../features/targets/targets.module.css";
@@ -20,7 +21,7 @@ export function TargetsPage() {
   const { project, me } = useProjectContext();
   const targets = useTargets(project.id);
   const [dialog, setDialog] = useState<DialogState>(null);
-  const [recorded, setRecorded] = useState("");
+  const [recorded, setRecorded] = useState<Target | null>(null);
   const editable = canManage(project, me) && !isArchived(project);
   const base = `/projects/${project.name}/targets`;
 
@@ -40,7 +41,7 @@ export function TargetsPage() {
     <>
       {recorded && (
         <Notice tone="success" icon="check">
-          Authorisation recorded for {recorded}.
+          {recordedText(recorded.name, recorded.hosts)}
         </Notice>
       )}
       {rows.length === 0 ? (
@@ -58,6 +59,7 @@ export function TargetsPage() {
                   <th scope="col">Target</th>
                   <th scope="col">Scope</th>
                   <th scope="col">Authorisation</th>
+                  <th scope="col">Last scan</th>
                   <th scope="col" className={s.right}>
                     Actions
                   </th>
@@ -83,13 +85,25 @@ export function TargetsPage() {
                         <ApprovalChip target={t} />
                       </div>
                     </td>
+                    <td>
+                      {t.last_scan ? (
+                        <>
+                          <Link to={`/projects/${project.name}/scans/${t.last_scan.id}`}>
+                            #{t.last_scan.number}
+                          </Link>{" "}
+                          · {formatDateTime(t.last_scan.created_at)}
+                        </>
+                      ) : (
+                        <span className={s.never}>Never scanned</span>
+                      )}
+                    </td>
                     <td className={s.right}>
                       {editable ? (
                         <TargetActions
                           target={t}
-                          base={base}
+                          project={project.name}
                           onAuthorise={() => {
-                            setRecorded("");
+                            setRecorded(null);
                             setDialog({ kind: "authorise", target: t });
                           }}
                           onDelete={() => setDialog({ kind: "delete", target: t })}
@@ -113,7 +127,7 @@ export function TargetsPage() {
           target={dialog.target}
           onClose={() => setDialog(null)}
           onRecorded={() => {
-            setRecorded(dialog.target.name);
+            setRecorded(dialog.target);
             setDialog(null);
           }}
         />

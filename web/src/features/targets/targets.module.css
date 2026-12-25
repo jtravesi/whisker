@@ -40,6 +40,9 @@
   align-items: flex-start;
   gap: 5px;
 }
+.never {
+  color: var(--color-muted);
+}
 .right {
   text-align: right !important;
 }
@@ -220,6 +223,12 @@
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: 18px;
   align-items: start;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
 }
 .record {
   display: flex;

@@ -730,7 +730,7 @@ export interface paths {
          * Launch a scan on one of the project's uploads or targets
          * @description Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). A `sast` scan needs an upload, and a `black_box` one a target.
          *     An upload is used by one scan only. A scan launched on an upload that is still being extracted waits for it, and fails with `upload_rejected` if the archive is rejected.
-         *     A scan of a target keeps a copy of it, so later changes to the target do not affect it (F-007). It is refused with 404 when the target is not in the project, and with 409 when testing the target is not authorised (`target_not_authorised`), its hosts were never looked up (`target_not_checked`: saving it again does) or it has a private address without approval (`address_not_approved`). Scans of one target take turns.
+         *     A scan of a target keeps a copy of it, so later changes to the target do not affect it (F-007). It is refused with 404 when the target is not in the project, and with 409 when testing the target is not authorised (`target_not_authorised`), its hosts were never looked up (`target_not_checked`: saving it again does), it has a private address without approval (`address_not_approved`) or it is no longer in the version the person saw (`target_changed`). Scans of one target take turns.
          *     Scans on archived projects are refused.
          */
         post: operations["launchScan"];
@@ -1321,6 +1321,15 @@ export interface components {
             host?: components["schemas"]["TargetHost"];
             path?: string;
         };
+        /** @description Its newest scan, in any status. Absent when it was never scanned. */
+        TargetLastScan: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            number: number;
+            /** Format: date-time */
+            created_at: string;
+        };
         TargetAuthorisation: {
             /** Format: uuid */
             id: string;
@@ -1383,6 +1392,7 @@ export interface components {
              */
             authorisation_state: "authorised" | "not_recorded" | "scope_changed";
             authorisation?: components["schemas"]["TargetAuthorisation"];
+            last_scan?: components["schemas"]["TargetLastScan"];
             created_by: components["schemas"]["UserRef"];
             /** Format: date-time */
             created_at: string;
@@ -1612,6 +1622,11 @@ export interface components {
              * @description For `black_box`, which needs it, and only for it
              */
             target_id?: string;
+            /**
+             * Format: int32
+             * @description The version of the target the person saw, only for `black_box`. Refused with `target_changed` if it is another. Without it, the scan uses the current one.
+             */
+            target_version?: number;
             /** @description Only for `black_box`. Without it, `passive`. */
             intensity?: components["schemas"]["ScanIntensity"];
             /** @description The person confirms that data in the target can change. A `full` scan without it is refused with `confirmation_required`. */
@@ -2275,7 +2290,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `target_not_authorised`, `target_not_checked`, `address_not_approved`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is no longer waiting, or no longer approved). */
+        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `target_not_authorised`, `target_not_checked`, `target_changed`, `address_not_approved`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is no longer waiting, or no longer approved). */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -3541,6 +3556,8 @@ export interface operations {
                 mode?: components["parameters"]["ScanModeFilter"];
                 /** @description Launched by this user. No scans, not 404, for a user the caller cannot see. */
                 launched_by?: components["parameters"]["ScanLaunchedBy"];
+                /** @description Only those of this target. It may have been deleted since then. */
+                target_id?: string;
                 limit?: number;
                 offset?: number;
             };

@@ -241,6 +241,10 @@ func TestLaunchOnTargetRefusals(t *testing.T) {
 		"code with a target": {func(l *Launch) {
 			l.Mode, l.UploadID, l.Intensity, l.Tools = ModeSAST, &upload, "", []string{"opengrep"}
 		}, ErrInvalid},
+		"code with a target version": {func(l *Launch) {
+			*l = Launch{Mode: ModeSAST, UploadID: &upload, TargetVersion: &ok.Version, Tools: []string{"opengrep"}}
+		}, ErrInvalid},
+		"another version": {func(l *Launch) { l.TargetVersion = new(ok.Version + 1) }, targets.ErrChanged},
 		"code with intensity": {func(l *Launch) {
 			l.Mode, l.UploadID, l.TargetID, l.Tools = ModeSAST, &upload, nil, []string{"opengrep"}
 		}, ErrInvalid},
@@ -340,6 +344,63 @@ func TestScanKeepsItsTarget(t *testing.T) {
 	}
 	if all = f.scans(f.viewer, &f.project, Filter{Modes: []string{ModeSAST}}); all.Total != 0 || len(all.Scans) != 0 {
 		t.Errorf("by the other mode: %+v", all)
+	}
+}
+
+func TestScansOfTarget(t *testing.T) {
+	f := newTargetFixture(t)
+	shopTarget, lab := f.authorised("shop"), f.authorised("lab")
+	last := func(p auth.Principal, id uuid.UUID) *targets.Scan {
+		t.Helper()
+		tg, err := f.targets.Get(f.ctx, p, f.project, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tg.LastScan
+	}
+	if got := last(f.viewer, shopTarget.ID); got != nil {
+		t.Errorf("never scanned: %+v", got)
+	}
+	first := f.launchOn(shopTarget, IntensityPassive)
+	other := f.launchOn(lab, IntensityPassive)
+	second := f.launchOn(shopTarget, IntensityPassive)
+	list, err := f.targets.List(f.ctx, f.viewer, f.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[uuid.UUID]Scan{shopTarget.ID: second, lab.ID: other}
+	if len(list) != len(want) {
+		t.Fatalf("targets: %+v", list)
+	}
+	for _, tg := range list {
+		if w := want[tg.ID]; tg.LastScan == nil || tg.LastScan.ID != w.ID || int64(tg.LastScan.Number) != int64(w.Number) || !tg.LastScan.CreatedAt.Equal(w.CreatedAt) {
+			t.Errorf("last scan of %s: %+v", tg.Name, tg.LastScan)
+		}
+	}
+
+	of := func(p auth.Principal, project uuid.UUID, id uuid.UUID) []uuid.UUID {
+		t.Helper()
+		l := f.scans(p, &project, Filter{TargetID: &id})
+		if int(l.Total) != len(l.Scans) {
+			t.Errorf("total %d of %d", l.Total, len(l.Scans))
+		}
+		ids := []uuid.UUID{}
+		for _, s := range l.Scans {
+			ids = append(ids, s.ID)
+		}
+		return ids
+	}
+	for name, p := range map[string]auth.Principal{"viewer": f.viewer, "analyst": f.analyst, "manager": f.manager, "admin": f.admin} {
+		if got := of(p, f.project, shopTarget.ID); !slices.Equal(got, []uuid.UUID{second.ID, first.ID}) {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	// The target of another project gives nothing of it.
+	if got := of(f.outsider, f.other, shopTarget.ID); len(got) != 0 {
+		t.Errorf("from another project: %v", got)
+	}
+	if _, err := f.svc.List(f.ctx, f.outsider, f.project, Filter{TargetID: &shopTarget.ID}); err == nil {
+		t.Error("an outsider listed the scans")
 	}
 }
 
@@ -706,10 +767,15 @@ func TestShutdownRequeuesTargetJobs(t *testing.T) {
 	root := f.ctx
 	f.ctx, stop = context.WithCancel(root)
 	done := f.running(f.claim())
+	for deadline := time.Now().Add(5 * time.Second); f.jobRow(s.ID, "zap").Phase == nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no progress")
+		}
+	}
 	stop()
 	wait(t, "stop", done)
 	f.ctx = root
-	if j := f.jobRow(s.ID, "zap"); j.Status != "queued" || !j.RunAfter.Equal(f.clock) || len(f.access.closed) != 1 {
+	if j := f.jobRow(s.ID, "zap"); j.Status != "queued" || j.Phase != nil || j.Urls != nil || j.RequestsSent != nil || !j.RunAfter.Equal(f.clock) || len(f.access.closed) != 1 {
 		t.Errorf("job %+v, closed %d", j, len(f.access.closed))
 	}
 }

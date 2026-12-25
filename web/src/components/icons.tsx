@@ -137,6 +137,20 @@ const paths = {
   play: <path d="M7 4l13 8-13 8z" />,
   stop: <rect x="6" y="6" width="12" height="12" rx="1.5" />,
   arrowRight: <path d="M5 12h14M13 6l6 6-6 6" />,
+  code: <path d="M8 6l-6 6 6 6M16 6l6 6-6 6" />,
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  bolt: <path d="M13 2L4 14h7l-1 8 9-12h-7z" />,
   target: (
     <>
       <circle cx="12" cy="12" r="9" />

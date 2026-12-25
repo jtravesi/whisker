@@ -5,18 +5,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSession } from "../api/client.ts";
 import type { Project } from "../features/projects/format.ts";
 import type { CodeUpload } from "../features/scans/format.ts";
+import type { Target } from "../features/targets/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
-import { project, PROJECT_ID, regularUser } from "../test/projects.ts";
+import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
 import {
   FakeXHR,
   projectCode,
   scan,
   SCAN_ID,
+  targetScan,
   TOOL_LIST,
   upload,
   UPLOAD_ID,
 } from "../test/scans.ts";
+import { authorisation, host, privateHost, target, TARGET_ID } from "../test/targets.ts";
+
+stubDialogs();
 
 beforeEach(() => {
   FakeXHR.install();
@@ -32,7 +37,8 @@ const base = `/api/v1/projects/${PROJECT_ID}`;
 
 function setup(
   p: Project,
-  { stored = upload(), me = regularUser, extra = {} } = {} as {
+  { stored = upload(), me = regularUser, extra = {}, search = "" } = {} as {
+    search?: string;
     stored?: CodeUpload;
     me?: typeof adminUser;
     extra?: Parameters<typeof fakeApi>[0];
@@ -50,7 +56,7 @@ function setup(
     [`GET ${base}/scans/${SCAN_ID}`]: () => ({ status: 200, body: scan({ status: "queued" }) }),
     ...extra,
   });
-  const app = renderApp(`/projects/${p.name}/scans/new`);
+  const app = renderApp(`/projects/${p.name}/scans/new${search}`);
   return { api, ...app, user: userEvent.setup() };
 }
 
@@ -311,5 +317,230 @@ describe("ScanNewPage", () => {
       within(notice.closest("[role=alert]") as HTMLElement).getByText(/archived/),
     ).toBeTruthy();
     expect(screen.queryByText("Drop a source archive here")).toBeNull();
+  });
+});
+
+describe("New black box scan", () => {
+  const authorised = { authorisation_state: "authorised", authorisation: authorisation() } as const;
+  const analyst = project({ my_role: "analyst" });
+  function open(p: Project, targets: Target[], search = "", extra = {}) {
+    const view = setup(p, {
+      search,
+      extra: {
+        [`GET ${base}/targets`]: () => ({ status: 200, body: { targets } }),
+        [`POST ${base}/scans`]: () => ({
+          status: 201,
+          body: targetScan({ status: "queued", jobs: [] }),
+        }),
+        ...extra,
+      },
+    });
+    return {
+      ...view,
+      launches: () =>
+        view.api.calls.filter((c) => c.method === "POST" && c.path === `${base}/scans`),
+    };
+  }
+  const radio = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
+  const select = () => screen.getByRole("combobox", { name: "Target" });
+  const box = () => screen.getByRole("checkbox") as HTMLInputElement;
+
+  it("launches a passive scan of the only target, by default", async () => {
+    const { user, router, launches } = open(analyst, [target(authorised)]);
+    expect(await screen.findByText("Drop a source archive here")).toBeTruthy();
+    expect(radio("SAST only").checked).toBe(true);
+    await user.click(radio("Black box"));
+    expect(await screen.findByText("Black box · Passive · staging.example.com")).toBeTruthy();
+    expect(screen.queryByText("Drop a source archive here")).toBeNull();
+    expect(radio("Passive").checked).toBe(true);
+    expect(screen.getByText(/^Crawl and passive scan · set by the intensity/)).toBeTruthy();
+    expect(screen.getByText("Scope:").parentElement?.textContent).toBe(
+      "Scope: staging.example.com:443, api.staging.example.com:443 · every path",
+    );
+    expect(screen.getByText("Off limits:").parentElement?.textContent).toBe("Off limits: /logout");
+    expect(
+      screen.getByText(
+        "Authorised by jdoe on 03 Dec 2026 · scope: 1 host · 1 excluded path · reference Contract ACME-2027-014.",
+      ),
+    ).toBeTruthy();
+    await user.click(launchButton());
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/projects/acme-webshop/scans/${SCAN_ID}`),
+    );
+    expect(launches().map((c) => c.body)).toEqual([
+      {
+        mode: "black_box",
+        target_id: TARGET_ID,
+        target_version: 1,
+        intensity: "passive",
+        tools: ["zap"],
+      },
+    ]);
+  });
+
+  it("asks to confirm a full scan, again after any change", async () => {
+    const other = target({ ...authorised, id: "b2", name: "partner-api" });
+    const { user, launches } = open(analyst, [target(authorised), other], `?target=${TARGET_ID}`);
+    await screen.findByText("Black box · Passive · staging.example.com");
+    expect(launchButton().disabled).toBe(false);
+    await user.click(radio("Full"));
+    expect(screen.getByRole("alert").textContent).toContain("Full sends real attacks.");
+    const waiting = "Black box · Full · staging.example.com · check the box above to launch";
+    expect(screen.getByText(waiting)).toBeTruthy();
+    expect(launchButton().disabled).toBe(true);
+    await user.click(box());
+    expect(launchButton().disabled).toBe(false);
+
+    await user.selectOptions(select(), "b2");
+    expect(box().checked).toBe(false);
+    await user.selectOptions(select(), TARGET_ID);
+    expect(box().checked).toBe(false);
+    await user.click(box());
+    await user.click(radio("Passive"));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await user.click(radio("Full"));
+    expect(box().checked).toBe(false);
+    expect(launchButton().disabled).toBe(true);
+    await user.click(box());
+    await user.click(launchButton());
+    await waitFor(() => expect(launches()).toHaveLength(1));
+    expect(launches()[0]?.body).toMatchObject({ intensity: "full", accept_data_changes: true });
+  });
+
+  it.each([
+    ["a Manager", project(), "Add one in Targets.", true],
+    ["an Analyst", analyst, "A Manager of this project adds them in Targets.", false],
+  ])("without targets, says who adds them: %s", async (_, p, text, link) => {
+    const { user } = open(p, []);
+    await user.click(await screen.findByRole("radio", { name: "Black box" }));
+    const title = await screen.findByText("No targets yet");
+    expect(title.parentElement?.textContent).toContain(text);
+    expect(screen.queryByRole("link", { name: "Targets" }) !== null).toBe(link);
+    expect(screen.getByText("Black box · Passive · no target")).toBeTruthy();
+    expect(launchButton().disabled).toBe(true);
+  });
+
+  const portal = "portal.internal.example.com:8080";
+  it.each<[string, Partial<Target>, RegExp, RegExp]>([
+    [
+      "no authorisation",
+      {},
+      /^Authorisation not recorded. Record that testing this scope is authorised/,
+      /^Authorisation not recorded. A Manager of this project must record it before/,
+    ],
+    [
+      "a wider scope",
+      { ...authorised, authorisation_state: "scope_changed" },
+      /^The scope changed after the authorisation. Record it again for the current scope/,
+      /^The scope changed after the authorisation. A Manager of this project must record it again/,
+    ],
+    [
+      "an address that waits",
+      { ...authorised, hosts: [privateHost("pending")] },
+      new RegExp(`^Waiting for an admin. ${portal} resolves to a private address`),
+      new RegExp(`^Waiting for an admin. ${portal} resolves to a private address`),
+    ],
+    [
+      "a refused address",
+      { ...authorised, hosts: [privateHost("refused", "Production")] },
+      /An admin refused the private address of .* Reason: “Production”/,
+      /An admin refused the private address of/,
+    ],
+    [
+      "a revoked address",
+      { ...authorised, hosts: [privateHost("revoked")] },
+      /An admin revoked the approval of/,
+      /An admin revoked the approval of/,
+    ],
+    [
+      "hosts that were never checked",
+      { ...authorised, hosts: [host("a.example", 443, { status: "unchecked" })] },
+      /have not been checked/,
+      /have not been checked/,
+    ],
+  ])("does not launch with %s, and says who can fix it", async (_, overrides, manager, other) => {
+    for (const [p, text] of [
+      [project(), manager],
+      [analyst, other],
+    ] as const) {
+      const view = open(p, [target(overrides)], `?target=${TARGET_ID}`);
+      await screen.findByRole("combobox", { name: "Target" });
+      const notices = [...screen.queryAllByRole("status"), ...screen.queryAllByRole("alert")].map(
+        (n) => n.textContent,
+      );
+      expect(notices.some((n) => text.test(n))).toBe(true);
+      expect(launchButton().disabled).toBe(true);
+      if (p === analyst) {
+        expect(screen.queryByRole("button", { name: /Record authorisation|Ask again/ })).toBeNull();
+      }
+      view.unmount();
+    }
+  });
+
+  it("records the authorisation and then launches", async () => {
+    let now = target();
+    const { user } = open(project(), [], `?target=${TARGET_ID}`, {
+      [`GET ${base}/targets`]: () => ({ status: 200, body: { targets: [now] } }),
+      [`POST ${base}/targets/${TARGET_ID}/authorisations`]: () => {
+        now = target(authorised);
+        return { status: 201, body: authorisation() };
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Record authorisation" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(dialog.getByRole("checkbox"));
+    await user.click(dialog.getByRole("button", { name: "Record authorisation" }));
+    expect(await screen.findByText(/^Authorised by jdoe/)).toBeTruthy();
+    expect(launchButton().disabled).toBe(false);
+  });
+
+  it("keeps the target it shows when the list changes", async () => {
+    let list = [target(authorised)];
+    const { user } = open(analyst, [], "", {
+      [`GET ${base}/targets`]: () => ({ status: 200, body: { targets: list } }),
+      [`POST ${base}/scans`]: () => ({ status: 409, body: { error: "target_changed" } }),
+    });
+    await user.click(await screen.findByRole("radio", { name: "Black box" }));
+    await user.click(await screen.findByRole("radio", { name: "Full" }));
+    await user.click(box());
+    const billing = target({ ...authorised, id: "b2", name: "billing" });
+    list = [billing, target({ ...authorised, version: 2 })];
+    await user.click(launchButton());
+    expect(await screen.findByRole("option", { name: /^billing/ })).toBeTruthy();
+    expect((select() as HTMLSelectElement).value).toBe(TARGET_ID);
+    // It was edited: what was confirmed is not what it is now.
+    expect(box().checked).toBe(false);
+    list = [billing];
+    await user.click(box());
+    await user.click(launchButton());
+    expect(await screen.findByText(/no longer exists. Choose another one/)).toBeTruthy();
+    expect(launchButton().disabled).toBe(true);
+  });
+
+  it("does not choose another target when the one of the link is gone", async () => {
+    const { user } = open(analyst, [target(authorised)], "?target=gone");
+    expect(await screen.findByText(/no longer exists. Choose another one/)).toBeTruthy();
+    expect(launchButton().disabled).toBe(true);
+    await user.selectOptions(select(), TARGET_ID);
+    expect(launchButton().disabled).toBe(false);
+  });
+
+  it.each([
+    [409, "target_not_authorised", /is not authorised. A Manager must record it/],
+    [409, "target_changed", /The target changed while this page was open/],
+    [409, "address_not_approved", /without the approval of an admin/],
+    [404, "not found", /This target no longer exists/],
+    [500, "internal error", /could not be launched/],
+  ])("explains %s %s and reads the targets again", async (status, error, text) => {
+    const { user, api } = open(analyst, [target(authorised)], `?target=${TARGET_ID}`, {
+      [`POST ${base}/scans`]: () => ({ status, body: { error } }),
+    });
+    const reads = () => api.calls.filter((c) => c.path === `${base}/targets`).length;
+    await screen.findByText("Black box · Passive · staging.example.com");
+    const before = reads();
+    await user.click(launchButton());
+    expect((await screen.findByRole("alert")).textContent).toMatch(text);
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(launchButton().disabled).toBe(false);
   });
 });

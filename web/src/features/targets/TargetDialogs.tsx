@@ -463,8 +463,9 @@ export function DecisionDialog({
         `Revoke ${addressName(a)}?`,
         460,
         <p className={p.dialogText}>
-          From now on scans cannot reach {a.this_computer ? addressName(a) : "this address"}. Target{" "}
-          {target} shows “Revoked”, and a Manager can ask for it again.
+          From now on scans cannot reach {a.this_computer ? addressName(a) : "this address"}. The
+          queued and running scans of target {target} are cancelled. It shows “Revoked”, and a
+          Manager can ask for it again.
         </p>,
         { confirm: "Revoke", icon: "ban", danger: true },
         () => api.POST("/api/v1/private-addresses/{addressId}/revoke", { params }),

@@ -4,10 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client.ts";
 import type { Project } from "../features/projects/format.ts";
-import type { Target } from "../features/targets/format.ts";
+import { recordedText, type Target } from "../features/targets/format.ts";
 import { fakeApi } from "../test/fakeApi.ts";
 import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
+import { targetScan } from "../test/scans.ts";
 import { authorisation, host, jane, privateHost, target, TARGET_ID } from "../test/targets.ts";
 
 stubDialogs();
@@ -44,7 +45,11 @@ const sent = (api: ReturnType<typeof fakeApi>, method: string) =>
 
 describe("TargetsPage", () => {
   const list = [
-    target({ authorisation_state: "authorised", authorisation: authorisation() }),
+    target({
+      authorisation_state: "authorised",
+      authorisation: authorisation(),
+      last_scan: { id: "5c", number: 24, created_at: "2026-12-04T08:12:00Z" },
+    }),
     target({ id: "b2", name: "partner-api", authorisation_state: "scope_changed" }),
     target({ id: "b3", name: "portal", hosts: [privateHost("pending")], excluded_paths: [] }),
     target({ id: "b4", name: "lab", hosts: [privateHost("approved")], allowed_paths: ["/a"] }),
@@ -65,6 +70,7 @@ describe("TargetsPage", () => {
     expect(await row("lab")).toContain("Private address · approved");
     expect(await row("old")).toContain("Private address · refused");
     expect(await row("older")).toContain("Private address · revoked");
+    expect(await row("older")).toContain("Never scanned");
     expect(screen.getByRole("button", { name: "Add target" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "New scan" })).toBeNull();
   });
@@ -114,7 +120,9 @@ describe("TargetsPage", () => {
     await user.click(dialog.getByRole("checkbox"));
     await user.type(dialog.getByLabelText("Reference · optional"), " Ticket 7 ");
     await user.click(record);
-    expect(await screen.findByText("Authorisation recorded for staging-shop.")).toBeTruthy();
+    expect(
+      await screen.findByText("Authorisation recorded for staging-shop. Scans can launch."),
+    ).toBeTruthy();
     expect(sent(api, "POST")).toEqual([
       { path: `${one}/authorisations`, body: { version: 1, reference: "Ticket 7" } },
     ]);
@@ -266,5 +274,47 @@ describe("TargetPage", () => {
       [`GET ${one}`]: () => ({ status: 404, body: { error: "not found" } }),
     });
     expect(await screen.findByText("This target does not exist.")).toBeTruthy();
+  });
+});
+
+describe("the scans of a target", () => {
+  const scans = `/api/v1/projects/${PROJECT_ID}/scans`;
+
+  it("shows the last one in the list", async () => {
+    const last_scan = { id: "5c1c", number: 24, created_at: "2026-12-04T08:12:00Z" };
+    setup("", project({ my_role: "viewer" }), [target({ last_scan })]);
+    const link = await screen.findByRole("link", { name: "#24" });
+    expect(link.getAttribute("href")).toBe("/projects/acme-webshop/scans/5c1c");
+    expect(link.closest("td")?.textContent).toMatch(/^#24 · 04 Dec 2026, /);
+  });
+
+  it("lists the newest ones in the page of the target, for a Viewer too", async () => {
+    const { api } = setup(`/${TARGET_ID}`, project({ my_role: "viewer" }), [target()], {
+      [`GET ${scans}`]: () => ({
+        status: 200,
+        body: { scans: [targetScan({ intensity: "full" })], total: 1, launchers: [] },
+      }),
+    });
+    const row = (await screen.findByRole("link", { name: "#13" })).closest("tr");
+    expect(row?.textContent).toMatch(/^#13FullDone19 Dec 2026, /);
+    const call = api.calls.find((c) => c.path === scans);
+    expect(call?.search).toBe(`?target_id=${TARGET_ID}&limit=5`);
+  });
+
+  it("opens New scan with the target, for Managers", async () => {
+    const { user, router } = setup("", project(), [target()]);
+    await user.click(await screen.findByRole("button", { name: "More actions for staging-shop" }));
+    await user.click(screen.getByRole("menuitem", { name: "New scan with this target" }));
+    expect(router.state.location.pathname).toBe("/projects/acme-webshop/scans/new");
+    expect(router.state.location.search).toBe(`?target=${TARGET_ID}`);
+  });
+
+  it("says that scans can launch only when nothing else stops them", () => {
+    expect(recordedText("a", [host("a.example")])).toBe(
+      "Authorisation recorded for a. Scans can launch.",
+    );
+    expect(recordedText("a", [privateHost("approved")])).toContain("Scans can launch");
+    for (const h of [privateHost("pending"), host("a.example", 443, { status: "unchecked" })])
+      expect(recordedText("a", [host("b.example"), h])).toBe("Authorisation recorded for a.");
   });
 });

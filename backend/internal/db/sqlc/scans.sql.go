@@ -94,9 +94,9 @@ func (q *Queries) CountBlockedRequests(ctx context.Context, scanID uuid.UUID) ([
 const countScans = `-- name: CountScans :one
 WITH visible AS (
     SELECT p.id, p.name FROM projects p
-    WHERE ($4::bool OR EXISTS (
-          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $5))
-      AND (p.id = $6::uuid OR ($6::uuid IS NULL AND p.archived_at IS NULL))
+    WHERE ($5::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $6))
+      AND (p.id = $7::uuid OR ($7::uuid IS NULL AND p.archived_at IS NULL))
 )
 SELECT count(*) AS total, count(DISTINCT s.project_id) AS projects
 FROM visible p
@@ -104,12 +104,14 @@ JOIN scans s ON s.project_id = p.id
 WHERE ($1::text[] IS NULL OR s.status = ANY($1::text[]))
   AND ($2::text[] IS NULL OR s.mode = ANY($2::text[]))
   AND ($3::uuid IS NULL OR s.launched_by = $3::uuid)
+  AND ($4::uuid IS NULL OR s.target_id = $4::uuid)
 `
 
 type CountScansParams struct {
 	Statuses   []string
 	Modes      []string
 	LaunchedBy *uuid.UUID
+	TargetID   *uuid.UUID
 	IsAdmin    bool
 	UserID     uuid.UUID
 	ProjectID  *uuid.UUID
@@ -125,6 +127,7 @@ func (q *Queries) CountScans(ctx context.Context, arg CountScansParams) (CountSc
 		arg.Statuses,
 		arg.Modes,
 		arg.LaunchedBy,
+		arg.TargetID,
 		arg.IsAdmin,
 		arg.UserID,
 		arg.ProjectID,
@@ -702,9 +705,9 @@ func (q *Queries) ListScanLaunchers(ctx context.Context, arg ListScanLaunchersPa
 const listScans = `-- name: ListScans :many
 WITH visible AS (
     SELECT p.id, p.name FROM projects p
-    WHERE ($7::bool OR EXISTS (
-          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $8))
-      AND (p.id = $4::uuid OR ($4::uuid IS NULL AND p.archived_at IS NULL))
+    WHERE ($8::bool OR EXISTS (
+          SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $9))
+      AND (p.id = $5::uuid OR ($5::uuid IS NULL AND p.archived_at IS NULL))
 )
 SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, s.target_id, s.target, s.intensity, p.name AS project_name, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
     c.file_name AS upload_file_name, c.files_deleted_at AS upload_files_deleted_at
@@ -716,14 +719,16 @@ LEFT JOIN code_uploads c ON c.id = s.upload_id
 WHERE ($1::text[] IS NULL OR s.status = ANY($1::text[]))
   AND ($2::text[] IS NULL OR s.mode = ANY($2::text[]))
   AND ($3::uuid IS NULL OR s.launched_by = $3::uuid)
-ORDER BY CASE WHEN $4::uuid IS NOT NULL THEN s.number END DESC, s.created_at DESC, s.number DESC, s.id
-LIMIT $6::int OFFSET $5::int
+  AND ($4::uuid IS NULL OR s.target_id = $4::uuid)
+ORDER BY CASE WHEN $5::uuid IS NOT NULL THEN s.number END DESC, s.created_at DESC, s.number DESC, s.id
+LIMIT $7::int OFFSET $6::int
 `
 
 type ListScansParams struct {
 	Statuses   []string
 	Modes      []string
 	LaunchedBy *uuid.UUID
+	TargetID   *uuid.UUID
 	ProjectID  *uuid.UUID
 	Off        int32
 	Lim        int32
@@ -749,6 +754,7 @@ func (q *Queries) ListScans(ctx context.Context, arg ListScansParams) ([]ListSca
 		arg.Statuses,
 		arg.Modes,
 		arg.LaunchedBy,
+		arg.TargetID,
 		arg.ProjectID,
 		arg.Off,
 		arg.Lim,
@@ -866,7 +872,8 @@ func (q *Queries) NextScanNumber(ctx context.Context, projectID uuid.UUID) (int3
 }
 
 const requeueScanJob = `-- name: RequeueScanJob :execrows
-UPDATE scan_jobs SET status = 'queued', started_at = NULL, run_after = $1::timestamptz
+UPDATE scan_jobs SET status = 'queued', started_at = NULL, run_after = $1::timestamptz,
+    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL
 WHERE id = $2 AND status = 'running' AND started_at = $3::timestamptz
 `
 
@@ -876,7 +883,8 @@ type RequeueScanJobParams struct {
 	StartedAt time.Time
 }
 
-// Puts a claimed job back in the queue (Docker outage, shutdown).
+// Puts a claimed job back in the queue (Docker outage, shutdown). It starts
+// again, so what it had done so far no longer counts.
 func (q *Queries) RequeueScanJob(ctx context.Context, arg RequeueScanJobParams) (int64, error) {
 	result, err := q.db.Exec(ctx, requeueScanJob, arg.After, arg.ID, arg.StartedAt)
 	if err != nil {

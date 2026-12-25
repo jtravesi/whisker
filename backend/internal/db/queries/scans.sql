@@ -61,6 +61,7 @@ LEFT JOIN code_uploads c ON c.id = s.upload_id
 WHERE (sqlc.narg(statuses)::text[] IS NULL OR s.status = ANY(sqlc.narg(statuses)::text[]))
   AND (sqlc.narg(modes)::text[] IS NULL OR s.mode = ANY(sqlc.narg(modes)::text[]))
   AND (sqlc.narg(launched_by)::uuid IS NULL OR s.launched_by = sqlc.narg(launched_by)::uuid)
+  AND (sqlc.narg(target_id)::uuid IS NULL OR s.target_id = sqlc.narg(target_id)::uuid)
 ORDER BY CASE WHEN sqlc.narg(project_id)::uuid IS NOT NULL THEN s.number END DESC, s.created_at DESC, s.number DESC, s.id
 LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(off)::int;
 
@@ -76,7 +77,8 @@ FROM visible p
 JOIN scans s ON s.project_id = p.id
 WHERE (sqlc.narg(statuses)::text[] IS NULL OR s.status = ANY(sqlc.narg(statuses)::text[]))
   AND (sqlc.narg(modes)::text[] IS NULL OR s.mode = ANY(sqlc.narg(modes)::text[]))
-  AND (sqlc.narg(launched_by)::uuid IS NULL OR s.launched_by = sqlc.narg(launched_by)::uuid);
+  AND (sqlc.narg(launched_by)::uuid IS NULL OR s.launched_by = sqlc.narg(launched_by)::uuid)
+  AND (sqlc.narg(target_id)::uuid IS NULL OR s.target_id = sqlc.narg(target_id)::uuid);
 
 -- Who launched the scans of those projects, without the other filters.
 -- name: ListScanLaunchers :many
@@ -236,9 +238,11 @@ UPDATE scan_jobs SET status = @status, fail_reason = sqlc.narg(fail_reason), fin
     started_at = NULL, finished_at = sqlc.arg(now)::timestamptz
 WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
 
--- Puts a claimed job back in the queue (Docker outage, shutdown).
+-- Puts a claimed job back in the queue (Docker outage, shutdown). It starts
+-- again, so what it had done so far no longer counts.
 -- name: RequeueScanJob :execrows
-UPDATE scan_jobs SET status = 'queued', started_at = NULL, run_after = sqlc.arg(after)::timestamptz
+UPDATE scan_jobs SET status = 'queued', started_at = NULL, run_after = sqlc.arg(after)::timestamptz,
+    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL
 WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
 
 -- Ends a running scan once none of its jobs is queued or running: failed
