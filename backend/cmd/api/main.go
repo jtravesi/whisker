@@ -152,7 +152,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	// The tools the worker runs (cmd/worker registers the same ones).
 	scanSvc := scans.NewService(pool, scans.Config{
 		Available: []string{opengrep.Name, trivy.SCA, trivy.Secrets}, NeedDatabase: []string{trivy.SCA},
-		OnTargets: []string{zap.Name}, Box: box,
+		OnTargets: []string{zap.Name}, TargetTimeLimit: cfg.ZapTimeout, Box: box,
 	})
 	findingSvc := findings.NewService(pool)
 	self, err := os.Executable()

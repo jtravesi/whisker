@@ -147,6 +147,10 @@ func TestLaunchGrayBoxRefusals(t *testing.T) {
 		"a tool for code":       {func(l *Launch) { l.Tools = []string{"opengrep"} }, ErrToolUnavailable},
 		"full, not confirmed":   {func(l *Launch) { l.Intensity = IntensityFull }, ErrNotConfirmed},
 		"another version":       {func(l *Launch) { l.TargetVersion = new(f.tg.Version + 1) }, targets.ErrChanged},
+		"another test user now": {func(l *Launch) { l.TestUserVersion = new(f.user.Version + 1) }, testusers.ErrChanged},
+		"version of nobody": {func(l *Launch) {
+			l.Mode, l.TestUserID, l.TestUserVersion = ModeBlackBox, nil, &f.user.Version
+		}, ErrInvalid},
 		"unknown target":        {func(l *Launch) { l.TargetID = new(uuid.New()) }, targets.ErrNotFound},
 		"unknown test user":     {func(l *Launch) { l.TestUserID = new(uuid.New()) }, testusers.ErrNotFound},
 		"one of another target": {func(l *Launch) { l.TestUserID = &stranger }, testusers.ErrNotFound},
@@ -238,7 +242,7 @@ func TestLifeOfAGrayBoxScan(t *testing.T) {
 		wantErr(t, step+": delete", f.users.Delete(f.ctx, f.manager, f.project, f.tg.ID, f.user.ID, testMeta), want)
 		all, err := f.users.List(f.ctx, f.viewer, f.project, f.tg.ID)
 		f.ok(err)
-		if len(all) > 0 && all[0].InUse != (want != nil) {
+		if len(all) > 0 && (all[0].UsedBy != nil) != (want != nil) {
 			t.Errorf("%s: %+v", step, all[0])
 		}
 	}
@@ -426,8 +430,8 @@ func TestCancelledScanIsStillStopping(t *testing.T) {
 	check := func(step string, want bool) {
 		t.Helper()
 		u, err := testusers.Load(f.ctx, sqlc.New(f.pool), f.key, f.tg.ID, f.user.ID, f.clock)
-		if err != nil || u.InUse != want {
-			t.Errorf("%s: in use %v, %v", step, u.InUse, err)
+		if err != nil || (u.UsedBy != nil) != want {
+			t.Errorf("%s: used by %+v, %v", step, u.UsedBy, err)
 		}
 	}
 	cancel := func(s Scan) {
@@ -442,6 +446,9 @@ func TestCancelledScanIsStillStopping(t *testing.T) {
 	job := f.claim()
 	cancel(s)
 	check("stopping", true)
+	if u, err := testusers.Load(f.ctx, sqlc.New(f.pool), f.key, f.tg.ID, f.user.ID, f.clock); err != nil || *u.UsedBy != (testusers.UsedBy{ID: s.ID, Number: s.Number, Status: "cancelled"}) {
+		t.Errorf("used by %+v, %v", u.UsedBy, err)
+	}
 	now := f.clock
 	black := f.launchOn(f.tg, IntensityPassive)
 	f.clock = now // launching moves it an hour

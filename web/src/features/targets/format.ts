@@ -52,8 +52,12 @@ export function hostsReady(hosts: HostState[]): boolean {
   );
 }
 
-/** Whether a target is still as a scan of it found it. */
-export function sameTarget(now: Target, then: components["schemas"]["ScanTarget"]): boolean {
+/** Whether a target is still as a scan of it found it. Only some use the sign-in hosts. */
+export function sameTarget(
+  now: Target,
+  then: components["schemas"]["ScanTarget"],
+  signsIn: boolean,
+): boolean {
   const key = (t: Pick<Target, SharedField>, s: Scope) =>
     JSON.stringify([
       t.name,
@@ -61,6 +65,7 @@ export function sameTarget(now: Target, then: components["schemas"]["ScanTarget"
       t.max_requests_per_second,
       t.accept_invalid_certificates,
       s.hosts.map(hostText).sort(),
+      signsIn ? s.sign_in_hosts.map(hostText).sort() : [],
       [...s.allowed_paths].sort(),
       [...s.excluded_paths].sort(),
     ]);

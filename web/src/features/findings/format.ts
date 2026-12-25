@@ -121,6 +121,22 @@ export function toolLine(f: Pick<Vulnerability, "category" | "tool">): string {
   return `${CATEGORY_LABELS[f.category]} · ${TOOLS[f.tool].name}`;
 }
 
+export type FoundAs = components["schemas"]["FoundAs"];
+
+const NOBODY = "Without signing in";
+
+/** Who a scan was: "Without signing in", or the name of a test user. */
+export const foundAsLabel = (x: FoundAs): string =>
+  x.signed_in ? (x.test_user ?? "Test user") : NOBODY;
+
+/** The same as the API's filter takes it. */
+export const foundAsValue = (x: FoundAs): string =>
+  x.signed_in ? `user:${x.test_user ?? ""}` : "nobody";
+
+/** The label of a value of the filter. */
+export const foundAsText = (value: string): string =>
+  value === "nobody" ? NOBODY : value.slice("user:".length);
+
 export function cweLabel(id: number): string {
   return `CWE-${id}`;
 }

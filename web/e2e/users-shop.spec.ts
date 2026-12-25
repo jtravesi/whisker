@@ -1,13 +1,23 @@
 import { expect, test } from "@playwright/test";
 
-import { blackBox, newPage, openAsAdmin, sender, shot, watchCsp } from "./helpers.ts";
+import {
+  blackBox,
+  grayBox,
+  newPage,
+  openAsAdmin,
+  sender,
+  shot,
+  shots,
+  watchCsp,
+} from "./helpers.ts";
 
-// How the scan of users-black-box.spec.ts ended. It deletes its project, so
+// How the scans of users-black-box.spec.ts and users-login-test.spec.ts ended.
+// It deletes its project, so
 // that users-targets.spec.ts finds no private address.
 watchCsp();
 
 test("the scan of a target finds its flaws and stays in its scope", async ({ browser }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   const page = await newPage(browser);
   await openAsAdmin(page);
   const send = await sender(page);
@@ -41,7 +51,7 @@ test("the scan of a target finds its flaws and stays in its scope", async ({ bro
   expect(scan.jobs[0]?.requests.blocked).toBeGreaterThanOrEqual(blocked.total);
 
   await page.goto("/projects/shop/targets");
-  await expect(page.getByRole("link", { name: "#1" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "#2" })).toBeVisible();
   await page.getByRole("link", { name: "shop", exact: true }).last().click();
   await expect(page.getByRole("row").filter({ hasText: "#1" })).toContainText("Passive");
   await shot(page, "target-scans");
@@ -73,8 +83,41 @@ test("the scan of a target finds its flaws and stays in its scope", async ({ bro
   await expect(modes.getByRole("link", { name: /^Black box/ })).toBeVisible();
   await expect(modes.getByRole("link", { name: /^SAST only/ })).toHaveCount(0);
   await modes.getByRole("link", { name: /^Black box/ }).click();
-  await expect(page).toHaveURL(/category=dast/);
+  await expect(page).toHaveURL(/mode=black_box/);
   await expect(page.getByText("Missing Content-Security-Policy header")).toBeVisible();
+
+  // The same signed in: what only the test user can reach is found as them.
+  await page.goto(`/projects/shop/scans/${grayBox.scan}`);
+  const zap = page.getByRole("region", { name: "ZAP" });
+  await expect(zap).toContainText("Signed in until the end", { timeout: 200_000 });
+  await expect(page.getByText("✓ Signing in")).toBeVisible();
+  await shots(page, "scan-gray-box");
+  interface Found {
+    vulnerabilities: { id: string; title: string; found_as: { test_user?: string }[] }[];
+  }
+  const found = await send<Found>("GET", `${base}/vulnerabilities?found_as=user:Customer`, 200);
+  const only = found.vulnerabilities.find(
+    (v) => v.found_as.length === 1 && v.found_as[0]?.test_user === "Customer",
+  );
+  expect(only?.title, JSON.stringify(found.vulnerabilities)).toBe(
+    "Private IP address in a response",
+  );
+  await page.goto("/projects/shop/findings");
+  await expect(page.getByRole("columnheader", { name: "Found as" })).toBeVisible();
+  await shots(page, "findings-found-as");
+  await page.getByRole("button", { name: /^Found as/ }).click();
+  await page.getByRole("checkbox", { name: "Customer" }).check();
+  await expect(page).toHaveURL(/found_as=user%3ACustomer/);
+  await page.goto(`/projects/shop/findings/${only?.id ?? ""}`);
+  await expect(page.getByLabel("Evidence request")).toContainText("Cookie: session=[hidden]");
+  await expect(page.getByText(/^whisker replaced the test user’s credentials/)).toBeVisible();
+  await shots(page, "finding-gray-box");
+  await page.goto("/projects/shop/scans");
+  await expect(page.getByRole("row").filter({ hasText: "#2" })).toContainText("as Customer");
+  await shot(page, "scans-gray-box");
+  await page.goto("/projects/shop/overview");
+  await expect(modes.getByText(/^A vulnerability found in two modes/)).toBeVisible();
+  await shot(page, "overview-gray-box");
 
   await send("POST", `${base}/archive`, 200);
   await send("DELETE", `${base}?confirm_name=shop`, 204);

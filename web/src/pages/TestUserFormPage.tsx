@@ -8,7 +8,7 @@ import { fixOf, whyNotReady } from "../features/logintests/format.ts";
 import { loginTestPage } from "../features/logintests/location.ts";
 import { canManage, errorCode, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
-import { Choice } from "../features/scans/BlackBoxForm.tsx";
+import { Choice } from "../features/scans/TargetForm.tsx";
 import { listNames } from "../features/scans/format.ts";
 import { useTarget } from "../features/targets/api.ts";
 import { ErrorLine, Section } from "../features/targets/formParts.tsx";

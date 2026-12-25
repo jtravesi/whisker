@@ -113,6 +113,19 @@ export function tokenExpiry(value: string): string | undefined {
   }
 }
 
+/** "expires today at 11:30, in 50 min", "expired on 3 Mar 2027 at 09:00". */
+export function endText(expiresAt: string, now = Date.now()): string {
+  const at = new Date(expiresAt);
+  const day =
+    at.toDateString() === new Date(now).toDateString() ? "today" : `on ${formatDate(expiresAt)}`;
+  if (at.getTime() <= now) return `expired ${day} at ${hhmm(at)}`;
+  return `expires ${day} at ${hhmm(at)}, in ${formatDuration(new Date(now).toISOString(), expiresAt)}`;
+}
+
+/** Whether it ends before a scan of that many seconds does. */
+export const endsBefore = (at: string | undefined, seconds: number, now = Date.now()): boolean =>
+  at !== undefined && Date.parse(at) < now + seconds * 1000;
+
 /** What to say about when a pasted token ends (design: TestUserForm). */
 export function expiryText(
   expiresAt: string | undefined,
@@ -146,6 +159,7 @@ const ERRORS: Record<string, string> = {
   forbidden: "Your role in this project does not allow this change.",
   "not found": "This test user or its target no longer exists.",
   test_user_limit: "This target already has two test users. Delete one to add another.",
+  test_user_in_use: "A scan is using this test user. Try again when it ends.",
   busy: "whisker is opening another certificate. Try again in a moment.",
 };
 

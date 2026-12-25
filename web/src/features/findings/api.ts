@@ -26,6 +26,7 @@ function filterQuery(f: Filters) {
     ...(f.status && { status: f.status.length ? [...f.status] : keysOf(STATUS_LABELS) }),
     ...(f.category.length && { category: [...f.category] }),
     ...(f.tool.length && { tool: [...f.tool] }),
+    ...(f.mode.length && { mode: [...f.mode] }),
     ...(f.cwe.length && { cwe: [...f.cwe] }),
     ...(f.owasp.length && { owasp: [...f.owasp] }),
     ...(f.cvss && { cvss: f.cvss }),
@@ -51,7 +52,10 @@ export function useVulnerabilities(
       const { data, response } = await api.GET("/api/v1/projects/{projectId}/vulnerabilities", {
         params: {
           path: { projectId },
-          query: filterQuery(filters),
+          query: {
+            ...filterQuery(filters),
+            ...(filters.foundAs.length && { found_as: [...filters.foundAs] }),
+          },
         },
       });
       if (!data) throw new Error(`GET vulnerabilities failed: ${response.status}`);

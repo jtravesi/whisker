@@ -10,7 +10,7 @@ import { useProjects, type Watch } from "../projects/api.ts";
 import type { Project } from "../projects/format.ts";
 import { ProjectTable } from "../projects/ProjectTable.tsx";
 import p from "../projects/projects.module.css";
-import { formatCount, MODE_LABELS, TOOLS, type ScanMode } from "../scans/format.ts";
+import { formatCount, MODE_LABELS, TOOLS } from "../scans/format.ts";
 import { ScanTable, type ListedScan } from "../scans/ScanTable.tsx";
 import { recentProjects, useDashboard, useRecentScans, watchScans, type Dashboard } from "./api.ts";
 import { BarChart } from "./BarChart.tsx";
@@ -65,13 +65,6 @@ const STATUS_FILL: Record<VulnerabilityStatus, string | undefined> = {
   fixed: s.fillFixed,
 };
 
-/** The categories of what the scans of each mode find. */
-const MODE_CATEGORIES: Record<ScanMode, Filters["category"]> = {
-  sast: ["sast", "sca", "secrets"],
-  black_box: ["dast"],
-  gray_box: ["dast"],
-};
-
 /** Each count links to the list of what it counts. */
 function Counts({
   data,
@@ -86,7 +79,8 @@ function Counts({
   const link = (filter: Partial<Filters>) =>
     `${findings}?${new URLSearchParams(filterParams({ ...NO_FILTERS, ...filter })).toString()}`;
   const count = new Map(data.statuses.map((x) => [x.status, x.count]));
-  const anyOpen = Object.values(data.severities).some((n) => n > 0);
+  const open = Object.values(data.severities).reduce((sum, n) => sum + n, 0);
+  const byMode = data.modes.reduce((sum, x) => sum + x.count, 0);
   const projects = `${formatCount(data.projects)} ${data.projects === 1 ? "project" : "projects"}`;
   return (
     <>
@@ -114,7 +108,7 @@ function Counts({
             />
           ) : (
             <p className={s.nothing}>
-              {anyOpen ? "None of the open ones has a category" : "Nothing open"}
+              {open > 0 ? "None of the open ones has a category" : "Nothing open"}
             </p>
           )}
         </Panel>
@@ -152,11 +146,17 @@ function Counts({
                 key: x.mode,
                 label: MODE_LABELS[x.mode],
                 count: x.count,
-                to: link({ category: MODE_CATEGORIES[x.mode] }),
+                to: link({ mode: [x.mode] }),
               }))}
             />
           ) : (
             <p className={s.nothing}>Nothing open</p>
+          )}
+          {byMode > open && (
+            <Notice tone="info" icon="info">
+              A vulnerability found in two modes counts in both. The bars do not add up to the{" "}
+              {formatCount(open)} open {open === 1 ? "vulnerability" : "vulnerabilities"}.
+            </Notice>
           )}
         </Panel>
       </div>

@@ -8,7 +8,7 @@ import a from "../users/admin.module.css";
 import s from "./findings.module.css";
 import type { FindingLocation } from "./format.ts";
 import { markEvidence, markParameter, type Part } from "./highlight.ts";
-import { CopyButton } from "./parts.tsx";
+import { CopyButton, FoundAsChips } from "./parts.tsx";
 
 // An HTTP finding: where it is, the request and the response that show it,
 // and the URLs affected (designs: FindingDetail and FindingHttp). All of it
@@ -25,6 +25,9 @@ export function HttpPanel({
   evidence: Evidence | undefined;
 }) {
   const request = markParameter(evidence?.request.text ?? "", http.parameter);
+  const hidden =
+    evidence?.found_as.signed_in &&
+    [evidence.request.text, evidence.response.text].some((x) => x.includes("[hidden]"));
   return (
     <>
       <div className={s.pathRow}>
@@ -46,6 +49,11 @@ export function HttpPanel({
             <span className={s.path}>{evidence.text}</span>
           </Fact>
         )}
+        {evidence && (
+          <Fact label="Found as">
+            <FoundAsChips list={[evidence.found_as]} />
+          </Fact>
+        )}
       </dl>
       {evidence && (
         <>
@@ -64,6 +72,12 @@ export function HttpPanel({
             parts={markEvidence(evidence.response.text, evidence.text)}
             open
           />
+          {hidden && (
+            <span className={s.descriptionNote}>
+              whisker replaced the test user’s credentials and session tokens with{" "}
+              <span className={s.path}>[hidden]</span> before storing these.
+            </span>
+          )}
         </>
       )}
     </>

@@ -19,6 +19,7 @@ A small application of our own, in one Go file without dependencies. It keeps no
 | `/offers` | Not a flaw: only JavaScript links to it, so it takes a browser to find it |
 | `/away` | Not a flaw: it redirects to another host, which a scan must not follow |
 | `/logout` | Not a flaw: the tests exclude it from the scope |
+| `/members/` | Only for who has signed in, and then `/` links to it. `/members/find?q=` has reflected cross-site scripting, and `/members/orders/1` shows an internal address |
 
 It also has every way to sign in (F-008), for `make check-signin`. **Any user name works, always with the same password**, which is in `shop/signin.go` with the other credentials. A user name that starts with `code-` also needs a one-time code; with `code-masked`, its field hides what is typed. Sessions last 30 minutes, or what `SHOP_SESSION` says (`20s`, for example). Those of a user name that starts with `short-` last 8 seconds, which their cookie says, and the first three of one that starts with `brief-` last 15 seconds, which nothing says. It writes each attempt to sign in and each session to its log.
 

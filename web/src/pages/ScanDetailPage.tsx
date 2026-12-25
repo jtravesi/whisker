@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
 import { Button, cx, Notice } from "../components/ui.tsx";
-import { canAnalyse, formatDate } from "../features/projects/format.ts";
+import { loginTestPage } from "../features/logintests/location.ts";
+import { canAnalyse, formatDate, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import { useScan, useUpload } from "../features/scans/api.ts";
 import {
@@ -10,6 +11,7 @@ import {
   formatCount,
   formatDateTime,
   formatDuration,
+  formatSeconds,
   inputName,
   INTENSITY_LABELS,
   isActive,
@@ -27,8 +29,10 @@ import { JobCard, Person, StatusChip } from "../features/scans/parts.tsx";
 import { CancelScanDialog } from "../features/scans/ScanDialogs.tsx";
 import s from "../features/scans/scans.module.css";
 import { BlockedRequests, ScopeUsed, TargetLink, ZapCard } from "../features/scans/TargetScan.tsx";
+import { SignInHosts } from "../features/targets/parts.tsx";
+import { METHODS } from "../features/testusers/format.ts";
 
-/** Scan detail and progress (designs: ScanDetail, 0.1 frame and states, and ScanDetail03). */
+/** Scan detail and progress (designs: ScanDetail, 0.1 frame and states, ScanDetail03 and 04). */
 export function ScanDetailPage() {
   const { project, me } = useProjectContext();
   const { scanId = "" } = useParams();
@@ -89,14 +93,31 @@ export function ScanDetailPage() {
         <>
           <div className={s.targetColumns}>
             {data.jobs.map((job) => (
-              <ZapCard key={job.tool} job={job} intensity={data.intensity ?? "passive"} />
+              <ZapCard
+                key={job.tool}
+                job={job}
+                intensity={data.intensity ?? "passive"}
+                user={data.test_user}
+                loginTest={
+                  data.target && data.test_user && canAnalyse(project, me) && !isArchived(project)
+                    ? loginTestPage(project.name, {
+                        targetId: data.target.id,
+                        testUserId: data.test_user.id,
+                      })
+                    : null
+                }
+              />
             ))}
-            <ScopeUsed
-              projectId={project.id}
-              projectName={project.name}
-              target={data.target}
-              launchedAt={data.created_at}
-            />
+            <div className={s.targetColumn}>
+              <ScopeUsed
+                projectId={project.id}
+                projectName={project.name}
+                target={data.target}
+                launchedAt={data.created_at}
+                signsIn={data.test_user !== undefined}
+              />
+              {data.test_user && <SignInHosts hosts={data.target.scope.sign_in_hosts} />}
+            </div>
           </div>
           {data.jobs.some((job) => job.requests) && <BlockedRequests key={data.id} scan={data} />}
         </>
@@ -125,7 +146,7 @@ function Facts({ scan, projectName }: { scan: Scan; projectName: string }) {
     duration = `${formatDuration(scan.started_at, new Date().toISOString())} so far`;
   }
   return (
-    <dl className={cx(s.facts, scan.target && s.factsTarget)}>
+    <dl className={cx(s.facts, scan.target && s.factsTarget, scan.test_user && s.factsSignedIn)}>
       <div className={s.fact}>
         <dt>Mode</dt>
         <dd>{MODE_LABELS[scan.mode]}</dd>
@@ -146,6 +167,18 @@ function Facts({ scan, projectName }: { scan: Scan; projectName: string }) {
               />
             </dd>
           </div>
+          {scan.test_user && (
+            <>
+              <div className={s.fact}>
+                <dt>Test user</dt>
+                <dd className={s.anywhere}>{scan.test_user.name}</dd>
+              </div>
+              <div className={s.fact}>
+                <dt>Method</dt>
+                <dd>{METHODS[scan.test_user.method].title}</dd>
+              </div>
+            </>
+          )}
         </>
       ) : (
         <div className={s.fact}>
@@ -185,9 +218,19 @@ function ScanNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null })
     </Notice>
   );
   const status = startError(scan);
+  const session = scan.jobs.find((j) => j.session)?.session;
   return (
     <>
       <StateNotice scan={scan} upload={upload} />
+      {session?.lost_seconds !== undefined && (
+        <Notice tone="warning" icon="alert">
+          <strong>The session was lost for {formatSeconds(session.lost_seconds)}.</strong>{" "}
+          {session.state === "signed_in"
+            ? "whisker signed in again, but some pages may have been tested without a session."
+            : "Some pages may have been tested without a session."}{" "}
+          Findings from that time say so.
+        </Notice>
+      )}
       {status !== null && (
         <Notice tone="warning" icon="alert">
           <strong>The start URL answered {status}.</strong> {startErrorAdvice(status)}

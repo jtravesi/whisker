@@ -113,6 +113,7 @@ export function FindingsPage() {
         filters={filters}
         scans={options}
         cwes={findings.data?.cwes ?? []}
+        foundAs={findings.data?.found_as ?? []}
         onChange={change}
       />
       {selected && (
@@ -161,9 +162,14 @@ export function FindingsPage() {
   );
 }
 
-/** Whether a scan is an earlier one of the same: the code, or the same target. */
+/** Whether a scan is an earlier one of the same: the code, or a target as the same user. */
 function precedes(a: Scan, b: Scan): boolean {
-  return a.number < b.number && a.mode === b.mode && a.target?.id === b.target?.id;
+  return (
+    a.number < b.number &&
+    a.mode === b.mode &&
+    a.target?.id === b.target?.id &&
+    a.test_user?.id === b.test_user?.id
+  );
 }
 
 /** The project's page of vulnerabilities. newest is the newest finished scan of each mode. */
@@ -204,6 +210,7 @@ function ProjectVulnerabilities({
       filters={filters}
       scan={scan}
       loading={loading}
+      foundAs={data.found_as.length > 0}
       onChange={onChange}
     />
   );

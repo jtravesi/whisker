@@ -2,10 +2,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import { Icon } from "../../components/icons.tsx";
-import { cx, Notice, SrOnly } from "../../components/ui.tsx";
+import { Chip, cx, Notice, SrOnly } from "../../components/ui.tsx";
 import s from "./findings.module.css";
 import {
   COUNTED,
+  foundAsLabel,
+  foundAsValue,
   formatScore,
   scores,
   SEVERITY_LABELS,
@@ -13,6 +15,7 @@ import {
   STATUS_LABELS,
   type Advisory,
   type FindingLocation,
+  type FoundAs,
   type SeverityCounts as Counts,
   type ShownScore,
   type OpenFindings,
@@ -36,6 +39,21 @@ export function SeverityChip({ severity, large = false }: { severity: Severity; 
     <span className={cx(s.severity, large && s.severityLarge, SEVERITY_CLASS[severity])}>
       <span aria-hidden="true" className={s.dot} />
       {SEVERITY_LABELS[severity]}
+    </span>
+  );
+}
+
+/** Who found something: nobody signed in, or test users (design: GrayBoxExtras). */
+export function FoundAsChips({ list, column = false }: { list: FoundAs[]; column?: boolean }) {
+  return (
+    <span className={cx(s.foundAsChips, column && s.foundAsColumn)}>
+      {list.map((x) => (
+        <Chip key={foundAsValue(x)} tone="neutral" icon={x.signed_in ? "user" : "globe"}>
+          <span className={s.foundAsName} title={foundAsLabel(x)}>
+            {foundAsLabel(x)}
+          </span>
+        </Chip>
+      ))}
     </span>
   );
 }

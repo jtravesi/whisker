@@ -12,7 +12,8 @@ import { hostsReady, hostText, scopeSummary, type Target } from "../targets/form
 import { HostNotices } from "../targets/HostNotices.tsx";
 import { AuthoriseDialog } from "../targets/TargetDialogs.tsx";
 import t from "../targets/targets.module.css";
-import { useRefreshScans } from "./api.ts";
+import { useRefreshTestUsers, useTestUsers } from "../testusers/api.ts";
+import { useRefreshScans, useScanTools } from "./api.ts";
 import {
   INTENSITY_LABELS,
   MODE_SHORT,
@@ -22,8 +23,10 @@ import {
   type ScanIntensity,
 } from "./format.ts";
 import s from "./scans.module.css";
+import { canSignIn, SignInAs } from "./SignInAs.tsx";
 
-// Launching a black box scan (F-007, design: ScanNew03).
+// Launching a scan of a target: black box (F-007, design: ScanNew03) and gray
+// box (F-008, design: ScanNew04).
 
 const NOT_LAUNCHED = "The scan could not be launched. Try again.";
 
@@ -68,13 +71,18 @@ export function Choice({
   );
 }
 
-/** The target, the intensity and the launch bar of a black box scan. */
-export function BlackBoxForm({
+/**
+ * The target, the test user of a gray box scan, the intensity and the launch
+ * bar. The page keeps it when the mode changes, with what was chosen.
+ */
+export function TargetForm({
+  mode,
   projectId,
   projectName,
   manager,
   wanted,
 }: {
+  mode: "black_box" | "gray_box";
   projectId: string;
   projectName: string;
   /** Managers can record the authorisation and add targets. */
@@ -85,14 +93,24 @@ export function BlackBoxForm({
   const navigate = useNavigate();
   const targets = useTargets(projectId);
   const refreshTargets = useRefreshTargets();
+  const refreshUsers = useRefreshTestUsers();
+  const tools = useScanTools();
   const refreshScans = useRefreshScans(projectId);
   const [chosen, setChosen] = useState(wanted);
+  const [chosenUser, setChosenUser] = useState<string | null>(null);
   const [intensity, setIntensity] = useState<ScanIntensity>("passive");
-  // What the person confirmed can change: a target as it was at that moment.
+  // What the person confirmed can change: a target as it was at that moment,
+  // and as whom.
   const [confirmed, setConfirmed] = useState("");
   const [recording, setRecording] = useState<Target | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [failed, setFailed] = useState({ mode, text: "" });
+  const setError = (text: string) => setFailed({ mode, text });
+  const error = failed.mode === mode ? failed.text : "";
+
+  const gray = mode === "gray_box";
+  const target = targets.data?.find((x) => x.id === chosen);
+  const users = useTestUsers(projectId, target?.id ?? "", gray && target !== undefined);
 
   if (targets.isPending) return null;
   if (!targets.data) {
@@ -105,19 +123,29 @@ export function BlackBoxForm({
   const list = targets.data;
   // The first one, and still that one when the list changes.
   if (chosen === null && list[0]) setChosen(list[0].id);
-  const target = list.find((x) => x.id === chosen);
+  if (gray && target && chosenUser === null && users.data?.[0]) setChosenUser(users.data[0].id);
+  const user = gray ? users.data?.find((u) => u.id === chosenUser) : undefined;
   const base = `/projects/${projectName}`;
   const full = intensity === "full";
-  const toConfirm = target ? `${target.id} ${target.version}` : "";
+  const toConfirm = target
+    ? `${mode} ${target.id} ${target.version}${user ? ` ${user.id} ${user.version}` : ""}`
+    : "";
   const accepted = !full || (target !== undefined && confirmed === toConfirm);
   const ready =
     target !== undefined &&
     target.authorisation_state === "authorised" &&
-    hostsReady(target.hosts) &&
+    hostsReady(gray ? [...target.hosts, ...target.sign_in_hosts] : target.hosts) &&
+    (!gray || (user !== undefined && canSignIn(user))) &&
     accepted;
 
   function choose(id: string) {
     setChosen(id);
+    setChosenUser(null);
+    setConfirmed("");
+    setError("");
+  }
+  function chooseUser(id: string) {
+    setChosenUser(id);
     setConfirmed("");
     setError("");
   }
@@ -134,7 +162,8 @@ export function BlackBoxForm({
       const { data, error: err } = await api.POST("/api/v1/projects/{projectId}/scans", {
         params: { path: { projectId } },
         body: {
-          mode: "black_box",
+          mode,
+          ...(user && { test_user_id: user.id, test_user_version: user.version }),
           target_id: target.id,
           target_version: target.version,
           intensity,
@@ -143,6 +172,7 @@ export function BlackBoxForm({
         },
       });
       void refreshTargets();
+      if (gray) void refreshUsers();
       if (data) {
         void refreshScans();
         void navigate(`${base}/scans/${data.id}`);
@@ -150,7 +180,9 @@ export function BlackBoxForm({
       }
       const code = errorCode(err);
       setError(
-        code === "not found" ? "This target no longer exists." : scanErrorText(code, NOT_LAUNCHED),
+        code === "not found"
+          ? `This target${gray ? " or its test user" : ""} no longer exists.`
+          : scanErrorText(code, NOT_LAUNCHED),
       );
     } catch {
       setError(NOT_LAUNCHED);
@@ -160,10 +192,10 @@ export function BlackBoxForm({
   }
 
   const summary = [
-    MODE_SHORT.black_box,
+    MODE_SHORT[mode],
     INTENSITY_LABELS[intensity],
-    target ? siteName(target.start_url) : "no target",
-    ...(target && !accepted ? ["check the box above to launch"] : []),
+    target ? siteName(target.start_url) + (user ? ` as ${user.name}` : "") : "no target",
+    ...(target && !accepted && (!gray || user) ? ["check the box above to launch"] : []),
   ].join(" · ");
 
   return (
@@ -219,12 +251,40 @@ export function BlackBoxForm({
                   target={target}
                   onRecord={manager ? () => setRecording(target) : null}
                 />
-                <HostNotices projectId={projectId} target={target} editable={manager} launching />
+                <HostNotices
+                  projectId={projectId}
+                  target={target}
+                  editable={manager}
+                  launching={mode}
+                />
               </>
             )}
           </>
         )}
       </section>
+      {gray && target && (
+        <>
+          {users.isError && !users.data && (
+            <Notice tone="error" icon="alert">
+              The test users could not be loaded. Reload the page to try again.
+            </Notice>
+          )}
+          {users.data && (
+            <SignInAs
+              // A login test that is open belongs to its target.
+              key={target.id}
+              projectId={projectId}
+              projectName={projectName}
+              target={target}
+              users={users.data}
+              user={user}
+              manager={manager}
+              timeLimit={tools.data?.find((x) => x.mode === "gray_box")?.time_limit_seconds}
+              onChoose={chooseUser}
+            />
+          )}
+        </>
+      )}
       {list.length > 0 && (
         <>
           <fieldset className={s.choices}>
@@ -237,7 +297,9 @@ export function BlackBoxForm({
                 checked={!full}
                 onChoose={() => setLevel("passive")}
               >
-                Crawls the target and watches the responses. Sends no attacks.
+                {gray
+                  ? "Signs in, crawls and watches the responses. Sends no attacks."
+                  : "Crawls the target and watches the responses. Sends no attacks."}
               </Choice>
               <Choice
                 name="intensity"
@@ -246,18 +308,39 @@ export function BlackBoxForm({
                 checked={full}
                 onChoose={() => setLevel("full")}
               >
-                Adds the active scan. Sends real attacks that can change or delete data in the
-                target.
+                {gray
+                  ? "Adds the active scan, signed in. Sends real attacks as this user."
+                  : "Adds the active scan. Sends real attacks that can change or delete data in the target."}
               </Choice>
             </div>
-            {full && (
+            {full && gray && target && user && (
+              <Notice tone="error" icon="alert">
+                <strong>Full acts as {user.name}.</strong> It can change or delete whatever this
+                account can, even the account itself: its password, its orders, its data. Exclude
+                the pages that change the password or delete the account, so the scan does not lock
+                itself out.{" "}
+                {target.excluded_paths.length > 0 ? (
+                  <>
+                    Now excluded: <Codes list={target.excluded_paths} />.
+                  </>
+                ) : (
+                  "Now nothing is excluded."
+                )}{" "}
+                {manager ? (
+                  <Link to={`${base}/targets/${target.id}/edit`}>Edit excluded paths</Link>
+                ) : (
+                  "A Manager of this project can exclude them."
+                )}
+              </Notice>
+            )}
+            {full && !gray && (
               <Notice tone="error" icon="alert">
                 <strong>Full sends real attacks.</strong> ZAP will submit forms, inject payloads and
                 call every URL it finds within the scope, including actions that create, change or
                 delete data. Use a test system with data you can lose.
               </Notice>
             )}
-            {full && target && (
+            {full && target && (!gray || user) && (
               <label className={cx(t.check, s.confirm)}>
                 <input
                   type="checkbox"
@@ -265,8 +348,15 @@ export function BlackBoxForm({
                   onChange={(e) => setConfirmed(e.target.checked ? toConfirm : "")}
                 />
                 <span>
-                  I understand that this scan can change data in{" "}
-                  <span className={s.mono}>{siteName(target.start_url)}</span>.
+                  I understand that this scan can{" "}
+                  {user ? (
+                    <>
+                      change or delete data of <strong>{user.name}</strong>
+                    </>
+                  ) : (
+                    "change data"
+                  )}{" "}
+                  in <span className={s.mono}>{siteName(target.start_url)}</span>.
                 </span>
               </label>
             )}
@@ -280,7 +370,9 @@ export function BlackBoxForm({
               <span className={s.toolText}>
                 <span className={s.toolName}>ZAP</span>
                 <span className={s.toolLine}>
-                  {ZAP_STEPS[intensity]} · set by the intensity. Black box scans use ZAP only.
+                  {gray
+                    ? `Signs in${user ? ` as ${user.name}` : ""}, then ${ZAP_STEPS[intensity].toLowerCase()} · set by the intensity.`
+                    : `${ZAP_STEPS[intensity]} · set by the intensity. Black box scans use ZAP only.`}
                 </span>
               </span>
             </div>

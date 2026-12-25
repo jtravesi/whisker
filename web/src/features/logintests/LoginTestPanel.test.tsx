@@ -10,7 +10,7 @@ import { target, TARGET_ID } from "../../test/targets.ts";
 import { credential, loginTest, TEST_USER_ID, testUser } from "../../test/testusers.ts";
 import type { Project } from "../projects/format.ts";
 import type { Target } from "../targets/format.ts";
-import type { TestUser } from "../testusers/format.ts";
+import type { TestUser, TestUserSummary } from "../testusers/format.ts";
 import type { LoginTest } from "./format.ts";
 
 stubDialogs();
@@ -33,6 +33,7 @@ function setup({
   t = target({ authorisation_state: "authorised" }),
   p = project(),
   user = testUser(),
+  inUse,
   routes = {},
 }: {
   page?: string;
@@ -42,11 +43,13 @@ function setup({
   t?: Target;
   p?: Project;
   user?: TestUser;
+  inUse?: TestUserSummary["in_use_by"];
   routes?: Parameters<typeof fakeApi>[0];
 } = {}) {
   let test = last;
   const summary = () => ({
     ...user,
+    ...(inUse && { in_use_by: inUse }),
     ...(test && {
       last_login_test: {
         status: test.status,
@@ -245,6 +248,18 @@ describe("Login test", () => {
     // Ready to be typed, instead of "Password set".
     expect(await screen.findByLabelText("Password")).toBeTruthy();
     expect(screen.queryByText("Password set")).toBeNull();
+  });
+
+  it("cannot be repeated while a scan uses the test user", async () => {
+    setup({
+      page: OPEN,
+      last: refused,
+      inUse: { id: "s26", number: 26, status: "queued" },
+    });
+    const panel = within(await screen.findByRole("dialog"));
+    for (const name of ["Test again", "Replace credentials"])
+      expect((await panel.findByRole<HTMLButtonElement>("button", { name })).disabled).toBe(true);
+    expect(panel.getByText(/^A scan is using this test user/)).toBeTruthy();
   });
 
   it("tells an Analyst who can fix it", async () => {

@@ -159,6 +159,7 @@ func TestScanErrors(t *testing.T) {
 		{targets.ErrChanged, 409, "target_changed"},
 		{targets.ErrNotChecked, 409, "target_not_checked"},
 		{targets.ErrNotApproved, 409, "address_not_approved"},
+		{testusers.ErrChanged, 409, "test_user_changed"},
 		{scans.ErrLoginTest, 409, "login_test_not_passed"},
 		{testusers.ErrNotFound, 404, "not found"},
 		{testusers.ErrOutdated, 409, "test_user_outdated"},
@@ -266,7 +267,7 @@ func TestListAllScans(t *testing.T) {
 func TestListScanTools(t *testing.T) {
 	w := newProjectWorld(t)
 	at := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
-	w.fs.tools = []scans.ToolInfo{{Name: "opengrep", Mode: "sast"}, {Name: "trivy-sca", Mode: "sast", DatabaseUpdatedAt: &at}, {Name: "zap", Mode: "black_box"}}
+	w.fs.tools = []scans.ToolInfo{{Name: "opengrep", Mode: "sast"}, {Name: "trivy-sca", Mode: "sast", DatabaseUpdatedAt: &at}, {Name: "zap", Mode: "black_box", TimeLimit: 4 * time.Hour}}
 	get := func() []ScanToolInfo {
 		t.Helper()
 		rec := serve(w.h, http.MethodGet, "/api/v1/scan-tools", "", w.as("viewer")...)
@@ -277,7 +278,7 @@ func TestListScanTools(t *testing.T) {
 		return list.Tools
 	}
 	got := get()
-	if len(got) != 3 || got[2].Tool != Zap || got[2].Mode != ScanModeBlackBox || !got[2].Available || got[0].Mode != ScanModeSast || got[0].Tool != Opengrep || !got[0].Available || got[0].DatabaseUpdatedAt != nil || !got[1].Available ||
+	if len(got) != 3 || got[2].Tool != Zap || got[2].Mode != ScanModeBlackBox || !got[2].Available || got[0].Mode != ScanModeSast || got[0].Tool != Opengrep || !got[0].Available || got[0].DatabaseUpdatedAt != nil || got[0].TimeLimitSeconds != nil || *got[2].TimeLimitSeconds != 14400 || !got[1].Available ||
 		got[1].Reason != nil || !got[1].DatabaseUpdatedAt.Equal(at) {
 		t.Fatalf("got %+v", got)
 	}
@@ -320,8 +321,8 @@ func TestLaunchScanOnTarget(t *testing.T) {
 		t.Errorf("not confirmed %+v", got)
 	}
 	user := uuid.New()
-	want = scans.Launch{Mode: "gray_box", TargetID: &target, TestUserID: &user, Intensity: "passive", Tools: []string{"zap"}}
-	body := `{"mode":"gray_box","target_id":"` + target.String() + `","test_user_id":"` + user.String() + `","tools":["zap"]}`
+	want = scans.Launch{Mode: "gray_box", TargetID: &target, TestUserID: &user, TestUserVersion: &version, Intensity: "passive", Tools: []string{"zap"}}
+	body := `{"mode":"gray_box","target_id":"` + target.String() + `","test_user_id":"` + user.String() + `","test_user_version":3,"tools":["zap"]}`
 	if rec := serve(w.h, http.MethodPost, w.scansPath(), body, w.as("analyst")...); rec.Code != http.StatusCreated || !reflect.DeepEqual(w.fs.last, want) {
 		t.Errorf("gray box: %d %+v", rec.Code, w.fs.last)
 	}

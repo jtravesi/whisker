@@ -57,6 +57,7 @@ services:
       # The browser, which says the address of each person (newPage in
       # web/e2e/helpers.ts), as an operator's reverse proxy would.
       TRUSTED_PROXIES: 127.0.0.1/32
+      ZAP_TIMEOUT: &zap-timeout 6m
     volumes:
       - uploads:/var/lib/whisker/uploads
       - gateway-socket:/run/whisker-gateway:ro
@@ -123,7 +124,7 @@ services:
       TRIVY_CPUS: 1
       TRIVY_DB_VOLUME: *trivy-db-volume
       ZAP_IMAGE: whisker-zap:local
-      ZAP_TIMEOUT: 6m
+      ZAP_TIMEOUT: *zap-timeout
       ZAP_CRAWL_TIMEOUT: 2m
       ZAP_MEMORY_MB: 3072
       GATEWAY_SCANS_VOLUME: *gateway-scans-volume

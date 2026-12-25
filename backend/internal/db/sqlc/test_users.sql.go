@@ -109,16 +109,19 @@ func (q *Queries) ListTestUserCredentials(ctx context.Context, testUserIds []uui
 const listTestUsers = `-- name: ListTestUsers :many
 
 SELECT t.id, t.target_id, t.slot, t.name, t.method, t.settings, t.version, t.created_by, t.created_at, t.updated_at, t.last_code, u.username AS created_by_username,
-       EXISTS (
-           SELECT 1 FROM scans g WHERE g.test_user_id = t.id AND (g.status IN ('queued', 'running') OR EXISTS (
-               SELECT 1 FROM scan_jobs j WHERE j.scan_id = g.id AND j.status = 'cancelled' AND j.seen_at >= $1::timestamptz
-           ))
-       )::bool AS in_use,
+       g.id AS scan_id, g.number AS scan_number, g.status AS scan_status,
        l.status AS login_test_status, s.username AS login_test_by, l.created_at AS login_test_asked_at, l.finished_at AS login_test_ended_at
 FROM target_test_users t
 JOIN users u ON u.id = t.created_by
 LEFT JOIN login_tests l ON l.test_user_id = t.id
 LEFT JOIN users s ON s.id = l.started_by
+LEFT JOIN scans g ON g.id = (
+    SELECT x.id FROM scans x
+    WHERE x.test_user_id = t.id AND (x.status IN ('queued', 'running') OR EXISTS (
+        SELECT 1 FROM scan_jobs j WHERE j.scan_id = x.id AND j.status = 'cancelled' AND j.seen_at >= $1::timestamptz
+    ))
+    ORDER BY x.number LIMIT 1
+)
 WHERE t.target_id = $2
   AND ($3::uuid IS NULL OR t.id = $3::uuid)
 ORDER BY t.slot
@@ -133,7 +136,9 @@ type ListTestUsersParams struct {
 type ListTestUsersRow struct {
 	TargetTestUser    TargetTestUser
 	CreatedByUsername string
-	InUse             bool
+	ScanID            *uuid.UUID
+	ScanNumber        *int32
+	ScanStatus        *string
 	LoginTestStatus   *string
 	LoginTestBy       *string
 	LoginTestAskedAt  *time.Time
@@ -166,7 +171,9 @@ func (q *Queries) ListTestUsers(ctx context.Context, arg ListTestUsersParams) ([
 			&i.TargetTestUser.UpdatedAt,
 			&i.TargetTestUser.LastCode,
 			&i.CreatedByUsername,
-			&i.InUse,
+			&i.ScanID,
+			&i.ScanNumber,
+			&i.ScanStatus,
 			&i.LoginTestStatus,
 			&i.LoginTestBy,
 			&i.LoginTestAskedAt,

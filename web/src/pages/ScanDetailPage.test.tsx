@@ -5,13 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setSession } from "../api/client.ts";
 import type { components } from "../api/schema.gen.ts";
 import type { Project } from "../features/projects/format.ts";
-import type { CodeUpload, Scan } from "../features/scans/format.ts";
+import type { CodeUpload, Scan, ScanJob } from "../features/scans/format.ts";
 import type { Target } from "../features/targets/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
 import { vulnerabilityList } from "../test/findings.ts";
 import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
 import {
+  grayScan,
   job,
   scaJob,
   scan,
@@ -295,6 +296,148 @@ describe("ScanDetailPage", () => {
     expect(
       await screen.findByText("This scan does not exist, or you do not have access to it."),
     ).toBeTruthy();
+  });
+});
+
+describe("ScanDetailPage of a gray box scan", () => {
+  const TARGET = `${base}/targets/${targetScan().target?.id ?? ""}`;
+  const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+  const zap = (overrides: Parameters<typeof job>[0]) =>
+    job({ tool: "zap", files: undefined, ...overrides });
+  const open = (s: Scan, p = project()) =>
+    setup(p, s, {
+      extra: { [`GET ${TARGET}`]: () => ({ status: 404, body: { error: "not found" } }) },
+    });
+  const running = (session: ScanJob["session"], method?: "token") =>
+    grayScan({
+      status: "running",
+      finished_at: undefined,
+      ...(method && { test_user: { id: "e1", name: "Partner", method } }),
+      jobs: [
+        zap({
+          status: "running",
+          phase: "signing_in",
+          findings: undefined,
+          finished_at: undefined,
+          session,
+        }),
+      ],
+    });
+
+  it("says as whom, how it signs in and the sign-in hosts", async () => {
+    const s = grayScan();
+    if (s.target) s.target.scope.sign_in_hosts = [{ host: "sso.example.com", port: 443 }];
+    open(s);
+    const c = await card("ZAP");
+    expect(c.getByText("Sign in, crawl and passive scan")).toBeTruthy();
+    const fact = (term: string) =>
+      screen.getByText(term, { selector: "dt" }).nextElementSibling?.textContent;
+    expect(fact("Mode")).toBe("Gray box");
+    expect(fact("Test user")).toBe("Customer");
+    expect(fact("Method")).toBe("Login page");
+    expect(screen.getByText("sso.example.com:443")).toBeTruthy();
+    expect(screen.getByText(/The scope and sign-in hosts at launch/)).toBeTruthy();
+  });
+
+  it.each<[string, ScanJob["session"], "token" | undefined, string, RegExp | null]>([
+    ["first", { state: "signing_in", renewals: 0 }, undefined, "Signing in…", null],
+    [
+      "going on",
+      { state: "signed_in", renewals: 3, checked_at: ago(20), ends_at: ago(-270) },
+      undefined,
+      "Signed in",
+      /^Last checked 2\d s ago · renewed 3 times · next renewal in 4 min$/,
+    ],
+    [
+      "with a pasted token",
+      { state: "signed_in", renewals: 0, checked_at: ago(20), ends_at: ago(-270) },
+      "token",
+      "Signed in",
+      /^Last checked 2\d s ago · ends in 4 min$/,
+    ],
+    [
+      "again",
+      { state: "signing_in", renewals: 3, attempt: 2, checked_at: ago(60) },
+      undefined,
+      "Signing in again…",
+      /^It last worked at \d\d:\d\d. Signing in, attempt 2 of 3.$/,
+    ],
+  ])("shows its session as it goes: %s", async (_, session, method, state, line) => {
+    open(running(session, method));
+    const c = await card("ZAP");
+    expect(c.getByText("Session").textContent).toBe(`Session ${state}`);
+    if (line) expect(c.getByText(line)).toBeTruthy();
+  });
+
+  it("says that it stayed signed in, and for how long it was not", async () => {
+    const session = { state: "signed_in", renewals: 1, lost_seconds: 40 } as const;
+    open(grayScan({ jobs: [zap({ phase: "passive", session })] }));
+    const c = await card("ZAP");
+    expect(c.getByText("Signed in until the end")).toBeTruthy();
+    expect(c.getByText("Renewed 1 time · without a session for 40 s")).toBeTruthy();
+    expect(c.getByText("✓ Signing in")).toBeTruthy();
+    expect(screen.getByText(/^The session was lost for 40 s/).parentElement?.textContent).toBe(
+      "The session was lost for 40 s. whisker signed in again, but some pages may have been tested without a session. Findings from that time say so.",
+    );
+  });
+
+  it.each<[string, Partial<NonNullable<ScanJob["session"]>>, "token" | undefined, RegExp]>([
+    [
+      "after three attempts",
+      { reason: "credentials_refused" },
+      undefined,
+      /Could not sign in again after 3 attempts: credentials refused. ZAP stopped.$/,
+    ],
+    ["again and again", {}, undefined, /It was lost again and again right after signing in. ZAP/],
+    ["with a pasted token", {}, "token", /whisker cannot renew a pasted token or cookie. ZAP/],
+  ])("says why the session was lost: %s", async (_, session, method, text) => {
+    const failed = zap({
+      status: "failed",
+      fail_reason: "session_lost",
+      partial: true,
+      phase: "active",
+      findings: 1,
+      session: { state: "lost", renewals: 2, ...session },
+    });
+    const s = grayScan({ status: "failed", fail_reason: "tool_failed", jobs: [failed] });
+    open(method ? { ...s, test_user: { id: "e1", name: "Partner", method } } : s);
+    const c = await card("ZAP");
+    expect(c.getByText("Session").textContent).toBe("Session Session lost");
+    expect(c.getByText(text)).toBeTruthy();
+  });
+
+  it("says at which step it could not sign in, and offers the login test to who can run it", async () => {
+    const failed = zap({
+      status: "failed",
+      fail_reason: "sign_in_failed",
+      phase: "signing_in",
+      findings: undefined,
+      requests: { sent: 4, blocked: 0 },
+      session: { state: "signing_in", renewals: 0, attempt: 3 },
+      sign_in_problem: {
+        reason: "credentials_refused",
+        step: "password",
+        detail: "Invalid user name or password",
+      },
+    });
+    const s = grayScan({ status: "failed", fail_reason: "tool_failed", jobs: [failed] });
+    const { user, router, unmount } = open(s);
+    const c = await card("ZAP");
+    expect(
+      c.getByText(
+        "Credentials refused at step “Type the password”. The page answered “Invalid user name or password”. Nothing was crawled. No findings.",
+      ),
+    ).toBeTruthy();
+    expect(c.getByText("✕ Signing in")).toBeTruthy();
+    expect(c.queryByText("URLs found")).toBeNull();
+    expect(c.queryByText("Session")).toBeNull();
+    await user.click(c.getByRole("button", { name: "Run the login test" }));
+    expect(router.state.location.search).toBe(`?login-test=${s.test_user?.id ?? ""}`);
+    unmount();
+
+    open(s, project({ my_role: "viewer" }));
+    await card("ZAP");
+    expect(screen.queryByRole("button", { name: "Run the login test" })).toBeNull();
   });
 });
 

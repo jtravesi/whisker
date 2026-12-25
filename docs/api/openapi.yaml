@@ -2931,15 +2931,40 @@ components:
         `recorded_script` replays a login recorded with ZAP's browser extension.
       enum: [login_page, login_request, oauth2, http_auth, token, client_certificate, recorded_script]
 
+    TestUserScan:
+      type: object
+      description: >-
+        The first scan that uses a test user: one that is queued or running, or that was cancelled
+        and has not stopped yet. Until it ends, the test user cannot be edited, deleted or tested.
+      required: [id, number, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: integer
+        status:
+          $ref: "#/components/schemas/ScanStatus"
+
     TestUserSummary:
       type: object
-      required: [id, name, method, credentials_readable, in_use]
+      required: [id, name, method, version, credentials_readable]
       properties:
-        in_use:
-          type: boolean
+        version:
+          type: integer
+          format: int32
+          description: Grows with every edit
+        in_use_by:
+          $ref: "#/components/schemas/TestUserScan"
+        token_expires_at:
+          type: string
+          format: date-time
           description: >-
-            A scan that uses it is queued or running: until it ends, it cannot be edited, deleted
-            or tested
+            When the first of its pasted tokens ends, if they say so. whisker cannot renew them.
+        certificate_expires_at:
+          type: string
+          format: date-time
+          description: When its client certificate expires, if it has one
         id:
           type: string
           format: uuid
@@ -3764,6 +3789,9 @@ components:
           type: string
           format: date-time
           description: When the vulnerability database the tool uses was published (`trivy-sca`)
+        time_limit_seconds:
+          type: integer
+          description: How long a scan of a target may take, for the tools that scan them
 
     ScanToolList:
       type: object
@@ -3841,6 +3869,13 @@ components:
           type: string
           format: uuid
           description: Who the scan signs in as, for `gray_box`, which needs it, and only for it
+        test_user_version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: >-
+            The version of the test user the person saw, only with `test_user_id`. Refused with
+            `test_user_changed` if it is another. Without it, the scan uses the current one.
         intensity:
           allOf:
             - $ref: "#/components/schemas/ScanIntensity"
@@ -5297,7 +5332,8 @@ components:
         `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload
         was rejected or its code deleted), `upload_used` (another scan uses the upload),
         `tool_unavailable`, `target_not_authorised`, `target_not_checked`,
-        `target_changed`, `address_not_approved`, `login_test_not_passed`, `test_user_outdated`,
+        `target_changed`, `address_not_approved`, `login_test_not_passed`, `test_user_changed`,
+        `test_user_outdated`,
         `credentials_unreadable`, `certificate_expired`, `scan_finished`, `status_changed`, `texts_changed`,
         `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is
         no longer waiting, or no longer approved).

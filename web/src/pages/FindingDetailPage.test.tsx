@@ -327,6 +327,35 @@ describe("FindingDetailPage", () => {
     const marks = (el: HTMLElement) => [...el.querySelectorAll("mark")].map((m) => m.textContent);
     const isOpen = (el: HTMLElement) => el.closest("details")?.open;
 
+    it("says who found it, that the credentials are hidden, and that the session was lost", async () => {
+      const customer = { signed_in: true, test_user: "Customer" };
+      const v = targetVulnerability({
+        location: { http },
+        found_as: [{ signed_in: false }, customer],
+      });
+      const secret = { text: "GET /account HTTP/1.1\nCookie: session=[hidden]", cut: false };
+      const { unmount } = setup(project(), v, {
+        evidence: { ...evidence, found_as: customer, request: secret, session_lost: true },
+        occurrences: detail(v).occurrences.map((o) => ({ ...o, found_as: customer })),
+      });
+      const p = await panel();
+      expect(p.getByText("Found as").nextElementSibling?.textContent).toBe("Customer");
+      expect(p.getByText(/whisker replaced the test user’s credentials/)).toBeTruthy();
+      expect(screen.getAllByText("Without signing in")).toHaveLength(1);
+      const table = within(screen.getByRole("region", { name: /^Occurrences/ }));
+      expect(table.getByRole("columnheader", { name: "Found as" })).toBeTruthy();
+      expect(table.getAllByText("Customer").length).toBeGreaterThan(0);
+      expect(
+        screen.getByText("Maybe tested without a session.").parentElement?.textContent,
+      ).toMatch(/while the session was lost in scan #\d+. Check it by hand.$/);
+      unmount();
+
+      // Nobody's credentials were in it, whatever its text says.
+      setup(project(), v, { evidence: { ...evidence, request: secret } });
+      expect((await panel()).queryByText(/whisker replaced/)).toBeNull();
+      expect(screen.queryByText("Maybe tested without a session.")).toBeNull();
+    });
+
     it("shows the request and the response, with the parameter and the evidence highlighted", async () => {
       open({});
       const p = await panel();

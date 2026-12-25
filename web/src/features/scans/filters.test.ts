@@ -28,6 +28,7 @@ describe("scan filters", () => {
     expect(parse("mode=gray_box&mode=black_box&mode=sast&mode=sast").mode).toEqual([
       "sast",
       "black_box",
+      "gray_box",
     ]);
     expect(parse("launched_by=jdoe").launchedBy).toBeNull();
     expect(parse(`launched_by=${ID.toUpperCase()}`).launchedBy).toBe(ID);

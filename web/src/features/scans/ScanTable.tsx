@@ -54,7 +54,7 @@ export function ScanTable({
             <th scope="col">Mode</th>
             {showProject && <th scope="col">Project</th>}
             <th scope="col">Tools</th>
-            <th scope="col">Input</th>
+            <th scope="col">Input · test user</th>
             <th scope="col">Launched by</th>
             <th scope="col">Started · duration</th>
             <th scope="col" className={s.num}>
@@ -150,6 +150,11 @@ function ScanRow({
         <span className={s.input} title={inputName(scan)}>
           <bdi>{inputName(scan)}</bdi>
         </span>
+        {scan.test_user && (
+          <span className={s.testUser} title={scan.test_user.name}>
+            as {scan.test_user.name}
+          </span>
+        )}
       </td>
       <td>
         <Person user={scan.launched_by} />

@@ -78,7 +78,7 @@ describe("AllScansPage", () => {
       "Mode",
       "Project",
       "Tools",
-      "Input",
+      "Input · test user",
       "Launched by",
       "Started · duration",
       "Findings",

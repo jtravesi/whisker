@@ -11,7 +11,7 @@ export const TEST_USERS_KEY = ["test-users"] as const;
 const POLL_MS = 3000;
 
 /** The test users of a target: name, method and last login test. */
-export function useTestUsers(projectId: string, targetId: string) {
+export function useTestUsers(projectId: string, targetId: string, enabled = true) {
   return useQuery({
     queryKey: [...TEST_USERS_KEY, projectId, targetId],
     queryFn: async (): Promise<TestUserSummary[]> => {
@@ -22,7 +22,11 @@ export function useTestUsers(projectId: string, targetId: string) {
       if (!data) throw new Error(`GET test users failed: ${response.status}`);
       return data.test_users;
     },
-    // While one of them is being tested, to see how it ends.
+    enabled,
+    // While one of them is being tested, to see how it ends. Not while a scan
+    // uses it, which can take hours: that would keep an idle session alive
+    // (SEC-23). It is read again when the window gets the focus.
+    refetchOnWindowFocus: "always",
     refetchInterval: (q) =>
       q.state.data?.some((u) => u.last_login_test && isActive(u.last_login_test.status))
         ? POLL_MS

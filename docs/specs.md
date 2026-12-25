@@ -416,7 +416,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 
 **Test users**
 - A target has up to two test users. Each has a name of 1–64 characters, unique in the target ignoring case, one sign-in method with its settings, and its credentials.
-- Managers and admins add, edit and delete them. Analysts and Viewers see their name, method and last login test; only Managers and admins see the rest of the settings. In an archived project they are read-only.
+- Managers and admins add, edit and delete them. Analysts and Viewers see their name, method and last login test, when a pasted token or the certificate ends, and which scan is using them; only Managers and admins see the rest of the settings. In an archived project they are read-only.
 - The screen asks for accounts made for testing, never those of a real person.
 - Credentials are write-only (SEC-40, SEC-41): passwords, TOTP seeds, client secrets, the values of headers and cookies, those that the steps of a login page type, private keys of certificates, and recorded scripts. They are stored encrypted, and nobody can read them again: the screen only says which ones are set, by whom and when. Replacing one means typing it again.
 - Any value written in the body of a login request, besides the marks, is not a credential: Managers and admins can read it. The mark of the password is required, so that nobody writes the password there.
@@ -475,7 +475,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - The test records which requests other than `GET`, `HEAD` and `OPTIONS` were needed to sign in: method, host and path. Managers and Analysts can see them.
 
 **Launching**
-- A Manager or Analyst launches a gray box scan on one target, with one of its test users and the intensity, Passive unless they change it. To cover both users, they launch two scans.
+- A Manager or Analyst launches a gray box scan on one target, with one of its test users and the intensity, Passive unless they change it. To cover both users, they launch two scans. If someone changes the test user meanwhile, the launch is refused and Full has to be confirmed again, because it can be another account now.
 - It is refused, with the reason, in the same cases as a black box scan, and when the last login test of that user is not "passed", its certificate has expired, its credentials cannot be read with the current key, or they would go somewhere other than where they were typed for.
 - The scan keeps the requests that the login test needed, as they were when it was launched. A login test cannot start while a scan uses its test user, so a scan never has to wait for one.
 - **Passive** sends no attacks. It only sends `GET`, `HEAD` and `OPTIONS` requests, plus those the login test recorded, compared like the paths in F-007, and never one whose headers or address ask the server for another method.
@@ -493,7 +493,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
   - An application can lose the session and answer as if nothing had happened. The requests until something shows it cannot be repeated: that is the time without a session that the scan and its findings tell, counted since the session was last seen to work.
   - Some applications keep the session in the browser's storage, as most single-page ones do. The browser that crawls gets what the login left there. This takes the Login page or Recorded script methods: with the others, that browser may see what a visitor sees, although its requests carry the session.
 - It stops with "session lost" after 3 failed attempts to sign in in a row, or when the session is lost within a minute of signing in 5 times in a row. There is no other limit to the number of renewals.
-- With Token or cookie it cannot renew the session, so it stops the first time it is lost. When whisker can read the expiry date, it shows it, and warns before launching if it comes before the job's time limit.
+- With Token or cookie it cannot renew the session, so it stops the first time it is lost. When whisker can read the expiry date, it shows it, and warns before launching if it comes before the job's time limit. It warns in the same way about a client certificate.
 - When it stops with "session lost", the findings until then are kept and marked as partial, as with a timeout.
 - The scan page shows the test user, the method, whether it is signed in, when that was last checked and how many times the session was renewed. If some requests could not be repeated with a session, it says for how long it was lost and that some pages may have been tested without one. A finding whose request was sent in that time says so too.
 - The scan keeps the name of the test user and the method, never its credentials.

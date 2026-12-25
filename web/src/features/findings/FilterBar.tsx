@@ -5,13 +5,14 @@ import { MultiSelect } from "../../components/MultiSelect.tsx";
 import { SrOnly } from "../../components/ui.tsx";
 import type { Project } from "../projects/format.ts";
 import { ProjectOptions, Select } from "../projects/parts.tsx";
-import { TOOLS, type Scan } from "../scans/format.ts";
+import { MODE_LABELS, TOOLS, type Scan } from "../scans/format.ts";
 import a from "../users/admin.module.css";
 import {
   chooseStatus,
   cleanQuery,
   keysOf,
   MAX_CWES,
+  MAX_FOUND_AS,
   MAX_QUERY,
   shownStatus,
   type Filters,
@@ -21,9 +22,12 @@ import {
   CATEGORY_LABELS,
   CVSS_LABELS,
   cweLabel,
+  foundAsText,
+  foundAsValue,
   OWASP_NAMES,
   SEVERITY_LABELS,
   STATUS_LABELS,
+  type FoundAs,
 } from "./format.ts";
 
 const SEARCH_MS = 300;
@@ -37,6 +41,7 @@ export function FilterBar({
   projects,
   scans,
   cwes,
+  foundAs = [],
   onChange,
 }: {
   filters: Filters;
@@ -45,10 +50,14 @@ export function FilterBar({
   /** The scans to offer, newest first. */
   scans: Scan[];
   cwes: number[];
+  /** Who found them, in a project with findings of its targets: adds Found as. */
+  foundAs?: FoundAs[];
   onChange: (change: Partial<Filters>) => void;
 }) {
   // A CWE from a link stays in the list when no vulnerability has it now.
   const allCwes = [...new Set([...cwes, ...f.cwe])].sort((x, y) => x - y);
+  // The same for a name.
+  const names = [...new Set([...foundAs.map(foundAsValue), ...f.foundAs])];
   return (
     <div className={s.filters}>
       <div className={s.filterRow}>
@@ -96,6 +105,23 @@ export function FilterBar({
           options={optionsOf(TOOL_LABELS)}
           onChange={(tool) => onChange({ tool })}
         />
+        <MultiSelect
+          label="Mode"
+          width={140}
+          values={f.mode}
+          options={optionsOf(MODE_LABELS)}
+          onChange={(mode) => onChange({ mode })}
+        />
+        {names.length > 0 && (
+          <MultiSelect
+            label="Found as"
+            width={180}
+            max={MAX_FOUND_AS}
+            values={f.foundAs}
+            options={names.map((value) => ({ value, label: foundAsText(value) }))}
+            onChange={(chosen) => onChange({ foundAs: chosen })}
+          />
+        )}
         <MultiSelect
           label="CWE"
           width={130}

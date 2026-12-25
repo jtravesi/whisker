@@ -71,7 +71,8 @@ func testUsersPath(w *projectWorld) string {
 	return "/api/v1/projects/" + w.project.String() + "/targets/" + uuid.NewString() + "/test-users"
 }
 
-// Viewers and Analysts see the name and the method, and nothing else.
+// Viewers and Analysts see the name, the method and the version, and nothing
+// else of how it signs in.
 func TestListTestUsers(t *testing.T) {
 	w := newProjectWorld(t)
 	rec := serve(w.h, http.MethodGet, testUsersPath(w), "", w.as("viewer")...)
@@ -81,8 +82,32 @@ func TestListTestUsers(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.TestUsers) != 1 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if u := got.TestUsers[0]; len(u) != 5 || u["in_use"] != false || u["name"] != "Customer" || u["method"] != "login_page" || u["credentials_readable"] != true || u["id"] == nil {
+	if u := got.TestUsers[0]; len(u) != 5 || u["version"] != 1.0 || u["name"] != "Customer" || u["method"] != "login_page" || u["credentials_readable"] != true || u["id"] == nil {
 		t.Errorf("test user = %v", u)
+	}
+}
+
+// What they need to know before launching a scan with it.
+func TestListTestUsersThatStop(t *testing.T) {
+	w := newProjectWorld(t)
+	at := time.Date(2028, 3, 12, 0, 0, 0, 0, time.UTC)
+	later := at.Add(time.Hour)
+	scan := uuid.New()
+	w.fv.user = testusers.TestUser{ID: uuid.New(), Name: "Partner", Method: signin.MethodToken, UsedBy: &testusers.UsedBy{ID: scan, Number: 26, Status: "running"}, Settings: signin.Settings{
+		Tokens:      &signin.Tokens{Items: []signin.TokenItem{{Name: "a"}, {Name: "b", ExpiresAt: &later}, {Name: "c", ExpiresAt: &at}}},
+		Certificate: &signin.Certificate{Subject: "CN=secret-subject", NotAfter: later},
+	}}
+	rec := serve(w.h, http.MethodGet, testUsersPath(w), "", w.as("viewer")...)
+	for _, want := range []string{
+		`"in_use_by":{"id":"` + scan.String() + `","number":26,"status":"running"}`,
+		`"token_expires_at":"2028-03-12T00:00:00Z"`, `"certificate_expires_at":"2028-03-12T01:00:00Z"`,
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s has no %s", rec.Body, want)
+		}
+	}
+	if strings.Contains(rec.Body.String(), "secret-subject") {
+		t.Errorf("settings for a Viewer: %s", rec.Body)
 	}
 }
 

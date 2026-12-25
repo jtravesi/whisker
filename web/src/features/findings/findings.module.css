@@ -195,15 +195,15 @@ table td.findingCell {
   white-space: normal;
   min-width: 240px;
 }
-/* The page of all projects has one more column */
-table td.findingCell.findingCellAll {
+/* With one more column: Project, or Found as */
+table td.findingCell.findingCellNarrow {
   min-width: 190px;
 }
-.location.locationAll {
+.location.locationNarrow {
   max-width: 140px;
 }
-table.tableAll th,
-table.tableAll td {
+table.tableNarrow th,
+table.tableNarrow td {
   padding-left: 8px;
   padding-right: 8px;
 }
@@ -349,6 +349,31 @@ table.tableAll td {
   font-size: 12.5px;
   color: var(--color-text-2);
   overflow-wrap: anywhere;
+}
+.foundAs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+/* Names have up to 64 characters. */
+.foundAsName {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.foundAsChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.foundAsColumn {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 .seenIn {
   font-size: 13px;

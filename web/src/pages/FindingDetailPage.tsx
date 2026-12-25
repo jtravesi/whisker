@@ -21,6 +21,7 @@ import {
   CodePanel,
   CopyButton,
   DependencyPanel,
+  FoundAsChips,
   SecretPanel,
   SeverityChip,
   StatusChip,
@@ -83,11 +84,22 @@ export function FindingDetailPage() {
           </span>
           <span className={s.rule}>{f.rule_id}</span>
         </div>
+        {f.found_as.length > 0 && (
+          <div className={s.foundAs}>
+            Found as <FoundAsChips list={f.found_as} />
+          </div>
+        )}
         <span className={s.seenIn}>
           First seen in scan <ScanLink scan={f.first_scan} base={base} /> · last seen in scan{" "}
           <ScanLink scan={f.last_scan} base={base} />
         </span>
       </div>
+      {f.evidence?.session_lost && (
+        <Notice tone="warning" icon="alert">
+          <strong>Maybe tested without a session.</strong> Its request was sent while the session
+          was lost in scan <ScanLink scan={f.last_scan} base={base} />. Check it by hand.
+        </Notice>
+      )}
       <div className={s.cards}>
         <CvssCard key={`cvss-${f.id}`} vulnerability={f} project={project} canAdjust={canTriage} />
         <section className={s.card} aria-label="CWE">
@@ -187,6 +199,7 @@ function Occurrences({
   base: string;
 }) {
   const shown = f.occurrences.length;
+  const foundAs = f.occurrences.some((o) => o.found_as);
   return (
     <section className={s.section} aria-labelledby="finding-occurrences">
       <h3 id="finding-occurrences" className={s.sectionTitle}>
@@ -198,6 +211,7 @@ function Occurrences({
             <tr>
               <th scope="col">Tool</th>
               <th scope="col">Scan</th>
+              {foundAs && <th scope="col">Found as</th>}
               <th scope="col">Location</th>
               <th scope="col">
                 <SrOnly>New</SrOnly>
@@ -213,6 +227,7 @@ function Occurrences({
                   <td>
                     <ScanLink scan={o.scan} base={base} />
                   </td>
+                  {foundAs && <td>{o.found_as && <FoundAsChips list={[o.found_as]} />}</td>}
                   <td>
                     <span className={cx(s.location, s.locationWide)} title={location}>
                       <bdi>{location}</bdi>
