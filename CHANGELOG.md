@@ -4,9 +4,16 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+whisker now tests running applications too: declare a target with its scope and authorisation, and scan it with OWASP ZAP without touching anything else. Scans that sign in to the application start in 0.4 of the [roadmap](docs/roadmap.md).
+
+**Upgrading from 0.2.0**: back up your database, get the new version, run `make up` and reload any open whisker tab. There are no settings you have to change; those of ZAP are `ZAP_*` in `.env.example`. The first start builds a new image of about 2 GB, and each black box scan needs 4 GB of free memory while it runs. There is no way back to 0.2.0 without the backup.
+
 ### Added
 - **Targets**: a new tab in each project for the running applications to test. Each target has its own scope: hosts, allowed and excluded paths, and requests per second. Managers record who authorised testing it, and a wider scope ends that authorisation.
-- **Black box scans** of a target with OWASP ZAP, from New scan or the API. The page of the scan shows what ZAP is doing, the scope it used and the requests that were blocked for being outside it. A passive scan crawls the application and analyses its responses. A full one also attacks it, and needs a confirmation because it can change its data. Results are vulnerabilities like the others, with the affected URLs, the request with its parameter highlighted, and the response. Dashboard and Overview count what is open by scan mode. If the start URL only answers with errors, for example because a firewall refuses whisker, the scan warns that it may have missed flaws. They need a new image of about 2 GB, and 4 GB of memory while one runs (`ZAP_*` in `.env.example`).
+- **Black box scans** of a target with OWASP ZAP, from New scan or the API. A passive scan crawls the application and analyses its responses. A full one also attacks it, and needs a confirmation because it can change its data. The page of the scan shows what ZAP is doing, the scope it used and the requests that were blocked for being outside it. If the start URL only answers with errors, for example because a firewall refuses whisker, it warns that the scan may have missed flaws.
+- **What black box scans find** are vulnerabilities like the others, with the affected URLs, the request with its parameter highlighted, and the response. Dashboard and Overview count what is open by scan mode, and the lists of scans can be filtered by it.
 - **Private addresses**: whisker looks up the hosts of a target when it is saved. Admins approve each private address in Users › Private addresses, and see how many wait in the sidebar and on the Dashboard. An admin who saves a target can approve its addresses there. Cloud metadata and whisker's own addresses are never allowed.
 - **`localhost` in targets** means the computer where whisker runs, so you can add an application of your own computer. An admin approves it like a private address.
 - A new service, **`scope-gateway`**, the only way out for scans of running applications. It lets each scan reach the scope of its target and nothing else, and looks up the hosts of targets, so it needs to reach your DNS server. It can use up to 256 MB of memory and 1 CPU.
@@ -17,6 +24,13 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ### Fixed
 - The menu of a row (•••) in Users and Members is no longer cut by its table.
+
+### Known limitations
+- Black box scans do not sign in, so they only see what anyone can. WebSocket is blocked.
+- An application that only listens on `127.0.0.1` cannot be reached from whisker's containers. The [README](README.md#scanning-an-application-on-your-own-computer) says what to do.
+- A vulnerability that is solved by refusing access to its page stays open until someone marks it as fixed: a refused page tells whisker nothing.
+- In the requests and responses of a finding, whisker hides cookies and the `Authorization` and `Proxy-Authorization` headers. Credentials anywhere else, such as in a body or in `X-Api-Key`, can be read by the members of the project.
+- The limitations of 0.2.0 about dependencies, prebuilt images and the vulnerability database still apply.
 
 ## [0.2.0] - 2026-12-23
 
@@ -73,6 +87,7 @@ First release. whisker scans the source code of a web application and shows ever
 - There are no prebuilt images: `make up` builds them on your machine.
 - The vulnerability database takes about 2 GB of disk, twice that while it is being replaced, and needs 4 GB free to download.
 
-[Unreleased]: https://github.com/jtravesi/whisker/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jtravesi/whisker/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jtravesi/whisker/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jtravesi/whisker/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jtravesi/whisker/releases/tag/v0.1.0
