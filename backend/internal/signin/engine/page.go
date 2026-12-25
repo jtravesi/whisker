@@ -611,7 +611,8 @@ func (e *engine) current(ctx context.Context) (*url.URL, error) {
 	return parse(raw)
 }
 
-// keepCookies adds those that a script set and no request has sent yet.
+// keepCookies adds those that a script set and no request has sent yet, and
+// when the others end.
 func (e *engine) keepCookies(ctx context.Context, u *url.URL) {
 	list, err := e.browser.cookies(ctx)
 	if err != nil {
@@ -619,7 +620,9 @@ func (e *engine) keepCookies(ctx context.Context, u *url.URL) {
 	}
 	known := e.watcher.jar.values(u)
 	for _, c := range list {
-		if v, ok := known[c.Name]; !ok || v != c.Value {
+		if v, ok := known[c.Name]; ok && v == c.Value {
+			e.watcher.jar.until(c)
+		} else {
 			e.watcher.jar.SetCookies(u, []*http.Cookie{c})
 		}
 	}

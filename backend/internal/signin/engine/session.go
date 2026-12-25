@@ -91,6 +91,17 @@ func (j *jar) end(name string) time.Time {
 	return j.ends[name]
 }
 
+// until keeps when a cookie ends, if it says so. One that a script set is
+// first seen in a request, where only its value is.
+func (j *jar) until(c *http.Cookie) {
+	if c.Expires.IsZero() {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.ends[c.Name] = c.Expires
+}
+
 // setCookies reads the cookies of an answer. net/http leaves out those that
 // have quotes inside, and takes away the quotes around, but browsers keep both.
 func setCookies(h http.Header) []*http.Cookie {

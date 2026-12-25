@@ -333,7 +333,7 @@ func TestErrorsAreNotASession(t *testing.T) {
 }
 
 // The words of a page do not mean that the login was refused, if it changed
-// something.
+// something. What did not show anything is the check.
 func TestWrongCheck(t *testing.T) {
 	app := http.NewServeMux()
 	app.HandleFunc("POST /login", func(w http.ResponseWriter, _ *http.Request) {
@@ -343,7 +343,7 @@ func TestWrongCheck(t *testing.T) {
 	app.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) { write(w, "<p>3 builds failed</p>") })
 	cfg := form("p={{password}}")
 	cfg.Settings.Check = &signin.Check{URL: "http://app/", Text: "Sing out"}
-	if r, _ := signIn(t, app, cfg, Credentials{signin.KindPassword: "hunter22"}); r.Status != NotConfirmed || r.Reason != ReasonSame {
+	if r, _ := signIn(t, app, cfg, Credentials{signin.KindPassword: "hunter22"}); r.Status != NotConfirmed || r.Reason != ReasonCheck {
 		t.Errorf("%+v", r)
 	}
 }

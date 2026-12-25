@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import { Button, Notice } from "../components/ui.tsx";
-import { canManage, isArchived } from "../features/projects/format.ts";
+import { canAnalyse, canManage, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import { useTargetScans } from "../features/scans/api.ts";
 import { formatDateTime, INTENSITY_LABELS } from "../features/scans/format.ts";
@@ -55,6 +55,7 @@ export function TargetPage() {
   const [dialog, setDialog] = useState<"authorise" | "delete" | null>(null);
   const [recorded, setRecorded] = useState(false);
   const manager = canManage(project, me);
+  const analyst = canAnalyse(project, me);
   const editable = manager && !isArchived(project);
   const base = `/projects/${project.name}/targets`;
 
@@ -109,7 +110,9 @@ export function TargetPage() {
         projectName={project.name}
         target={t}
         manager={manager}
+        analyst={analyst}
         editable={editable}
+        testable={analyst && !isArchived(project)}
       />
       <div className={s.columns}>
         <div className={s.stack}>

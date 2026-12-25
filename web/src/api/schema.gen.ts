@@ -1837,7 +1837,7 @@ export interface components {
             milliseconds?: number;
         };
         /**
-         * @description Why it failed or was not confirmed. `person_needed`: a CAPTCHA, a code by SMS or something else that needs a person. `nothing_changes`: no page changes with the session. `check_always_same`: the check that a person set says the same with and without it. `address_not_approved`: a host has a new private address, which the admins were asked for. `tool_error`: whisker could not run the test, or stopped in the middle.
+         * @description Why it failed or was not confirmed. `person_needed`: a CAPTCHA, a code by SMS or something else that needs a person. `nothing_changes`: no page changes with the session. `check_always_same`: the check that a person set says the same with and without it: its text is always there, or never. `address_not_approved`: a host has a new private address, which the admins were asked for. `tool_error`: whisker could not run the test, or stopped in the middle.
          * @enum {string}
          */
         LoginTestReason: "page_not_reached" | "field_not_found" | "credentials_refused" | "code_refused" | "certificate_refused" | "person_needed" | "host_out_of_scope" | "no_session" | "timeout" | "nothing_changes" | "check_always_same" | "address_not_approved" | "tool_error";

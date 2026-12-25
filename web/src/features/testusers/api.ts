@@ -4,14 +4,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client.ts";
+import { isActive } from "../logintests/format.ts";
 import type { TestUser, TestUserSummary } from "./format.ts";
 
-const KEY = ["test-users"] as const;
+export const TEST_USERS_KEY = ["test-users"] as const;
+const POLL_MS = 3000;
 
-/** The test users of a target: name and method. */
+/** The test users of a target: name, method and last login test. */
 export function useTestUsers(projectId: string, targetId: string) {
   return useQuery({
-    queryKey: [...KEY, projectId, targetId],
+    queryKey: [...TEST_USERS_KEY, projectId, targetId],
     queryFn: async (): Promise<TestUserSummary[]> => {
       const { data, response } = await api.GET(
         "/api/v1/projects/{projectId}/targets/{targetId}/test-users",
@@ -20,6 +22,11 @@ export function useTestUsers(projectId: string, targetId: string) {
       if (!data) throw new Error(`GET test users failed: ${response.status}`);
       return data.test_users;
     },
+    // While one of them is being tested, to see how it ends.
+    refetchInterval: (q) =>
+      q.state.data?.some((u) => u.last_login_test && isActive(u.last_login_test.status))
+        ? POLL_MS
+        : false,
   });
 }
 
@@ -31,7 +38,7 @@ export function useTestUser(
   enabled: boolean,
 ) {
   return useQuery({
-    queryKey: [...KEY, projectId, targetId, testUserId],
+    queryKey: [...TEST_USERS_KEY, projectId, targetId, testUserId],
     queryFn: () => getTestUser(projectId, targetId, testUserId),
     enabled,
   });
@@ -54,5 +61,5 @@ export async function getTestUser(
 
 export function useRefreshTestUsers() {
   const qc = useQueryClient();
-  return () => qc.invalidateQueries({ queryKey: KEY });
+  return () => qc.invalidateQueries({ queryKey: TEST_USERS_KEY });
 }

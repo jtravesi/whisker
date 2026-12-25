@@ -174,7 +174,7 @@ test("a Manager adds, edits and deletes a test user, and its credentials never c
 
   await users.getByRole("button", { name: "Add test user" }).click();
   await expect(page.getByRole("heading", { name: "New test user" })).toBeVisible();
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Fix 4 fields before saving.")).toBeVisible();
   await shots(page, "test-user-errors");
   // What each method asks for.
@@ -211,7 +211,7 @@ test("a Manager adds, edits and deletes a test user, and its credentials never c
   await field("Seed").fill("JBSWY3DPEHPK3PXP");
   await expect(page.getByTestId("current-code")).toHaveText(/^\d{3} \d{3}$/);
   await shots(page, "test-user-new");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(users.getByRole("cell", { name: "Login page" })).toBeVisible();
   await expect(page.getByText("Scope changed · record again").first()).toBeVisible();
   await shots(page, "test-users-one");
@@ -223,7 +223,7 @@ test("a Manager adds, edits and deletes a test user, and its credentials never c
   await expect(
     page.getByText(/^You changed the login page URL\. Type the password and/),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Enter the password again.")).toBeVisible();
   await expect(page.getByText("Enter the seed again.")).toBeVisible();
   await shots(page, "test-user-asked-again");
@@ -255,7 +255,7 @@ test("a Manager adds, edits and deletes a test user, and its credentials never c
     buffer: Buffer.from(JSON.stringify(script) + "\n".repeat(700_000)),
   });
   await expect(page.getByText(/not saved yet/)).toBeVisible();
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(users.getByRole("cell", { name: "Recorded script" })).toBeVisible();
   await users.getByRole("button", { name: "Edit Customer" }).click();
   await expect(page.getByText(/^1 statement · .* by tania$/)).toBeVisible();

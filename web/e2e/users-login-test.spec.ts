@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-import { blackBox, newPage, openAsAdmin, sender, watchCsp } from "./helpers.ts";
+import { blackBox, newPage, openAsAdmin, sender, shot, watchCsp } from "./helpers.ts";
 
 // Signs in for real to the test application (tests/targets/shop), next to the
 // scan that users-black-box.spec.ts started. Its password is no secret.
@@ -9,13 +9,12 @@ watchCsp();
 const right = 'Cor&rect "h0rse" +1%';
 const mistaken = "Not-The-Right-One-7";
 
-interface LoginTest {
-  id: string;
-  status: string;
-  reason?: string;
-  steps: { step: string; state: string }[];
-  needed_requests: { method: string; url: string }[];
-  has_picture: boolean;
+/** A screenshot of the window in each theme. */
+async function shots(page: Page, name: string) {
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await shot(page, `${name}-${theme}`);
+  }
 }
 
 test("a login test says why it fails, and passes with the right password", async ({ browser }) => {
@@ -26,73 +25,64 @@ test("a login test says why it fails, and passes with the right password", async
   const targets = `/api/v1/projects/${blackBox.project}/targets`;
   const { targets: found } = await send<{ targets: { id: string }[] }>("GET", targets, 200);
   const users = `${targets}/${found[0]?.id ?? ""}/test-users`;
-  const input = {
-    name: "Customer",
-    method: "login_page",
-    settings: { username: "e2e-customer", login_page: { url: "http://localhost:8000/login" } },
-  };
-  const user = await send<{ id: string; version: number }>("POST", users, 201, {
-    ...input,
-    credentials: { password: mistaken },
+  const ended = { timeout: 100_000 };
+  // Nothing that the API answers has a password.
+  const leaks: string[] = [];
+  page.on("response", async (r) => {
+    if (!r.url().includes("/api/")) return;
+    const text = await r.text().catch(() => "");
+    if (text.includes(mistaken) || text.includes("h0rse")) leaks.push(r.url());
   });
-  const one = `${users}/${user.id}`;
-  const loginTest = `${one}/login-test`;
-  const lastResult = async () => {
-    const list = await send<{ test_users: { last_login_test?: { status: string } }[] }>(
-      "GET",
-      users,
-      200,
-    );
-    return list.test_users[0]?.last_login_test?.status;
-  };
-  const ended = async () => {
-    await expect
-      .poll(async () => (await send<LoginTest>("GET", loginTest, 200)).status, {
-        timeout: 100_000,
-        intervals: [500],
-      })
-      .not.toMatch(/queued|running/);
-    return send<LoginTest>("GET", loginTest, 200);
-  };
 
-  await send("GET", loginTest, 404);
-  await send("POST", loginTest, 201);
-  expect(await send("POST", loginTest, 409)).toEqual({ error: "login_test_active" });
-  const failed = await ended();
-  expect(failed, JSON.stringify(failed)).toMatchObject({
-    status: "failed",
-    reason: "credentials_refused",
-    has_picture: true,
-  });
-  expect(JSON.stringify(failed)).not.toContain(mistaken);
-  expect(await lastResult()).toBe("failed");
-  const picture = await page.request.get(`${loginTest}/picture`);
-  expect(picture.headers()["content-type"]).toBe("image/png");
-  expect((await picture.body()).subarray(1, 4).toString()).toBe("PNG");
+  await page.goto(`/projects/shop/targets/${found[0]?.id ?? ""}/test-users/new`);
+  await page.getByLabel("Name", { exact: true }).fill("Customer");
+  await page.getByLabel("User name").fill("e2e-customer");
+  await page.getByLabel("Password").fill(mistaken);
+  await page.getByLabel("Login page URL").fill("http://localhost:8000/login");
+  await shots(page, "login-test-form");
+  await page.getByRole("button", { name: "Save and test login" }).click();
 
-  // Another password: what was tested is not there any more.
-  await send("PUT", one, 200, {
-    ...input,
-    version: user.version,
-    credentials: { password: right },
-  });
-  await send("GET", loginTest, 404);
-  await send("GET", `${loginTest}/picture`, 404);
-  await send("POST", loginTest, 201);
-  const passed = await ended();
-  expect(passed, JSON.stringify(passed)).toMatchObject({ status: "passed", has_picture: false });
-  expect(passed.needed_requests).toEqual([{ method: "POST", url: "http://localhost:8000/login" }]);
-  expect(await lastResult()).toBe("passed");
+  const panel = page.getByRole("dialog", { name: "Login test · Customer" });
+  await expect(panel.getByText(/stops at 3:00/)).toBeVisible();
+  await shots(page, "login-test-running");
+  await expect(panel.getByRole("alert")).toContainText(
+    "The page answered “Invalid user name or password”",
+    ended,
+  );
+  const picture = panel.getByRole("img", { name: "The last page of the login test" });
+  await expect
+    .poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(100);
+  await shots(page, "login-test-failed");
+  const src = (await picture.getAttribute("src")) ?? "";
+  const res = await page.request.get(src);
+  expect(res.headers()["content-type"]).toBe("image/png");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  const row = page.getByRole("row").filter({ hasText: "Customer" });
+  await expect(row).toContainText("Login test failed");
+  await shots(page, "login-test-list");
+
+  // The last result is there without signing in again.
+  await row.getByRole("button", { name: /login test of Customer$/ }).click();
+  await panel.getByRole("button", { name: "Replace credentials" }).click();
+  await page.getByLabel("Password").fill(right);
+  await page.getByRole("button", { name: "Save and test login" }).click();
+  await expect(panel.getByText("Signed in.")).toBeVisible(ended);
+  await expect(panel.getByRole("cell", { name: "http://localhost:8000/login" })).toBeVisible();
+  await shots(page, "login-test-passed");
+  // The picture went away with the test that it was of.
+  expect((await page.request.get(src)).status()).toBe(404);
 
   // Cancelled while its browser runs: as if it had never been tested.
-  await send("POST", loginTest, 201);
-  await expect
-    .poll(async () => (await send<LoginTest>("GET", loginTest, 200)).status, { timeout: 30_000 })
-    .toBe("running");
-  await send("DELETE", loginTest, 204);
-  await send("GET", loginTest, 404);
-  expect(await lastResult()).toBeUndefined();
+  await panel.getByRole("button", { name: "Test again" }).click();
+  await expect(panel.getByText(/stops at 3:00/)).toBeVisible({ timeout: 30_000 });
+  await panel.getByRole("button", { name: "Cancel test" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(row).toContainText("Not tested");
 
-  await send("DELETE", one, 204);
+  const { test_users: list } = await send<{ test_users: { id: string }[] }>("GET", users, 200);
+  await send("DELETE", `${users}/${list[0]?.id ?? ""}`, 204);
+  expect(leaks).toEqual([]);
   await page.context().close();
 });

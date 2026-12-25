@@ -1,17 +1,23 @@
-import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { api } from "../../api/client.ts";
 import { Dialog } from "../../components/Dialog.tsx";
 import { Icon } from "../../components/icons.tsx";
 import { Button, Chip, cx } from "../../components/ui.tsx";
+import { startLoginTest, useRefreshLoginTests } from "../logintests/api.ts";
+import { isActive, whyNotReady, type Fix } from "../logintests/format.ts";
+import { LoginTestChip, LoginTestPanel } from "../logintests/LoginTestPanel.tsx";
+import lt from "../logintests/logintests.module.css";
 import p from "../projects/projects.module.css";
+import { formatDateTime } from "../scans/format.ts";
 import { Buttons, ErrorNotice } from "../targets/TargetDialogs.tsx";
 import type { Target } from "../targets/format.ts";
 import t from "../targets/targets.module.css";
 import a from "../users/admin.module.css";
 import { useRefreshTestUsers, useTestUsers } from "./api.ts";
 import { MAX_TEST_USERS, METHODS, testUserErrorText, type TestUserSummary } from "./format.ts";
+import { LOGIN_TEST_PARAM, loginTestError } from "../logintests/location.ts";
 import s from "./testusers.module.css";
 
 /** The test users of a target, on its page (design: TargetUsers). */
@@ -20,21 +26,73 @@ export function TestUsersPanel({
   projectName,
   target,
   manager,
+  analyst,
   editable,
+  testable,
 }: {
   projectId: string;
   projectName: string;
   target: Target;
   manager: boolean;
+  /** An Analyst, or a Manager: they can see login tests. */
+  analyst: boolean;
   /** A Manager, in a project that is not archived. */
   editable: boolean;
+  /** An Analyst or a Manager, in a project that is not archived. */
+  testable: boolean;
 }) {
   const users = useTestUsers(projectId, target.id);
   const navigate = useNavigate();
+  const refresh = useRefreshLoginTests();
+  const location = useLocation();
+  // The login test that is open is in the URL, to be able to send it.
+  const [params, setParams] = useSearchParams();
   const [deleting, setDeleting] = useState<TestUserSummary | null>(null);
+  const [starting, setStarting] = useState(false);
+  // Saved to be tested, and the test did not start.
+  const [error, setError] = useState(() => loginTestError(location.state));
   const list = users.data;
+  const opened = analyst && list?.find((u) => u.id === params.get(LOGIN_TEST_PARAM));
+  const notReady = whyNotReady(target);
   const base = `/projects/${projectName}/targets/${target.id}/test-users`;
   const full = (list?.length ?? 0) >= MAX_TEST_USERS;
+  const open = (id: string | null) =>
+    setParams(
+      (now) => {
+        const next = new URLSearchParams(now);
+        if (id) next.set(LOGIN_TEST_PARAM, id);
+        else next.delete(LOGIN_TEST_PARAM);
+        return next;
+      },
+      { replace: true, state: null },
+    );
+  // Someone who left while a test was starting is not brought back.
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+
+  async function test(u: TestUserSummary) {
+    setError("");
+    if (!u.last_login_test || !isActive(u.last_login_test.status)) {
+      setStarting(true);
+      const failed = await startLoginTest({
+        projectId,
+        targetId: target.id,
+        testUserId: u.id,
+      });
+      await refresh();
+      setStarting(false);
+      setError(failed);
+      if (failed || !shown.current) return;
+    }
+    open(u.id);
+  }
+  const fix = (u: TestUserSummary, what: Fix) =>
+    void navigate(`${base}/${u.id}/edit`, { state: { fix: what } });
   const add = (
     <Button
       variant={list?.length ? "secondary" : "primary"}
@@ -64,6 +122,7 @@ export function TestUsersPanel({
           </div>
         )}
       </div>
+      <ErrorNotice>{error}</ErrorNotice>
       {users.isPending && (
         <div className={t.skeleton} aria-label="Loading test users" role="status">
           <div />
@@ -98,7 +157,18 @@ export function TestUsersPanel({
       )}
       {list && list.length > 0 && (
         <>
-          {!manager && <p className={t.small}>You can see test users and their last login test.</p>}
+          {!manager && (
+            <p className={t.small}>
+              {testable
+                ? "You can run the login test. Managers of the project change the settings."
+                : "You can see test users and their last login test."}
+            </p>
+          )}
+          {testable && notReady && (
+            <p id="test-login-not-ready" className={t.small}>
+              {notReady}
+            </p>
+          )}
           <div className={a.tableWrap}>
             <table className={a.table}>
               <thead>
@@ -126,29 +196,43 @@ export function TestUsersPanel({
                     </td>
                     <td>{METHODS[u.method].title}</td>
                     <td>
-                      {/* The login test arrives later in 0.4. */}
-                      <Chip tone="neutral">Not tested</Chip>
+                      <LastTest user={u} {...(analyst && { onOpen: () => open(u.id) })} />
                     </td>
-                    <td className={cx(t.right, !editable && t.never)}>
-                      {editable ? (
+                    <td className={cx(t.right, !testable && t.never)}>
+                      {testable ? (
                         <div className={t.actions}>
                           <Button
                             variant="secondary"
-                            icon="edit"
+                            icon="play"
                             className={t.smallButton}
-                            aria-label={`Edit ${u.name}`}
-                            onClick={() => void navigate(`${base}/${u.id}/edit`)}
+                            aria-label={`Test login as ${u.name}`}
+                            aria-describedby={notReady ? "test-login-not-ready" : undefined}
+                            disabled={starting || notReady !== "" || !u.credentials_readable}
+                            onClick={() => void test(u)}
                           >
-                            Edit
+                            Test login
                           </Button>
-                          <button
-                            type="button"
-                            className={cx(t.remove, s.delete)}
-                            aria-label={`Delete ${u.name}`}
-                            onClick={() => setDeleting(u)}
-                          >
-                            <Icon name="trash" />
-                          </button>
+                          {editable && (
+                            <>
+                              <Button
+                                variant="secondary"
+                                icon="edit"
+                                className={t.smallButton}
+                                aria-label={`Edit ${u.name}`}
+                                onClick={() => void navigate(`${base}/${u.id}/edit`)}
+                              >
+                                Edit
+                              </Button>
+                              <button
+                                type="button"
+                                className={cx(t.remove, s.delete)}
+                                aria-label={`Delete ${u.name}`}
+                                onClick={() => setDeleting(u)}
+                              >
+                                <Icon name="trash" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       ) : (
                         "—"
@@ -161,6 +245,19 @@ export function TestUsersPanel({
           </div>
         </>
       )}
+      {opened && (
+        <LoginTestPanel
+          key={opened.id}
+          projectId={projectId}
+          target={target}
+          user={opened}
+          editable={editable}
+          testable={testable}
+          notReady={notReady}
+          onFix={(what) => fix(opened, what)}
+          onClose={() => open(null)}
+        />
+      )}
       {deleting && (
         <DeleteTestUserDialog
           projectId={projectId}
@@ -170,6 +267,30 @@ export function TestUsersPanel({
         />
       )}
     </section>
+  );
+}
+
+/** How the last login test ended. With onOpen, it leads to its result. */
+function LastTest({ user, onOpen }: { user: TestUserSummary; onOpen?: () => void }) {
+  const last = user.last_login_test;
+  if (!last) return <LoginTestChip status={undefined} />;
+  const text = `${last.by} · ${formatDateTime(last.at)}`;
+  return (
+    <div className={lt.last}>
+      <LoginTestChip status={last.status} />
+      {onOpen ? (
+        <button
+          type="button"
+          className={t.linkButton}
+          aria-label={`${text}: login test of ${user.name}`}
+          onClick={onOpen}
+        >
+          {text}
+        </button>
+      ) : (
+        <span className={lt.dim}>{text}</span>
+      )}
+    </div>
   );
 }
 

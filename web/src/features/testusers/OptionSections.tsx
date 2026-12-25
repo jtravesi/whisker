@@ -34,7 +34,11 @@ import { canMakeCodes, codeAt, parseSeed, type Algorithm, type TotpSettings } fr
 export function OneTimeCode({ form }: { form: Form }) {
   const { draft, set, errors } = form;
   return (
-    <Section title="One-time code · optional" hint="For accounts with an authenticator app (TOTP).">
+    <Section
+      id="one-time-code"
+      title="One-time code · optional"
+      hint="For accounts with an authenticator app (TOTP)."
+    >
       <Option
         title="This account asks for a one-time code"
         hint="whisker makes the code from the account’s seed."
@@ -156,6 +160,7 @@ export function ClientCertificate({ form, again }: { form: Form; again: Again | 
   const wrong = Boolean(errors.certificate ?? errors.certificate_password);
   return (
     <Section
+      id="client-certificate"
       title={only ? "Client certificate" : "Client certificate · optional"}
       hint="For applications that ask the browser for a certificate."
     >
@@ -317,6 +322,7 @@ export function SignedInCheck({ form }: { form: Form }) {
   const { draft, set, errors } = form;
   return (
     <Section
+      id="signed-in-check"
       title="How to know it is signed in"
       hint="whisker checks this during the scan too, to sign in again if the session is lost."
     >

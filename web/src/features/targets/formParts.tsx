@@ -18,11 +18,14 @@ export function ErrorLine({ id, children }: { id?: string; children: string | un
 }
 
 export function Section({
+  id,
   title,
   hint,
   signIn = false,
   children,
 }: {
+  /** To lead to it. */
+  id?: string;
   title: string;
   hint?: string;
   /** For the hosts used only to sign in. */
@@ -30,7 +33,7 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <fieldset className={cx(s.card, s.section, signIn && s.signIn)}>
+    <fieldset id={id} className={cx(s.card, s.section, signIn && s.signIn)}>
       <legend className={s.sectionTitle}>
         {signIn && <Icon name="key" size={16} />}
         {title}

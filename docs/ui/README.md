@@ -379,7 +379,6 @@ Built in the sign-in hosts part of 0.4, from the drawn patterns:
 - An admin who approves or revokes an address sees "sign-in only" next to a sign-in host.
 
 Built in the test users part of 0.4, from the drawn patterns:
-- Until the login test exists, every test user says "Not tested", Save is the main button of the form, and the texts that ask to run the test are left out.
 - **A pasted token or cookie goes only to allowed hosts**, so its Sent to leaves out the sign-in hosts. A client certificate can go to both.
 - Replace leaves an empty field, which says that leaving it empty keeps the saved credential.
 - Type another value has a field for the value next to its selector.
@@ -388,6 +387,18 @@ Built in the test users part of 0.4, from the drawn patterns:
 - When new hosts would receive the certificate, its own section says that it has to be uploaded again. Any other change shows the notice above the form.
 - The notice about when a token ends does not compare it with the time limit of scans. It warns when less than a day is left.
 - Credentials that cannot be read, because the key of whisker changed, have a chip in the panel and a notice above the form.
+
+Built in the login test part of 0.4, from the drawn patterns:
+- **The last result opens without testing again**: who ran it and when, below its chip, is a link to the panel for Managers and Analysts. Each test is an attempt to sign in, and too many could lock the account. An open panel has its own address, so an Analyst can send it to a Manager.
+- Requests that signing in needed have no status and no body: whisker only keeps their method and URL.
+- When the session ends is shown if whisker knows it. How it is renewed comes with the gray box scans.
+- Reasons that are not drawn: a check that says the same with and without the session, a new private address that waits for an admin, an address that can never be scanned, and a test that whisker could not finish. The last three have no button, because the test user is not the problem.
+- Certificate refused also covers an application that asks for a certificate when the test user has none. With other methods than Client certificate, its button is Edit certificate and opens that section.
+- Field not found says the number of the step or statement when the person wrote them, and its button is then Edit steps or Replace script.
+- "Add as sign-in host" adds it at once and closes the panel. The authorisation has to be recorded again before the next test.
+- A panel without a result (the test was cancelled, or something that it tried changed) says so and offers Test login.
+- While no test can start, Save is the button that sends the form, and Save and test login is disabled with the reason.
+- The fact that a test user is in use by a scan, which disables Edit and Delete, comes with the gray box scans, and so does opening the panel from New scan.
 
 States the specs need that are not drawn, to be built from the drawn patterns:
 - Test login when the authorisation is not recorded or a private address waits for approval: disabled, with the reasons of New scan.

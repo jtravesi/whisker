@@ -26,7 +26,7 @@ It also has every way to sign in (F-008), for `make check-signin`. **Any user na
 |---|---|
 | `/login` | A form with an anti-CSRF field, and `/login/code` for the one-time code |
 | `/two` | The user name on one page and the password on another |
-| `/spa` | A single-page application whose token only its JavaScript has. `/api/login` and `/api/me` are its API |
+| `/spa` | A single-page application whose token only its JavaScript has, which also writes it in a cookie of 8 hours. `/api/login` and `/api/me` are its API |
 | `/sso` | Sign-in on another host, on port 8001 |
 | `/late` | A single-page application that takes its time, turns its buttons on when there is something typed, and asks for nothing after signing in |
 | `/memory` | A single-page application that only has its token in memory, and shows a dialog after signing in |
