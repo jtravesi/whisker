@@ -42,6 +42,8 @@ const (
 	browserTries  = 2
 	// maxFailures is how many times in a row ZAP may not say how it goes.
 	maxFailures = 5
+	// startPolls is how many polls the crawl with a browser has to start.
+	startPolls = 10
 	// quiet is how many polls a crawler has to end once it is told to.
 	quiet = 30
 )
@@ -392,6 +394,9 @@ func (j *job) crawl(ctx context.Context) error {
 		if err := j.zap.call(ctx, "ajaxSpider/action/scan", map[string]string{"url": j.cfg.StartURL, "contextName": contextName}, nil); err != nil {
 			return err
 		}
+		if err := j.browserStarts(ctx); err != nil {
+			return err
+		}
 		limited, err := until(limit, "ajaxSpider/view/status", "stopped", "ajaxSpider/action/stop", nil)
 		if err != nil {
 			return err
@@ -413,6 +418,24 @@ func (j *job) crawl(ctx context.Context) error {
 	}
 	j.progress(report.Crawling, urls)
 	return nil
+}
+
+// browserStarts waits until the crawl with a browser has started. ZAP answers
+// before that, and until then its status is "stopped", as if it had ended.
+func (j *job) browserStarts(ctx context.Context) error {
+	polls := 0
+	return j.wait(ctx, func() (bool, error) {
+		var out struct{ Status, NumberOfResults string }
+		if err := j.zap.call(ctx, "ajaxSpider/view/status", nil, &out); err != nil || out.Status == "running" {
+			return err == nil, err
+		}
+		// It may have ended already.
+		if err := j.zap.call(ctx, "ajaxSpider/view/numberOfResults", nil, &out); err != nil {
+			return false, err
+		}
+		polls++
+		return out.NumberOfResults != "0" || polls >= startPolls, nil
+	})
 }
 
 // passive waits until the rules have read all the responses.
