@@ -57,7 +57,7 @@ type proxy struct {
 	scan      Scan
 	network   Network
 	logger    *slog.Logger
-	authority *authority
+	authority *Authority
 	record    *record
 	limiter   *rate.Limiter
 	transport *http.Transport
@@ -74,7 +74,7 @@ type proxy struct {
 
 // newProxy starts the proxy of a scan on a listener, which it closes.
 func newProxy(scan Scan, network Network, l net.Listener, logger *slog.Logger) (*proxy, error) {
-	ca, err := newAuthority()
+	ca, err := NewAuthority()
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +340,7 @@ func (p *proxy) connect(w http.ResponseWriter, r *http.Request) {
 		p.block(w, r, u, ReasonHost)
 		return
 	}
-	leaf, err := p.authority.leaf(h.Name)
+	leaf, err := p.authority.Leaf(h.Name)
 	if err != nil {
 		p.logger.Error("make a certificate", "error", err)
 		answer(w, http.StatusBadGateway, ReasonGateway)
@@ -442,7 +442,7 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, c *conn, u url.U
 	if p.scan.Mode == LoginTest && !harmless(r) {
 		p.record.need(r.Method, u)
 	}
-	resp, err := p.transportOf(c, h).RoundTrip(out)
+	resp, err := p.transportOf(c, h, r.Header.Get(Header) == WithoutCertificate).RoundTrip(out)
 	if err != nil && over {
 		p.block(w, r, u, ReasonSignInLimit)
 		return

@@ -134,6 +134,17 @@ type Request struct {
 	Body      string `json:"body"`
 	// Token is set when the answer is a token instead of cookies.
 	Token *AnswerToken `json:"token,omitempty"`
+	Goes  Destination  `json:"goes"`
+}
+
+// Destination is where the token that a sign-in gets is sent: the allowed
+// hosts that the target had when the credentials were typed. A host added
+// later does not get it until they are typed again (SEC-44).
+type Destination struct {
+	Hosts []scope.Host `json:"hosts"`
+	// Secure is whether the start URL was https then: the token only goes
+	// over https if it was.
+	Secure bool `json:"secure"`
 }
 
 // AnswerToken says where a token is in an answer and how it is sent.
@@ -153,7 +164,8 @@ type OAuth struct {
 	Scopes        string `json:"scopes,omitempty"`
 	// BasicHeader sends the client's credentials in an HTTP Basic header
 	// instead of the body.
-	BasicHeader bool `json:"basic_header"`
+	BasicHeader bool        `json:"basic_header"`
+	Goes        Destination `json:"goes"`
 }
 
 // Scheme is one of HTTP authentication.

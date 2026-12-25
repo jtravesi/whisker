@@ -36,5 +36,5 @@ To upgrade (a reviewed PR):
 
 1. Read the release notes of ZAP and of its add-ons, and prefer a release that has been out for a couple of weeks.
 2. Update `ZAP_VERSION`, and the tag and digest in `ZAP_IMAGE`, together. Update `Version` in `backend/internal/zap/zap.go` (a test checks it matches the Dockerfile).
-3. Run `make check-zap`. If ZAP does not start or a scan finds less than before, an add-on may need another one that is left out: its messages say which.
+3. Run `make check-zap` and `make check-signin`. If ZAP does not start or a scan finds less than before, an add-on may need another one that is left out: its messages say which.
 4. If the check says that the rules differ, bring `taxonomy/zap-rules.json` in line (`taxonomy/README.md`) and run `make gen`. Read what the changed rules do now: one that was safe may send something new.

@@ -249,6 +249,45 @@ func TestClientCertificate(t *testing.T) {
 	}
 }
 
+// The tool can ask for a request without the certificate, to compare. The
+// header that says so is not for the target.
+func TestWithoutCertificate(t *testing.T) {
+	_, cert := issue(t, "tester", nil)
+	app := host("app.example.com", 443)
+	w := newWorld()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(rw, "%d %q", len(r.TLS.PeerCertificates), r.Header.Values(Header))
+	}))
+	srv.TLS = &tls.Config{ClientAuth: tls.RequestClientCert, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	w.hosts["1.1.1.1:443"] = srv.Listener
+	for _, own := range []bool{false, true} {
+		c := start(t, w.scans(t), Scan{
+			Scope: scope.Scope{Hosts: []scope.Host{app}}, AcceptInvalidCertificates: true, OwnConnections: own,
+			ClientCertificate: &ClientCertificate{Hosts: []scope.Host{app}, PEM: bytes.Clone(cert)},
+		})
+		for _, x := range []struct{ header, want string }{{"", "1 []"}, {WithoutCertificate, "0 []"}, {"other", "1 []"}, {WithoutCertificate, "0 []"}} {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://app.example.com/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if x.header != "" {
+				req.Header.Set(Header, x.header)
+			}
+			resp, err := c.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if string(body) != x.want {
+				t.Errorf("own %v, %q: the target saw %s", own, x.header, body)
+			}
+		}
+	}
+}
+
 // read is send for a GET, with the body.
 func (c *tool) read(target string) (int, Reason, string) {
 	c.t.Helper()

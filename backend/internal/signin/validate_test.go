@@ -320,6 +320,75 @@ func TestCredentialsAskedAgain(t *testing.T) {
 	}
 }
 
+// What gets a token with a saved credential never sends it to more hosts than
+// when that credential was typed (SEC-44).
+func TestTokenGoesWhereTheCredentialsDid(t *testing.T) {
+	added := scope.Host{Name: "added.example.com", Port: 443}
+	for _, tt := range []struct {
+		name   string
+		method Method
+		typed  Credentials
+		moves  bool
+	}{
+		{"only the client secret", MethodOAuth, Credentials{ClientSecret: "other"}, false},
+		{"only the password", MethodOAuth, Credentials{Password: "other"}, false},
+		{"both", MethodOAuth, Credentials{ClientSecret: "other", Password: "other"}, true},
+		{"only the password of a request", MethodRequest, Credentials{Password: "other"}, false},
+		{"password and seed", MethodRequest, Credentials{Password: "other", TOTPSeed: seed}, true},
+	} {
+		s := saved(normalise(t, tt.method, inputs()[tt.method]))
+		in, tg := inputs()[tt.method], target()
+		in.Credentials = tt.typed
+		tg.Scope.Hosts = append(slices.Clone(tg.Scope.Hosts), added)
+		r, err := in.Normalise(tg, nil, s)
+		if err != nil {
+			t.Errorf("%s: %v", tt.name, problems(err))
+			continue
+		}
+		var goes Destination
+		if r.Settings.OAuth != nil {
+			goes = r.Settings.OAuth.Goes
+		} else {
+			goes = r.Settings.Request.Goes
+		}
+		if slices.Contains(goes.Hosts, added) != tt.moves {
+			t.Errorf("%s: goes to %v", tt.name, goes.Hosts)
+		}
+		// Without HTTPS, all of them are needed again.
+		tg.Secure = false
+		if _, err := in.Normalise(tg, nil, s); (err == nil) != tt.moves {
+			t.Errorf("%s, without HTTPS: %v", tt.name, problems(err))
+		}
+	}
+}
+
+// The server may look only at the certificate.
+func TestTokenWithASavedCertificate(t *testing.T) {
+	cert := &Certificate{Hosts: []scope.Host{login}}
+	in := inputs()[MethodOAuth]
+	in.Settings.Certificate = cert
+	r, err := in.Normalise(target(), opened(MethodCertificate), nil)
+	if err != nil {
+		t.Fatal(problems(err))
+	}
+	s, tg := saved(r), target()
+	added := scope.Host{Name: "added.example.com", Port: 443}
+	tg.Scope.Hosts = append(slices.Clone(tg.Scope.Hosts), added)
+	for _, again := range []bool{false, true} {
+		var c *OpenedCertificate
+		if again {
+			c = opened(MethodCertificate)
+		}
+		if r, err := in.Normalise(tg, c, s); err != nil || slices.Contains(r.Settings.OAuth.Goes.Hosts, added) != again {
+			t.Errorf("certificate again %v: %+v, %v", again, r.Settings.OAuth, problems(err))
+		}
+	}
+	tg.Secure = false
+	if _, err := in.Normalise(tg, nil, s); !slices.Equal(problems(err), []string{"certificate required_again"}) {
+		t.Errorf("without HTTPS: %v", problems(err))
+	}
+}
+
 func TestTokenItems(t *testing.T) {
 	in := inputs()[MethodToken]
 	jwt := "Bearer e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":1893456000}`)) + ".c2ln"
@@ -341,7 +410,7 @@ func TestTokenItems(t *testing.T) {
 		t.Errorf("again = %+v", again)
 	}
 	for _, v := range []Secret{"a.b.c", "x", "e30.e30.", Secret("e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":1e300}`)) + ".")} {
-		if e := expiry(v); e != nil {
+		if e := Expiry(v); e != nil {
 			t.Errorf("a token without a date: %v", e)
 		}
 	}

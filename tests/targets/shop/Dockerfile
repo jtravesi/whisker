@@ -7,11 +7,11 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823
 FROM ${GO_IMAGE} AS build
 ENV GOTOOLCHAIN=local GOFLAGS=-buildvcs=false CGO_ENABLED=0
 WORKDIR /src
-COPY go.mod main.go ./
+COPY go.mod *.go ./
 RUN --mount=type=cache,target=/root/.cache/go-build go vet . && go build -trimpath -ldflags="-s -w" -o /shop .
 
 FROM ${RUNTIME_IMAGE}
 COPY --from=build /shop /shop
 USER 65532:65532
-EXPOSE 8000 8443
+EXPOSE 8000 8001 8443 8444
 ENTRYPOINT ["/shop"]
