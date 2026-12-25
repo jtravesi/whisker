@@ -49,6 +49,11 @@ func TestMigrationsUpDownUp(t *testing.T) {
 		t.Fatalf("version after second Up = %d (err %v), want %d", v, err, latest)
 	}
 
+	var jit string
+	if err := pool.QueryRow(ctx, `SHOW jit`).Scan(&jit); err != nil || jit != "off" {
+		t.Errorf("jit = %q, %v", jit, err)
+	}
+
 	// Up is idempotent.
 	if err := m.Up(ctx, logger); err != nil {
 		t.Fatalf("third Up: %v", err)

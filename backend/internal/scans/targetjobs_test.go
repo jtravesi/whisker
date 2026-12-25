@@ -126,6 +126,8 @@ type targetFixture struct {
 	targets *targets.Service
 	access  *fakeAccess
 	tool    *targetTool
+	// as is the test user of the next scans of scan.
+	as *uuid.UUID
 	// ticking is the clock while a job runs, which reads it.
 	ticking sync.Mutex
 }
@@ -956,6 +958,11 @@ func at(rule string, passive bool, urls ...string) Finding {
 func (f *targetFixture) scan(tg targets.Target, partial bool, rules string, answered []string, fs ...Finding) Scan {
 	f.t.Helper()
 	s := f.launchOn(tg, IntensityFull)
+	if f.as != nil {
+		// Nothing launches these yet.
+		f.exec(`UPDATE scans s SET mode = 'gray_box', test_user_id = u.id, test_user_name = u.name, test_user_method = u.method
+			FROM target_test_users u WHERE s.id = $1 AND u.id = $2`, s.ID, *f.as)
+	}
 	*f.tool.out = Outcome{Findings: fs, Dynamic: &Dynamic{Rules: strings.Fields(rules)}}
 	if partial {
 		f.tool.out.Dynamic.Partial = JobFailTimeout

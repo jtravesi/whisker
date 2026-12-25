@@ -137,6 +137,8 @@ type HTTP struct {
 
 // Evidence is what shows a finding of a target (F-007): plain text too.
 type Evidence struct {
+	// FoundAs is the test user that sent the request, or NotSignedIn.
+	FoundAs string
 	// Text is the part of the response that shows it, or empty.
 	Text              string
 	Request, Response Message
@@ -291,9 +293,14 @@ type Vulnerability struct {
 	// Project has no name outside lists.
 	Project Project
 	Status  string
-	// New: the newest finished scan of its target, or of the code, is the
-	// first that found it.
-	New         bool
+	// New: the newest finished scan of the code, or of its target with one
+	// access, is the first of those that found it.
+	New bool
+	// newIn has those scans.
+	newIn []uuid.UUID
+	// FoundAs has the test users that found it, by name, if it is of a target.
+	// The first one is NotSignedIn if a scan without signing in did.
+	FoundAs     []string
 	First, Last ScanRef
 	// Lead is the finding of its last scan with the highest score in the
 	// CVSS version the project displays, before any adjustment.
@@ -309,6 +316,10 @@ type Vulnerability struct {
 	Title, Description string
 }
 
+// NotSignedIn takes the place of the name of a test user when a scan found
+// something without signing in.
+const NotSignedIn = ""
+
 // Advisory is one CVE or advisory of a vulnerable dependency.
 type Advisory struct {
 	ID             string
@@ -319,7 +330,9 @@ type Advisory struct {
 
 // Occurrence is a scan that found a vulnerability.
 type Occurrence struct {
-	Scan    ScanRef
+	Scan ScanRef
+	// FoundAs is the test user of the scan, or NotSignedIn.
+	FoundAs string
 	New     bool
 	Finding Finding
 }
@@ -379,7 +392,11 @@ type Filter struct {
 	// Statuses, when empty, are open and confirmed, or every one with ScanID.
 	Statuses          []string
 	Categories, Tools []string
-	CWEs              []int32
+	// Modes are those of the scans that found it.
+	Modes []string
+	// FoundAs has names of test users, and NotSignedIn.
+	FoundAs []string
+	CWEs    []int32
 	// OWASP has category IDs, e.g. "A05:2025".
 	OWASP []string
 	New   bool
@@ -416,6 +433,9 @@ type Page struct {
 	// CWEs are those of all the vulnerabilities of the project, or of every
 	// project listed, without a filter.
 	CWEs []int32
+	// FoundAs has who found all those of the project, as in Vulnerability. It
+	// is empty for every project.
+	FoundAs []string
 }
 
 // List returns a page of the project's vulnerabilities, most severe first
@@ -432,16 +452,18 @@ func (s *Service) ListAll(ctx context.Context, p auth.Principal, projectID *uuid
 }
 
 func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UUID, f Filter) (Page, error) {
-	if !utf8.ValidString(f.Query) || strings.ContainsRune(f.Query, 0) {
-		// PostgreSQL text holds neither.
-		return Page{}, ErrInvalidQuery
+	for _, text := range append([]string{f.Query}, f.FoundAs...) {
+		if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+			// PostgreSQL text holds neither.
+			return Page{}, ErrInvalidQuery
+		}
 	}
 	if f.ScanID != nil && projectID == nil {
 		return Page{}, ErrScanNeedsProject
 	}
 	arg := sqlc.SearchVulnerabilitiesParams{
 		UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID,
-		ScanID: f.ScanID, OnlyNew: f.New,
+		ScanID: f.ScanID, OnlyNew: f.New, Modes: anyOf(f.Modes), FoundAs: anyOf(f.FoundAs),
 		Severities: anyOf(f.Severities), Statuses: anyOf(f.Statuses), Categories: anyOf(f.Categories), Tools: anyOf(f.Tools), Owasp: anyOf(f.OWASP),
 		MinScore: allScores.Min, MaxScore: allScores.Max,
 		Lim: f.Limit, Off: f.Offset,
@@ -509,6 +531,10 @@ func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UU
 			return err
 		}
 		out.CWEs, err = q.ListVulnerabilityCWEs(ctx, sqlc.ListVulnerabilityCWEsParams{UserID: p.UserID, IsAdmin: p.IsAdmin(), ProjectID: projectID})
+		if err != nil || projectID == nil {
+			return err
+		}
+		out.FoundAs, err = q.ListFoundAs(ctx, *projectID)
 		return err
 	})
 	if err != nil {
@@ -551,6 +577,7 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 			if d.Evidence, err = evidence(ctx, q, d.Lead.ID); err != nil {
 				return err
 			}
+			d.Evidence.FoundAs = r.LastFoundAs
 		}
 		if d.Lead.Dependency != nil {
 			for _, l := range last {
@@ -564,7 +591,7 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 		for _, o := range rows {
 			f := fromRow(o.Finding, by31)
 			d.Occurrences = append(d.Occurrences, Occurrence{
-				Scan: ScanRef{ID: f.ScanID, Number: o.ScanNumber}, New: d.New && f.ScanID == d.First.ID, Finding: f,
+				Scan: ScanRef{ID: f.ScanID, Number: o.ScanNumber}, FoundAs: o.FoundAs, New: slices.Contains(d.newIn, f.ScanID), Finding: f,
 			})
 		}
 		d.OccurrencesTotal, err = q.CountOccurrences(ctx, sqlc.CountOccurrencesParams{ProjectID: projectID, Fingerprint: r.Fingerprint})
@@ -637,7 +664,7 @@ func addHistory(ctx context.Context, q *sqlc.Queries, d *Detail, found time.Time
 	return nil
 }
 
-// complete fills New, CWE and the scores, and returns the findings of the
+// complete fills New, FoundAs, CWE and the scores, and returns the findings of the
 // vulnerabilities' last scans, highest score first.
 func complete(ctx context.Context, q *sqlc.Queries, vs []Vulnerability) ([]sqlc.ListLastFindingsRow, error) {
 	if len(vs) == 0 {
@@ -658,8 +685,27 @@ func complete(ctx context.Context, q *sqlc.Queries, vs []Vulnerability) ([]sqlc.
 	for i := range vs {
 		v := &vs[i]
 		ids[i], byID[v.ID] = v.ID, v
-		v.New = slices.Contains(newest, v.First.ID)
+		if slices.Contains(newest, v.First.ID) {
+			v.newIn = append(v.newIn, v.First.ID)
+		}
 		v.CWE = slices.Clone(v.Lead.CWE)
+	}
+	access, err := q.ListVulnerabilityAccess(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range access {
+		v := byID[a.VulnerabilityID]
+		if slices.Contains(newest, a.FirstScanID) {
+			v.newIn = append(v.newIn, a.FirstScanID)
+		}
+		// A test user that was deleted and added again has the same name.
+		if !slices.Contains(v.FoundAs, a.Name) {
+			v.FoundAs = append(v.FoundAs, a.Name)
+		}
+	}
+	for i := range vs {
+		vs[i].New = len(vs[i].newIn) > 0
 	}
 	if err := addScores(ctx, q, ids, byID); err != nil {
 		return nil, err

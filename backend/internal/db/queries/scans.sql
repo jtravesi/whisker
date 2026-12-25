@@ -23,8 +23,10 @@ FROM code_uploads WHERE project_id = @project_id AND id = @id;
 SELECT (COALESCE(max(number), 0) + 1)::int FROM scans WHERE project_id = @project_id;
 
 -- name: CreateScan :one
-INSERT INTO scans (id, project_id, number, mode, upload_id, target_id, target, intensity, tools, launched_by, created_at)
+INSERT INTO scans (id, project_id, number, mode, upload_id, target_id, target, intensity,
+                   test_user_id, test_user_name, test_user_method, tools, launched_by, created_at)
 VALUES (@id, @project_id, @number, @mode, sqlc.narg(upload_id), sqlc.narg(target_id), sqlc.narg(target), sqlc.narg(intensity),
+        sqlc.narg(test_user_id), sqlc.narg(test_user_name), sqlc.narg(test_user_method),
         @tools::text[], @launched_by, sqlc.arg(now)::timestamptz)
 RETURNING *;
 
@@ -154,7 +156,8 @@ FOR UPDATE OF j, s SKIP LOCKED;
 -- worker has not said for a while that it goes on, and the scans of a target
 -- take turns.
 -- name: FindTargetScanJob :one
-SELECT j.id, j.scan_id, j.tool, s.project_id, s.target_id::uuid AS target_id, s.target, s.intensity::text AS intensity, s.launched_by
+SELECT j.id, j.scan_id, j.tool, s.project_id, s.target_id::uuid AS target_id, s.target, s.intensity::text AS intensity,
+    s.test_user_id, s.launched_by
 FROM scan_jobs j
 JOIN scans s ON s.id = j.scan_id
 WHERE j.tool = ANY(@tools::text[])

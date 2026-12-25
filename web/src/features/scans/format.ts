@@ -37,9 +37,14 @@ export const STATUS_LABELS: Record<ScanStatus, string> = {
 export const MODE_LABELS: Record<ScanMode, string> = {
   sast: "SAST only",
   black_box: "Black box",
+  gray_box: "Gray box",
 };
 /** The mode as the New scan launch bar names it. */
-export const MODE_SHORT: Record<ScanMode, string> = { sast: "SAST", black_box: "Black box" };
+export const MODE_SHORT: Record<ScanMode, string> = {
+  sast: "SAST",
+  black_box: "Black box",
+  gray_box: "Gray box",
+};
 
 export const INTENSITY_LABELS: Record<ScanIntensity, string> = { passive: "Passive", full: "Full" };
 /** What ZAP does, on its card (design: ScanDetail03) and on New scan (ScanNew03). */

@@ -78,6 +78,20 @@ ON CONFLICT (project_id, fingerprint) DO UPDATE SET
     updated_at = EXCLUDED.updated_at
 WHERE sqlc.arg(newest)::bool;
 
+-- Who found the vulnerabilities of a target that the job found: the test user
+-- of its scan, or nobody signed in if it is null (F-008). Runs after
+-- UpsertVulnerabilities.
+-- name: UpsertVulnerabilityAccess :exec
+INSERT INTO vulnerability_access (vulnerability_id, test_user_id, first_scan_id, last_scan_id, finding_id, gone)
+SELECT DISTINCT ON (v.id) v.id, sqlc.narg(test_user_id)::uuid, f.scan_id, f.scan_id, f.id, false
+FROM findings f
+JOIN vulnerabilities v ON v.project_id = f.project_id AND v.fingerprint = f.fingerprint
+WHERE f.scan_job_id = @scan_job_id
+ORDER BY v.id, f.cvss40_score DESC, f.rule_id, f.id
+ON CONFLICT ON CONSTRAINT vulnerability_access_key DO UPDATE SET
+    last_scan_id = EXCLUDED.last_scan_id, finding_id = EXCLUDED.finding_id, gone = false
+WHERE sqlc.arg(newest)::bool;
+
 -- Ends the adjusted scores (F-013) of the dependencies in which the job found
 -- a CVE or advisory that no other scan found, whatever their status: an old
 -- decision never hides a new one. Runs after UpsertVulnerabilities, so that
@@ -108,21 +122,32 @@ ORDER BY e.vulnerability_id, e.version;
 SELECT id, file_path::text AS file_path FROM vulnerabilities
 WHERE project_id = @project_id AND tool = @tool AND target_id IS NULL AND status IN ('open', 'confirmed') AND last_scan_id <> @scan_id;
 
--- The same for the target of a scan, with the rule and the affected URLs of
--- the last time each one was found.
+-- The same for the target of a scan: those that earlier scans with its access
+-- found and it did not, with the rule and the affected URLs of the last time.
+-- Whatever their status, because it may change later. One that is open although
+-- the access no longer found it was opened by a person: it counts again.
 -- name: ListMissingTargetVulnerabilities :many
 SELECT v.id, f.rule_id, e.urls
 FROM vulnerabilities v
-JOIN findings f ON f.id = v.cvss40_finding_id
+JOIN vulnerability_access a ON a.vulnerability_id = v.id AND a.test_user_id IS NOT DISTINCT FROM sqlc.narg(test_user_id)::uuid
+JOIN findings f ON f.id = a.finding_id
 JOIN finding_evidence e ON e.finding_id = f.id
 WHERE v.project_id = @project_id AND v.tool = @tool AND v.target_id = sqlc.arg(target_id)::uuid
-  AND v.status IN ('open', 'confirmed') AND v.last_scan_id <> @scan_id
-ORDER BY v.id;
+  AND a.last_scan_id <> @scan_id AND (NOT a.gone OR v.status IN ('open', 'confirmed'))
+ORDER BY v.status IN ('open', 'confirmed') DESC, v.id;
+
+-- These vulnerabilities are no longer found with this access.
+-- name: LoseVulnerabilityAccess :exec
+UPDATE vulnerability_access SET gone = true
+WHERE vulnerability_id = ANY(@ids::uuid[]) AND test_user_id IS NOT DISTINCT FROM sqlc.narg(test_user_id)::uuid;
+
+-- Those of a target stay open while any access still finds them.
 
 -- name: FixVulnerabilities :execrows
 WITH missing AS (
     SELECT v.id, v.status FROM vulnerabilities v
     WHERE v.project_id = @project_id AND v.status IN ('open', 'confirmed') AND v.id = ANY(@ids::uuid[])
+      AND NOT EXISTS (SELECT 1 FROM vulnerability_access a WHERE a.vulnerability_id = v.id AND NOT a.gone)
 ), fixed AS (
     UPDATE vulnerabilities v SET status = 'fixed', updated_at = sqlc.arg(now)::timestamptz
     FROM missing WHERE v.id = missing.id
@@ -136,18 +161,22 @@ SELECT id, 'status', sqlc.arg(scan_id)::uuid, from_status, 'fixed', sqlc.arg(now
 -- CVSS version.
 
 -- The scans whose new vulnerabilities are marked: the newest finished one of
--- the code of each project, and of each of its targets, unless no tool had
--- given results in an older one of the same. Without project_ids, of every
+-- the code of each project, and of each of its targets with each access
+-- (without signing in, or as a test user), unless no tool had given results in
+-- an older one of the same. Scans as a test user that was deleted do not count:
+-- no other would ever take their place. Without project_ids, of every
 -- project: SearchVulnerabilities then keeps those the caller may see.
 -- name: NewestComparableScans :many
 SELECT s.id FROM (
-    SELECT DISTINCT ON (n.project_id, n.target_id) n.id, n.project_id, n.target_id, n.number FROM scans n
+    SELECT DISTINCT ON (n.project_id, n.target_id, n.test_user_id) n.id, n.project_id, n.target_id, n.test_user_id, n.number FROM scans n
     WHERE n.status IN ('done', 'failed', 'cancelled')
+      AND (n.test_user_id IS NULL OR EXISTS (SELECT 1 FROM target_test_users u WHERE u.id = n.test_user_id))
       AND (sqlc.narg(project_ids)::uuid[] IS NULL OR n.project_id = ANY(sqlc.narg(project_ids)::uuid[]))
-    ORDER BY n.project_id, n.target_id, n.number DESC
+    ORDER BY n.project_id, n.target_id, n.test_user_id, n.number DESC
 ) s
 WHERE EXISTS (SELECT 1 FROM scans o JOIN scan_jobs j ON j.scan_id = o.id
               WHERE o.project_id = s.project_id AND o.target_id IS NOT DISTINCT FROM s.target_id
+                AND o.test_user_id IS NOT DISTINCT FROM s.test_user_id
                 AND o.number < s.number AND (j.status = 'done' OR j.partial));
 
 -- The vulnerabilities that match the filters, of one project or of all those
@@ -158,6 +187,8 @@ WHERE EXISTS (SELECT 1 FROM scans o JOIN scan_jobs j ON j.scan_id = o.id
 -- A filter that is null does not apply; the others match any of their values.
 -- severities applies to the page and the totals, not to the count of each
 -- severity (thresholds of findings.Rating). scan_id needs project_id.
+-- found_as has names of test users (test_user_names), or an empty one for what
+-- was found without signing in.
 -- name: SearchVulnerabilities :one
 WITH visible AS (
     SELECT p.id, p.name, p.cvss_version FROM projects p
@@ -171,6 +202,8 @@ WITH visible AS (
     FROM visible p
     JOIN vulnerabilities v ON v.project_id = p.id
     LEFT JOIN vulnerability_scores a ON a.vulnerability_id = v.id AND a.version = p.cvss_version
+), named AS MATERIALIZED (
+    SELECT n.id FROM test_user_names n WHERE n.name = ANY(sqlc.narg(found_as)::text[])
 ), matched AS MATERIALIZED (
     SELECT v.id, v.project_id, v.project_name, v.cvss_version, v.score,
         CASE WHEN v.score >= 9.0 THEN 'critical' WHEN v.score >= 7.0 THEN 'high' WHEN v.score >= 4.0 THEN 'medium'
@@ -181,7 +214,17 @@ WITH visible AS (
     WHERE (sqlc.narg(statuses)::text[] IS NULL OR v.status = ANY(sqlc.narg(statuses)::text[]))
       AND (sqlc.narg(scan_id)::uuid IS NULL OR v.fingerprint IN (
           SELECT x.fingerprint FROM findings x WHERE x.project_id = sqlc.narg(project_id)::uuid AND x.scan_id = sqlc.narg(scan_id)::uuid))
-      AND (NOT sqlc.arg(only_new)::bool OR v.first_scan_id = ANY(sqlc.arg(newest_scan_ids)::uuid[]))
+      AND (NOT sqlc.arg(only_new)::bool OR v.first_scan_id = ANY(sqlc.arg(newest_scan_ids)::uuid[]) OR EXISTS (
+          SELECT 1 FROM vulnerability_access a
+          WHERE a.vulnerability_id = v.id AND a.first_scan_id = ANY(sqlc.arg(newest_scan_ids)::uuid[])))
+      AND (sqlc.narg(modes)::text[] IS NULL OR (v.category <> 'dast' AND 'sast' = ANY(sqlc.narg(modes)::text[])) OR EXISTS (
+          SELECT 1 FROM vulnerability_access a
+          WHERE a.vulnerability_id = v.id
+            AND CASE WHEN a.test_user_id IS NULL THEN 'black_box' ELSE 'gray_box' END = ANY(sqlc.narg(modes)::text[])))
+      AND (sqlc.narg(found_as)::text[] IS NULL OR EXISTS (
+          SELECT 1 FROM vulnerability_access a
+          WHERE a.vulnerability_id = v.id
+            AND CASE WHEN a.test_user_id IS NULL THEN '' = ANY(sqlc.narg(found_as)::text[]) ELSE a.test_user_id IN (SELECT id FROM named) END))
       AND (sqlc.narg(categories)::text[] IS NULL OR v.category = ANY(sqlc.narg(categories)::text[]))
       AND (sqlc.narg(tools)::text[] IS NULL OR v.tool = ANY(sqlc.narg(tools)::text[]))
       AND (sqlc.narg(owasp)::text[] IS NULL OR f.owasp = ANY(sqlc.narg(owasp)::text[]))
@@ -233,6 +276,26 @@ JOIN scans b ON b.id = v.last_scan_id
 WHERE v.id = ANY(@ids::uuid[])
 ORDER BY array_position(@ids::uuid[], v.id);
 
+-- Who found these vulnerabilities, of targets, and the first scan of each: the
+-- name of the test user, or an empty one without signing in, which goes first.
+-- The caller may see them.
+-- name: ListVulnerabilityAccess :many
+SELECT a.vulnerability_id, a.first_scan_id, COALESCE(n.name, '')::text AS name
+FROM vulnerability_access a
+LEFT JOIN test_user_names n ON n.id = a.test_user_id
+WHERE a.vulnerability_id = ANY(@ids::uuid[])
+ORDER BY a.vulnerability_id, name;
+
+-- Those names, for all the vulnerabilities of a project: what to offer in the
+-- filter. The caller may see the project.
+-- name: ListFoundAs :many
+SELECT DISTINCT COALESCE(n.name, '')::text AS name
+FROM vulnerabilities v
+JOIN vulnerability_access a ON a.vulnerability_id = v.id
+LEFT JOIN test_user_names n ON n.id = a.test_user_id
+WHERE v.project_id = @project_id
+ORDER BY name;
+
 -- The CWE IDs to offer in the filter: those of all the vulnerabilities of
 -- one project, or of all those not archived. Only of projects the caller may
 -- see, as in SearchVulnerabilities.
@@ -249,7 +312,8 @@ ORDER BY cwe;
 -- The counts of the dashboard (F-011), of one project or of all those not
 -- archived: how many vulnerabilities have each key of each block. Projects,
 -- scores, severities and OWASP categories are those of SearchVulnerabilities,
--- so that a count is the total of the list with the same filter.
+-- so that a count is the total of the list with the same filter. One found
+-- both with and without signing in counts in both modes.
 -- name: DashboardCounts :many
 WITH visible AS (
     SELECT p.id, p.name, p.cvss_version FROM projects p
@@ -257,7 +321,7 @@ WITH visible AS (
           SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = @user_id))
       AND (p.id = sqlc.narg(project_id)::uuid OR (sqlc.narg(project_id)::uuid IS NULL AND p.archived_at IS NULL))
 ), scored AS MATERIALIZED (
-    SELECT v.status, v.tool, v.category, f.owasp, v.status IN ('open', 'confirmed') AS is_open,
+    SELECT v.id, v.status, v.tool, v.category, f.owasp, v.status IN ('open', 'confirmed') AS is_open,
         COALESCE(a.score, CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_score ELSE v.cvss40_score END) AS score
     FROM visible p
     JOIN vulnerabilities v ON v.project_id = p.id
@@ -269,7 +333,14 @@ WITH visible AS (
     SELECT 'severity', CASE WHEN score >= 9.0 THEN 'critical' WHEN score >= 7.0 THEN 'high' WHEN score >= 4.0 THEN 'medium'
         WHEN score > 0 THEN 'low' ELSE 'none' END FROM scored WHERE is_open
     UNION ALL
-    SELECT 'mode', CASE WHEN category = 'dast' THEN 'black_box' ELSE 'sast' END FROM scored WHERE is_open
+    SELECT 'mode', 'sast' FROM scored WHERE is_open AND category <> 'dast'
+    UNION ALL
+    SELECT 'mode', m.mode FROM (
+        SELECT DISTINCT s.id, CASE WHEN a.test_user_id IS NULL THEN 'black_box' ELSE 'gray_box' END AS mode
+        FROM scored s
+        JOIN vulnerability_access a ON a.vulnerability_id = s.id
+        WHERE s.is_open
+    ) m
     UNION ALL
     SELECT 'tool', tool FROM scored WHERE is_open
     UNION ALL
@@ -295,11 +366,13 @@ FROM visible p;
 
 -- name: GetVulnerability :one
 SELECT v.id, v.status, v.created_at, v.texts_version, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
-    (b.finished_at IS NOT NULL)::bool AS last_scan_finished, v.fingerprint, sqlc.embed(f)
+    (b.finished_at IS NOT NULL)::bool AS last_scan_finished, COALESCE(n.name, '')::text AS last_found_as,
+    v.fingerprint, sqlc.embed(f)
 FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
 JOIN scans a ON a.id = v.first_scan_id
 JOIN scans b ON b.id = v.last_scan_id
+LEFT JOIN test_user_names n ON n.id = b.test_user_id
 WHERE v.project_id = @project_id AND v.id = @id;
 
 -- The findings of these vulnerabilities in their last scan, highest score
@@ -314,9 +387,10 @@ WHERE v.id = ANY(@ids::uuid[])
 ORDER BY CASE WHEN p.cvss_version = '3.1' THEN f.cvss31_score ELSE f.cvss40_score END DESC, f.rule_id, f.id;
 
 -- The scans that found a vulnerability, newest first, with one finding of
--- each: the findings of one scan share their location.
+-- each: the findings of one scan share their location. found_as is a name as in
+-- ListVulnerabilityAccess.
 -- name: ListOccurrences :many
-SELECT s.number AS scan_number, sqlc.embed(f)
+SELECT s.number AS scan_number, COALESCE(n.name, '')::text AS found_as, sqlc.embed(f)
 FROM (
     SELECT DISTINCT ON (x.scan_id) x.id FROM findings x
     WHERE x.project_id = @project_id AND x.fingerprint = @fingerprint
@@ -324,6 +398,7 @@ FROM (
 ) o
 JOIN findings f ON f.id = o.id
 JOIN scans s ON s.id = f.scan_id
+LEFT JOIN test_user_names n ON n.id = s.test_user_id
 ORDER BY s.number DESC
 LIMIT sqlc.arg(lim)::int;
 

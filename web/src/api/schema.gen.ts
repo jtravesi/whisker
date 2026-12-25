@@ -999,7 +999,7 @@ export interface paths {
         };
         /**
          * List the vulnerabilities of every project visible to the caller
-         * @description Members see those of their projects; admins, those of every project. Archived projects are left out unless `project_id` names one (F-011). The filters are those of a project's list. Each vulnerability is rated, filtered and ordered in the CVSS version its own project displays, and is new when the newest finished scan of its project's code, or of its target, is the first that found it. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
+         * @description Members see those of their projects; admins, those of every project. Archived projects are left out unless `project_id` names one (F-011). The filters are those of a project's list. Each vulnerability is rated, filtered and ordered in the CVSS version its own project displays, and is new as in a project's list. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
          */
         get: operations["listAllVulnerabilities"];
         put?: never;
@@ -2036,10 +2036,10 @@ export interface components {
             tools: components["schemas"]["ScanToolInfo"][];
         };
         /**
-         * @description `sast` analyses source code. `black_box` tests a running application without credentials (F-007).
+         * @description `sast` analyses source code. `black_box` tests a running application without credentials (F-007), and `gray_box` signed in as a test user (F-008).
          * @enum {string}
          */
-        ScanMode: "sast" | "black_box";
+        ScanMode: "sast" | "black_box" | "gray_box";
         /**
          * @description `passive` follows links and analyses the responses: it sends only `GET`, `HEAD` and `OPTIONS`. `full` also sends forms and attacks, which can change data in the target.
          * @enum {string}
@@ -2063,6 +2063,7 @@ export interface components {
          */
         ScanJobFailReason: "timeout" | "out_of_memory" | "tool_error" | "output_too_large" | "target_unreachable" | "invalid_certificate" | "address_not_allowed";
         LaunchScanRequest: {
+            /** @description `gray_box` cannot be launched yet: it is refused with 400 */
             mode: components["schemas"]["ScanMode"];
             /**
              * Format: uuid
@@ -2404,7 +2405,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             status: components["schemas"]["VulnerabilityStatus"];
-            /** @description The newest finished scan is the first that found it: of its target for `dast`, of the project's code for the others. Never true for the first of those scans. */
+            /** @description The newest finished scan is the first that found it, among those of the project's code or, for `dast`, among those of its target with the same access: without signing in, or as one test user (F-008). The first of those scans has nothing new. */
             new: boolean;
             first_scan: components["schemas"]["ScanRef"];
             last_scan: components["schemas"]["ScanRef"];
@@ -2428,6 +2429,14 @@ export interface components {
             severity: components["schemas"]["Severity"];
             confidence: components["schemas"]["Confidence"];
             location: components["schemas"]["FindingLocation"];
+            /** @description Who found it, in any scan, for `dast`: without signing in first, then the test users by name. Empty for the others. */
+            found_as: components["schemas"]["FoundAs"][];
+        };
+        /** @description Who a scan of a target was when it found something (F-008) */
+        FoundAs: {
+            signed_in: boolean;
+            /** @description Its name now or, if it was deleted, in its last scan. Only if signed in. */
+            test_user?: string;
         };
         CVSSScores: {
             v3_1: components["schemas"]["CVSSScore"];
@@ -2498,6 +2507,7 @@ export interface components {
         };
         /** @description What shows a `dast` vulnerability, from the last scan that found it */
         HttpEvidence: {
+            found_as: components["schemas"]["FoundAs"];
             /** @description The part of the response that shows it, if there is one */
             text?: string;
             request: components["schemas"]["HttpMessage"];
@@ -2519,11 +2529,12 @@ export interface components {
             /** @description Versions that fix it, comma-separated; absent when there is none yet */
             fixed_version?: string;
         };
-        /** @description One scan that found the vulnerability */
+        /** @description One scan that found the vulnerability. It has `found_as` when it is of a target. */
         Occurrence: {
             scan: components["schemas"]["ScanRef"];
             tool: components["schemas"]["ScanTool"];
-            /** @description The vulnerability is new and this is the scan that found it */
+            found_as?: components["schemas"]["FoundAs"];
+            /** @description The vulnerability is new and this is a scan that makes it so */
             new: boolean;
             location: components["schemas"]["FindingLocation"];
         };
@@ -2570,6 +2581,8 @@ export interface components {
             severities: components["schemas"]["SeverityCounts"];
             /** @description The CWE IDs of all the vulnerabilities, without filters, in order. Values for `cwe`. */
             cwes: number[];
+            /** @description Who found all the vulnerabilities, without filters. What to offer for `found_as`. */
+            found_as: components["schemas"]["FoundAs"][];
         };
         /** @description A vulnerability with its project */
         ProjectVulnerability: components["schemas"]["Vulnerability"] & {
@@ -2641,7 +2654,7 @@ export interface components {
                 /** Format: int64 */
                 count: number;
             }[];
-            /** @description Open vulnerabilities found by scans of each mode, highest count first, without modes that have none. Those of `black_box` have the category `dast`. */
+            /** @description Open vulnerabilities found by scans of each mode, highest count first, without modes that have none. One found both by `black_box` and by `gray_box` counts in both. */
             modes: {
                 mode: components["schemas"]["ScanMode"];
                 /** Format: int64 */
@@ -2862,6 +2875,10 @@ export interface components {
         VulnerabilityCategory: components["schemas"]["FindingCategory"][];
         /** @description Found by any of these tools */
         VulnerabilityTool: components["schemas"]["ScanTool"][];
+        /** @description Found by scans of any of these modes */
+        VulnerabilityMode: components["schemas"]["ScanMode"][];
+        /** @description Found by any of these: `nobody` is without signing in, and `user:` goes before the name of a test user, as `found_as` gives it. Test users of several targets can share a name. */
+        VulnerabilityFoundAs: string[];
         /** @description Has any of these CWE IDs */
         VulnerabilityCWE: number[];
         /** @description Any of these categories */
@@ -4504,6 +4521,10 @@ export interface operations {
                 category?: components["parameters"]["VulnerabilityCategory"];
                 /** @description Found by any of these tools */
                 tool?: components["parameters"]["VulnerabilityTool"];
+                /** @description Found by scans of any of these modes */
+                mode?: components["parameters"]["VulnerabilityMode"];
+                /** @description Found by any of these: `nobody` is without signing in, and `user:` goes before the name of a test user, as `found_as` gives it. Test users of several targets can share a name. */
+                found_as?: components["parameters"]["VulnerabilityFoundAs"];
                 /** @description Has any of these CWE IDs */
                 cwe?: components["parameters"]["VulnerabilityCWE"];
                 /** @description Any of these categories */
@@ -4554,6 +4575,8 @@ export interface operations {
                 category?: components["parameters"]["VulnerabilityCategory"];
                 /** @description Found by any of these tools */
                 tool?: components["parameters"]["VulnerabilityTool"];
+                /** @description Found by scans of any of these modes */
+                mode?: components["parameters"]["VulnerabilityMode"];
                 /** @description Has any of these CWE IDs */
                 cwe?: components["parameters"]["VulnerabilityCWE"];
                 /** @description Any of these categories */

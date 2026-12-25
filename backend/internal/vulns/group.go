@@ -29,6 +29,8 @@ type Job struct {
 // (F-007).
 type Target struct {
 	ID uuid.UUID
+	// TestUser is who the scan signed in as, or nil if it did not (F-008).
+	TestUser *uuid.UUID
 	// Rules that ran until the end.
 	Rules []string
 	// Answered are the pages (scope.Location.PageID) that could be seen, of
@@ -68,7 +70,7 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 		if err != nil {
 			return Changes{}, fmt.Errorf("store vulnerabilities: %w", err)
 		}
-		return c, nil
+		return c, access(ctx, q, job, false)
 	}
 	if err := q.LockToolVulnerabilities(ctx, sqlc.LockToolVulnerabilitiesParams{ProjectID: job.ProjectID, Tool: job.Tool, TargetID: target}); err != nil {
 		return Changes{}, fmt.Errorf("lock vulnerabilities: %w", err)
@@ -85,21 +87,30 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 	if err != nil {
 		return Changes{}, fmt.Errorf("store vulnerabilities: %w", err)
 	}
+	if err := access(ctx, q, job, true); err != nil {
+		return Changes{}, err
+	}
 	c.Unadjusted, err = q.EndScoreAdjustments(ctx, sqlc.EndScoreAdjustmentsParams{
 		ProjectID: job.ProjectID, ScanID: job.ScanID, ScanJobID: job.ID, Now: now,
 	})
 	if err != nil {
 		return Changes{}, fmt.Errorf("end score adjustments: %w", err)
 	}
-	fixed, err := fixable(ctx, q, job)
+	gone, err := fixable(ctx, q, job)
 	if err != nil {
 		return Changes{}, fmt.Errorf("list missing vulnerabilities: %w", err)
 	}
-	if len(fixed) == 0 {
+	if len(gone) == 0 {
 		return c, nil
 	}
+	if job.Target != nil {
+		// Only the ones that no other access finds are fixed.
+		if err := q.LoseVulnerabilityAccess(ctx, sqlc.LoseVulnerabilityAccessParams{Ids: gone, TestUserID: job.Target.TestUser}); err != nil {
+			return Changes{}, fmt.Errorf("record what an access no longer finds: %w", err)
+		}
+	}
 	c.Fixed, err = q.FixVulnerabilities(ctx, sqlc.FixVulnerabilitiesParams{
-		ProjectID: job.ProjectID, ScanID: job.ScanID, Ids: fixed, Now: now,
+		ProjectID: job.ProjectID, ScanID: job.ScanID, Ids: gone, Now: now,
 	})
 	if err != nil {
 		return Changes{}, fmt.Errorf("fix vulnerabilities: %w", err)
@@ -107,7 +118,20 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 	return c, nil
 }
 
-// fixable returns the open vulnerabilities that the job proves to be gone.
+// access records who found the vulnerabilities of a target that the job found.
+func access(ctx context.Context, q *sqlc.Queries, job Job, newest bool) error {
+	if job.Target == nil {
+		return nil
+	}
+	err := q.UpsertVulnerabilityAccess(ctx, sqlc.UpsertVulnerabilityAccessParams{ScanJobID: job.ID, TestUserID: job.Target.TestUser, Newest: newest})
+	if err != nil {
+		return fmt.Errorf("record who found the vulnerabilities: %w", err)
+	}
+	return nil
+}
+
+// fixable returns the vulnerabilities that the job proves to be gone, for its
+// access if it is of a target.
 func fixable(ctx context.Context, q *sqlc.Queries, job Job) ([]uuid.UUID, error) {
 	if job.Target != nil {
 		return fixableInTarget(ctx, q, job)
@@ -141,7 +165,7 @@ func fixableInTarget(ctx context.Context, q *sqlc.Queries, job Job) ([]uuid.UUID
 		return nil, nil
 	}
 	missing, err := q.ListMissingTargetVulnerabilities(ctx, sqlc.ListMissingTargetVulnerabilitiesParams{
-		ProjectID: job.ProjectID, Tool: job.Tool, TargetID: t.ID, ScanID: job.ScanID,
+		ProjectID: job.ProjectID, Tool: job.Tool, TargetID: t.ID, TestUserID: t.TestUser, ScanID: job.ScanID,
 	})
 	if err != nil {
 		return nil, err

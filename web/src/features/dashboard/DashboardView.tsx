@@ -69,6 +69,7 @@ const STATUS_FILL: Record<VulnerabilityStatus, string | undefined> = {
 const MODE_CATEGORIES: Record<ScanMode, Filters["category"]> = {
   sast: ["sast", "sca", "secrets"],
   black_box: ["dast"],
+  gray_box: ["dast"],
 };
 
 /** Each count links to the list of what it counts. */

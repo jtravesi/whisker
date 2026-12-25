@@ -306,6 +306,7 @@ describe("FindingDetailPage", () => {
       parameter: "email",
     };
     const evidence = {
+      found_as: { signed_in: false },
       text: "SQLITE_ERROR",
       request: {
         text: `POST https://staging.example.com/login HTTP/1.1\nHost: staging.example.com\n\n{"email":"'","password":"x"}`,
@@ -356,6 +357,7 @@ describe("FindingDetailPage", () => {
         project(),
         detail(targetVulnerability({ location }), {
           evidence: {
+            found_as: { signed_in: false },
             request: { text: "GET / HTTP/1.1", cut: true },
             response: {
               text: "HTTP/1.1 200 OK",
