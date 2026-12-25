@@ -234,6 +234,7 @@ func TestBrowser(t *testing.T) {
 		"broken": {always(`{"numberOfResults":"0"}`), 2, true},
 	} {
 		f := newFake()
+		f.answers["ajaxSpider/view/status"] = inTurn(`{"status":"running"}`, `{"status":"stopped"}`, `{"status":"running"}`, `{"status":"stopped"}`)
 		f.answers["ajaxSpider/view/numberOfResults"] = x.results
 		j, out := newJob(t, f, config(false))
 		if err := j.run(t.Context()); err != nil {
@@ -242,6 +243,20 @@ func TestBrowser(t *testing.T) {
 		if r := read(t, out); r.end.NoBrowser != x.noBrowser || f.called("ajaxSpider/action/scan") != x.tries || len(r.findings) != 1 {
 			t.Errorf("%s: end %+v, %d tries", name, r.end, f.called("ajaxSpider/action/scan"))
 		}
+	}
+}
+
+// ZAP answers before the browser starts, and refuses a second one.
+func TestBrowserTakesAMomentToStart(t *testing.T) {
+	f := newFake()
+	f.answers["ajaxSpider/view/status"] = inTurn(`{"status":"stopped"}`, `{"status":"stopped"}`, `{"status":"running"}`, `{"status":"running"}`, `{"status":"stopped"}`)
+	f.answers["ajaxSpider/view/numberOfResults"] = inTurn(`{"numberOfResults":"0"}`, `{"numberOfResults":"0"}`, `{"numberOfResults":"4"}`)
+	j, out := newJob(t, f, config(false))
+	if err := j.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if r := read(t, out); r.end.NoBrowser || f.called("ajaxSpider/action/scan") != 1 || len(r.findings) != 1 {
+		t.Errorf("end %+v, %d tries", r.end, f.called("ajaxSpider/action/scan"))
 	}
 }
 
