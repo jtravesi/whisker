@@ -145,22 +145,25 @@ type ProjectMember struct {
 }
 
 type Scan struct {
-	ID          uuid.UUID
-	ProjectID   uuid.UUID
-	Number      int32
-	Mode        string
-	UploadID    *uuid.UUID
-	Tools       []string
-	Status      string
-	FailReason  *string
-	LaunchedBy  uuid.UUID
-	CancelledBy *uuid.UUID
-	CreatedAt   time.Time
-	StartedAt   *time.Time
-	FinishedAt  *time.Time
-	TargetID    *uuid.UUID
-	Target      []byte
-	Intensity   *string
+	ID             uuid.UUID
+	ProjectID      uuid.UUID
+	Number         int32
+	Mode           string
+	UploadID       *uuid.UUID
+	Tools          []string
+	Status         string
+	FailReason     *string
+	LaunchedBy     uuid.UUID
+	CancelledBy    *uuid.UUID
+	CreatedAt      time.Time
+	StartedAt      *time.Time
+	FinishedAt     *time.Time
+	TargetID       *uuid.UUID
+	Target         []byte
+	Intensity      *string
+	TestUserID     *uuid.UUID
+	TestUserName   *string
+	TestUserMethod *string
 }
 
 type ScanBlockedRequest struct {
@@ -282,6 +285,11 @@ type TargetTestUserCredential struct {
 	SetAt      time.Time
 }
 
+type TestUserName struct {
+	ID   *uuid.UUID
+	Name string
+}
+
 type User struct {
 	ID                 uuid.UUID
 	Username           string
@@ -321,6 +329,15 @@ type Vulnerability struct {
 	UpdatedAt          time.Time
 	TextsVersion       int32
 	TargetID           *uuid.UUID
+}
+
+type VulnerabilityAccess struct {
+	VulnerabilityID uuid.UUID
+	TestUserID      *uuid.UUID
+	FirstScanID     uuid.UUID
+	LastScanID      uuid.UUID
+	FindingID       uuid.UUID
+	Gone            bool
 }
 
 type VulnerabilityDb struct {

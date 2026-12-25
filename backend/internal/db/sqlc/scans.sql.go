@@ -138,24 +138,29 @@ func (q *Queries) CountScans(ctx context.Context, arg CountScansParams) (CountSc
 }
 
 const createScan = `-- name: CreateScan :one
-INSERT INTO scans (id, project_id, number, mode, upload_id, target_id, target, intensity, tools, launched_by, created_at)
+INSERT INTO scans (id, project_id, number, mode, upload_id, target_id, target, intensity,
+                   test_user_id, test_user_name, test_user_method, tools, launched_by, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        $9::text[], $10, $11::timestamptz)
-RETURNING id, project_id, number, mode, upload_id, tools, status, fail_reason, launched_by, cancelled_by, created_at, started_at, finished_at, target_id, target, intensity
+        $9, $10, $11,
+        $12::text[], $13, $14::timestamptz)
+RETURNING id, project_id, number, mode, upload_id, tools, status, fail_reason, launched_by, cancelled_by, created_at, started_at, finished_at, target_id, target, intensity, test_user_id, test_user_name, test_user_method
 `
 
 type CreateScanParams struct {
-	ID         uuid.UUID
-	ProjectID  uuid.UUID
-	Number     int32
-	Mode       string
-	UploadID   *uuid.UUID
-	TargetID   *uuid.UUID
-	Target     []byte
-	Intensity  *string
-	Tools      []string
-	LaunchedBy uuid.UUID
-	Now        time.Time
+	ID             uuid.UUID
+	ProjectID      uuid.UUID
+	Number         int32
+	Mode           string
+	UploadID       *uuid.UUID
+	TargetID       *uuid.UUID
+	Target         []byte
+	Intensity      *string
+	TestUserID     *uuid.UUID
+	TestUserName   *string
+	TestUserMethod *string
+	Tools          []string
+	LaunchedBy     uuid.UUID
+	Now            time.Time
 }
 
 func (q *Queries) CreateScan(ctx context.Context, arg CreateScanParams) (Scan, error) {
@@ -168,6 +173,9 @@ func (q *Queries) CreateScan(ctx context.Context, arg CreateScanParams) (Scan, e
 		arg.TargetID,
 		arg.Target,
 		arg.Intensity,
+		arg.TestUserID,
+		arg.TestUserName,
+		arg.TestUserMethod,
 		arg.Tools,
 		arg.LaunchedBy,
 		arg.Now,
@@ -190,6 +198,9 @@ func (q *Queries) CreateScan(ctx context.Context, arg CreateScanParams) (Scan, e
 		&i.TargetID,
 		&i.Target,
 		&i.Intensity,
+		&i.TestUserID,
+		&i.TestUserName,
+		&i.TestUserMethod,
 	)
 	return i, err
 }
@@ -299,7 +310,8 @@ func (q *Queries) FindScanJob(ctx context.Context, arg FindScanJobParams) (FindS
 }
 
 const findTargetScanJob = `-- name: FindTargetScanJob :one
-SELECT j.id, j.scan_id, j.tool, s.project_id, s.target_id::uuid AS target_id, s.target, s.intensity::text AS intensity, s.launched_by
+SELECT j.id, j.scan_id, j.tool, s.project_id, s.target_id::uuid AS target_id, s.target, s.intensity::text AS intensity,
+    s.test_user_id, s.launched_by
 FROM scan_jobs j
 JOIN scans s ON s.id = j.scan_id
 WHERE j.tool = ANY($1::text[])
@@ -334,6 +346,7 @@ type FindTargetScanJobRow struct {
 	TargetID   uuid.UUID
 	Target     []byte
 	Intensity  string
+	TestUserID *uuid.UUID
 	LaunchedBy uuid.UUID
 }
 
@@ -356,6 +369,7 @@ func (q *Queries) FindTargetScanJob(ctx context.Context, arg FindTargetScanJobPa
 		&i.TargetID,
 		&i.Target,
 		&i.Intensity,
+		&i.TestUserID,
 		&i.LaunchedBy,
 	)
 	return i, err
@@ -411,7 +425,7 @@ func (q *Queries) FinishScanJob(ctx context.Context, arg FinishScanJobParams) (i
 }
 
 const getScan = `-- name: GetScan :one
-SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, s.target_id, s.target, s.intensity, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
+SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, s.target_id, s.target, s.intensity, s.test_user_id, s.test_user_name, s.test_user_method, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
     c.file_name AS upload_file_name, c.files_deleted_at AS upload_files_deleted_at
 FROM scans s
 JOIN users lu ON lu.id = s.launched_by
@@ -453,6 +467,9 @@ func (q *Queries) GetScan(ctx context.Context, arg GetScanParams) (GetScanRow, e
 		&i.Scan.TargetID,
 		&i.Scan.Target,
 		&i.Scan.Intensity,
+		&i.Scan.TestUserID,
+		&i.Scan.TestUserName,
+		&i.Scan.TestUserMethod,
 		&i.LaunchedByUsername,
 		&i.CancelledByUsername,
 		&i.UploadFileName,
@@ -711,7 +728,7 @@ WITH visible AS (
           SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $9))
       AND (p.id = $5::uuid OR ($5::uuid IS NULL AND p.archived_at IS NULL))
 )
-SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, s.target_id, s.target, s.intensity, p.name AS project_name, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
+SELECT s.id, s.project_id, s.number, s.mode, s.upload_id, s.tools, s.status, s.fail_reason, s.launched_by, s.cancelled_by, s.created_at, s.started_at, s.finished_at, s.target_id, s.target, s.intensity, s.test_user_id, s.test_user_name, s.test_user_method, p.name AS project_name, lu.username AS launched_by_username, cu.username AS cancelled_by_username,
     c.file_name AS upload_file_name, c.files_deleted_at AS upload_files_deleted_at
 FROM visible p
 JOIN scans s ON s.project_id = p.id
@@ -787,6 +804,9 @@ func (q *Queries) ListScans(ctx context.Context, arg ListScansParams) ([]ListSca
 			&i.Scan.TargetID,
 			&i.Scan.Target,
 			&i.Scan.Intensity,
+			&i.Scan.TestUserID,
+			&i.Scan.TestUserName,
+			&i.Scan.TestUserMethod,
 			&i.ProjectName,
 			&i.LaunchedByUsername,
 			&i.CancelledByUsername,

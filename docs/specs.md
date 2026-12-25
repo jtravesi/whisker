@@ -497,9 +497,10 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - The scan keeps the name of the test user and the method, never its credentials.
 
 **Findings**
-- A finding is the same vulnerability whichever user finds it, or none (F-011). Its page says who found it: without signing in, or the names of the test users.
+- A finding is the same vulnerability whichever user finds it, or none (F-011). Its page says who found it, in any scan: without signing in, or the names of the test users.
+- A test user has there the name it has now. Once deleted, it keeps the one of its last scan.
 - It becomes `fixed` only when nobody finds it any more: for each access that found it (no session, or one test user), the newest scan with that access that could tell no longer does. The rest of the rule is in F-007. If one of those test users was deleted, a person has to mark it.
-- "New" compares each scan with the earlier ones of the same target and access. Nothing is new in the first.
+- "New" compares each scan with the earlier ones of the same target and access. Nothing is new in the first. So a vulnerability that only test users found is new when a scan without signing in finds it. The scans of a deleted test user make nothing new.
 - Besides the headers that F-007 masks, whisker hides what it knows of the test user in everything it stores of a scan or a login test: requests, responses, evidence, parameters and URLs, blocked ones included.
   - It hides the credentials, the codes it generated and the session's cookies and tokens, wherever they are, also when they are encoded for a URL, JSON, HTML or Base64. The user name is not hidden.
   - The program that signs in, inside the job's container, does so before it writes anything and before texts are cut, so that a value cut in half does not show. Only that program knows the session. The worker hides the credentials again, because it does not trust what the container writes.
@@ -514,6 +515,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - The target's page has its test users, with their last login test, and its sign-in hosts.
 - New scan offers Gray box: target, test user with its last login test, and intensity.
 - The findings lists gain a filter by mode. Those of a project also gain "Found as", a column and a filter: without signing in, or the name of a test user. "Open by scan mode" on the Dashboard and Overview gains Gray box, and each count opens the findings of its mode. A vulnerability found in both modes counts in both.
+- Mode and "Found as" take one or more values, like the other filters of F-011. Test users of several targets with the same name are one value.
 
 **Audit log (SEC-60)**
 - Audited events: test user added, edited (names of the changed fields) and deleted, login test started, and login test finished, with its result (or cancelled). The scan launched event also records the test user.

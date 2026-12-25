@@ -82,6 +82,8 @@ type Target struct {
 	RequestsPerSecond  int
 	AcceptInvalidCerts bool
 	LaunchedBy         uuid.UUID
+	// TestUser is who a gray box scan signs in as.
+	TestUser *uuid.UUID
 	// SignIn is how to sign in, in a gray box scan.
 	SignIn *SignIn
 }

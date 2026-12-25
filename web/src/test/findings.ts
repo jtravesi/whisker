@@ -54,6 +54,7 @@ export function vulnerability(overrides: Overrides<Vulnerability> = {}): Vulnera
         end_column: 72,
         snippet: '  const sql = "SELECT id, name, price FROM products ORDER BY " + sort;\n',
       },
+      found_as: [],
     },
     overrides,
   );
@@ -134,6 +135,7 @@ export function targetVulnerability(overrides: Overrides<Vulnerability> = {}): V
         parameter: "sort",
       },
     },
+    found_as: [{ signed_in: false }],
     ...overrides,
   });
 }
@@ -190,5 +192,6 @@ export function vulnerabilityList(all: Vulnerability[], offset = 0): Vulnerabili
     total: all.length,
     severities,
     cwes: [...new Set(all.flatMap((v) => v.cwe))].sort((a, b) => a - b),
+    found_as: [],
   };
 }

@@ -1,7 +1,7 @@
 // The filters of the scan lists, kept in the URL so a filtered list can be
 // reloaded and shared (docs/specs.md, F-011, dashboard and scan history).
 
-import { MODE_LABELS, STATUS_LABELS, type ScanMode, type ScanStatus } from "./format.ts";
+import { STATUS_LABELS, type ScanMode, type ScanStatus } from "./format.ts";
 
 /** Null or no values: not filtered. */
 export interface ScanFilters {
@@ -28,7 +28,8 @@ const MAX_PAGE = 2000;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export const SCAN_STATUSES = Object.keys(STATUS_LABELS) as ScanStatus[];
-export const SCAN_MODES = Object.keys(MODE_LABELS) as ScanMode[];
+/** Without gray box until it can be launched. */
+export const SCAN_MODES: readonly ScanMode[] = ["sast", "black_box"];
 
 /** Reads the URL. Values that are not valid are ignored. */
 export function parseScanFilters(params: URLSearchParams, all = false): ScanFilters {

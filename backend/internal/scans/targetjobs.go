@@ -97,6 +97,7 @@ func (s *Scheduler) findTargetJob(ctx context.Context, q *sqlc.Queries, now time
 		Target: &Target{
 			ID: t.ID, StartURL: t.StartURL, Scope: t.Scope, Full: row.Intensity == IntensityFull,
 			RequestsPerSecond: t.MaxRequestsPerSec, AcceptInvalidCerts: t.AcceptInvalidCerts, LaunchedBy: row.LaunchedBy,
+			TestUser: row.TestUserID,
 		},
 	}, nil
 }
@@ -123,7 +124,7 @@ func (s *Scheduler) permission(ctx context.Context, job ToolJob) (gateway.Scan, 
 		}
 	}
 	missing, err := q.ListMissingTargetVulnerabilities(ctx, sqlc.ListMissingTargetVulnerabilitiesParams{
-		ProjectID: job.ProjectID, Tool: job.Tool, TargetID: t.ID, ScanID: job.ScanID,
+		ProjectID: job.ProjectID, Tool: job.Tool, TargetID: t.ID, TestUserID: t.TestUser, ScanID: job.ScanID,
 	})
 	if err != nil {
 		return gateway.Scan{}, err
@@ -518,5 +519,7 @@ func (job ToolJob) grouped(r result) *vulns.Target {
 	if job.Target == nil {
 		return nil
 	}
-	return &vulns.Target{ID: job.Target.ID, Rules: r.out.Dynamic.Rules, Answered: r.access.Pages, Partial: r.reason != ""}
+	return &vulns.Target{
+		ID: job.Target.ID, TestUser: job.Target.TestUser, Rules: r.out.Dynamic.Rules, Answered: r.access.Pages, Partial: r.reason != "",
+	}
 }

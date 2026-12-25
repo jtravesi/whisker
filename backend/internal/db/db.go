@@ -27,6 +27,9 @@ func Connect(ctx context.Context, connString string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse database configuration: %w", errNoDetail)
 	}
+	// PostgreSQL would spend about a second compiling some lists of findings,
+	// which then take 0.3 s.
+	poolCfg.ConnConfig.RuntimeParams["jit"] = "off"
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create database pool: %w", err)

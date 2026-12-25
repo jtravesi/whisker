@@ -78,8 +78,8 @@ func (f *fixture) agree(p auth.Principal, project *uuid.UUID) {
 	for _, c := range d.Modes {
 		byMode[c.Mode] = c.Count
 	}
-	for mode, categories := range map[string][]string{"sast": {"sast", "sca", "secrets"}, "black_box": {"dast"}} {
-		if got := total(findings.Filter{Categories: categories}); got != byMode[mode] {
+	for _, mode := range []string{"sast", "black_box", "gray_box"} {
+		if got := total(findings.Filter{Modes: []string{mode}}); got != byMode[mode] {
 			f.t.Errorf("%s %s: %d listed, %d counted", p.Username, mode, got, byMode[mode])
 		}
 	}

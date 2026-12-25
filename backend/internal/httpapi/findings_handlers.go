@@ -93,7 +93,7 @@ func toVulnerability(v findings.Vulnerability) Vulnerability {
 		Id: v.ID, Status: VulnerabilityStatus(v.Status), New: v.New, FirstScan: toScanRef(v.First), LastScan: toScanRef(v.Last),
 		Category: FindingCategory(f.Category), Tool: ScanTool(f.Tool), ToolVersion: f.ToolVersion, RuleId: f.RuleID,
 		Title: v.Title, Description: v.Description, Cwe: make([]int64, 0, len(v.CWE)), Cvss: toScores(v.CVSS31, v.CVSS40),
-		Severity: Severity(v.Severity), Confidence: Confidence(f.Confidence), Location: toLocation(f),
+		Severity: Severity(v.Severity), Confidence: Confidence(f.Confidence), Location: toLocation(f), FoundAs: toAllFoundAs(v.FoundAs),
 	}
 	for _, c := range v.CWE {
 		out.Cwe = append(out.Cwe, int64(c))
@@ -113,7 +113,7 @@ func toProjectVulnerability(p findings.Vulnerability) ProjectVulnerability {
 		Id: v.Id, Status: v.Status, New: v.New, FirstScan: v.FirstScan, LastScan: v.LastScan,
 		Category: v.Category, Tool: v.Tool, ToolVersion: v.ToolVersion, RuleId: v.RuleId,
 		Title: v.Title, Description: v.Description, Cwe: v.Cwe, Owasp: v.Owasp, Cvss: v.Cvss,
-		Severity: v.Severity, Confidence: v.Confidence, Location: v.Location,
+		Severity: v.Severity, Confidence: v.Confidence, Location: v.Location, FoundAs: v.FoundAs,
 	}
 	out.Project.Id, out.Project.Name, out.Project.CvssVersion = p.Project.ID, p.Project.Name, CvssVersion(p.Project.CVSSVersion)
 	return out
@@ -137,7 +137,7 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 		Id: v.Id, Status: v.Status, New: v.New, FirstScan: v.FirstScan, LastScan: v.LastScan,
 		Category: v.Category, Tool: v.Tool, ToolVersion: v.ToolVersion, RuleId: v.RuleId,
 		Title: v.Title, Description: v.Description, Cwe: v.Cwe, Owasp: v.Owasp, Cvss: v.Cvss,
-		Severity: v.Severity, Confidence: v.Confidence, Location: v.Location,
+		Severity: v.Severity, Confidence: v.Confidence, Location: v.Location, FoundAs: v.FoundAs,
 		Advisories: make([]Advisory, 0, len(d.Advisories)), Occurrences: make([]Occurrence, 0, len(d.Occurrences)),
 		OccurrencesTotal: d.OccurrencesTotal, Weaknesses: make([]weakness, 0, len(d.CWE)), AttackPatterns: make([]attackPattern, 0, len(d.AttackPatterns)),
 		History: make([]HistoryEntry, 0, len(d.History)), HistoryTotal: d.HistoryTotal,
@@ -154,7 +154,10 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 		}
 	}
 	if e := d.Evidence; e != nil {
-		out.Evidence = &HttpEvidence{Request: toHTTPMessage(e.Request), Response: toHTTPMessage(e.Response), Urls: e.URLs, UrlsTotal: int64(e.URLTotal)}
+		out.Evidence = &HttpEvidence{
+			FoundAs: toFoundAs(e.FoundAs), Request: toHTTPMessage(e.Request), Response: toHTTPMessage(e.Response),
+			Urls: e.URLs, UrlsTotal: int64(e.URLTotal),
+		}
 		if e.Text != "" {
 			out.Evidence.Text = &e.Text
 		}
@@ -198,9 +201,26 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 		})
 	}
 	for _, o := range d.Occurrences {
-		out.Occurrences = append(out.Occurrences, Occurrence{
-			Scan: toScanRef(o.Scan), Tool: ScanTool(o.Finding.Tool), New: o.New, Location: toLocation(o.Finding),
-		})
+		item := Occurrence{Scan: toScanRef(o.Scan), Tool: ScanTool(o.Finding.Tool), New: o.New, Location: toLocation(o.Finding)}
+		if o.Finding.HTTP != nil {
+			item.FoundAs = new(toFoundAs(o.FoundAs))
+		}
+		out.Occurrences = append(out.Occurrences, item)
+	}
+	return out
+}
+
+func toFoundAs(name string) FoundAs {
+	if name == findings.NotSignedIn {
+		return FoundAs{}
+	}
+	return FoundAs{SignedIn: true, TestUser: &name}
+}
+
+func toAllFoundAs(names []string) []FoundAs {
+	out := make([]FoundAs, len(names))
+	for i, n := range names {
+		out[i] = toFoundAs(n)
 	}
 	return out
 }
@@ -308,7 +328,7 @@ func (s *Server) ListVulnerabilities(ctx context.Context, req ListVulnerabilitie
 	}
 	out := VulnerabilityList{
 		Vulnerabilities: make([]Vulnerability, 0, len(page.Vulnerabilities)), Total: page.Total,
-		Severities: toSeverityCounts(page.Severities), Cwes: toInt64s(page.CWEs),
+		Severities: toSeverityCounts(page.Severities), Cwes: toInt64s(page.CWEs), FoundAs: toAllFoundAs(page.FoundAs),
 	}
 	for _, v := range page.Vulnerabilities {
 		out.Vulnerabilities = append(out.Vulnerabilities, toVulnerability(v))
@@ -325,7 +345,7 @@ func (s *Server) ListAllVulnerabilities(ctx context.Context, req ListAllVulnerab
 	}
 	r := req.Params
 	page, err := s.findings.ListAll(ctx, p, r.ProjectId, toFilter(ListVulnerabilitiesParams{
-		ScanId: r.ScanId, Q: r.Q, Severity: r.Severity, Cvss: r.Cvss, Status: r.Status, Category: r.Category, Tool: r.Tool,
+		ScanId: r.ScanId, Q: r.Q, Severity: r.Severity, Cvss: r.Cvss, Status: r.Status, Category: r.Category, Tool: r.Tool, Mode: r.Mode,
 		Cwe: r.Cwe, Owasp: r.Owasp, New: r.New, Limit: r.Limit, Offset: r.Offset,
 	}))
 	if r, ok := findingError(err); ok {
@@ -455,12 +475,25 @@ func values[To, From ~string](from *[]From) []To {
 // owaspYear ends the category IDs stored; the API's codes leave it out.
 const owaspYear = ":2025"
 
+// foundAsUser goes before the name of a test user in the found_as parameter.
+const foundAsUser = "user:"
+
 // toFilter converts parameters that the spec has already validated.
 func toFilter(r ListVulnerabilitiesParams) findings.Filter {
 	f := findings.Filter{
 		ScanID: r.ScanId, Severities: values[findings.Severity](r.Severity), Statuses: values[string](r.Status),
 		Categories: values[string](r.Category), Tools: values[string](r.Tool), OWASP: values[string](r.Owasp),
-		New: r.New != nil && *r.New,
+		Modes: values[string](r.Mode), New: r.New != nil && *r.New,
+	}
+	if r.FoundAs != nil {
+		for _, who := range *r.FoundAs {
+			// The rest is "nobody".
+			name, _ := strings.CutPrefix(who, foundAsUser)
+			if name == who {
+				name = findings.NotSignedIn
+			}
+			f.FoundAs = append(f.FoundAs, name)
+		}
 	}
 	f.Limit, f.Offset = pageOf(r.Limit, r.Offset)
 	if r.Q != nil {

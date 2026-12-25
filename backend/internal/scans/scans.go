@@ -40,15 +40,17 @@ const (
 	StatusCancelled Status = "cancelled"
 )
 
-// Scan modes. ModeSAST analyses the code of an upload, and ModeBlackBox a
-// target, without credentials.
+// Scan modes. ModeSAST analyses the code of an upload, ModeBlackBox a target
+// without credentials, and ModeGrayBox a target as one of its test users
+// (F-008), which cannot be launched yet.
 const (
 	ModeSAST     = "sast"
 	ModeBlackBox = "black_box"
+	ModeGrayBox  = "gray_box"
 )
 
 // Modes lists them.
-var Modes = []string{ModeSAST, ModeBlackBox}
+var Modes = []string{ModeSAST, ModeBlackBox, ModeGrayBox}
 
 // Intensities of a scan of a target.
 const (
