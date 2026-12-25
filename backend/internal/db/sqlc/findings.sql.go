@@ -49,6 +49,46 @@ func (q *Queries) GetProjectCVSSVersion(ctx context.Context, id uuid.UUID) (stri
 	return cvss_version, err
 }
 
+const hideSecretLines = `-- name: HideSecretLines :execrows
+WITH secrets AS (
+    SELECT s.file_path, range_agg(int8range(s.start_line, s.end_line, '[]')) AS lines
+    FROM findings s
+    WHERE s.scan_id = $1 AND s.category = 'secrets'
+    GROUP BY s.file_path
+), hits AS (
+    SELECT c.id, array_agg(n::int ORDER BY n) AS lines
+    FROM findings c
+    JOIN secrets ON secrets.file_path = c.file_path
+    CROSS JOIN LATERAL generate_series(
+        c.start_line::bigint - cardinality(c.context_before), c.end_line::bigint + cardinality(c.context_after)) AS n
+    WHERE c.scan_id = $1 AND c.context_before IS NOT NULL
+      AND n NOT BETWEEN c.start_line AND c.end_line AND secrets.lines @> n
+    GROUP BY c.id
+)
+UPDATE findings f
+SET context_before = ARRAY(
+        SELECT CASE WHEN f.start_line - cardinality(f.context_before) - 1 + b.i = ANY (hits.lines) THEN '' ELSE b.line END
+        FROM unnest(f.context_before) WITH ORDINALITY AS b (line, i) ORDER BY b.i),
+    context_after = ARRAY(
+        SELECT CASE WHEN f.end_line + a.i = ANY (hits.lines) THEN '' ELSE a.line END
+        FROM unnest(f.context_after) WITH ORDINALITY AS a (line, i) ORDER BY a.i),
+    context_hidden = hits.lines
+FROM hits
+WHERE f.id = hits.id
+`
+
+// Empties the lines around the scan's code findings that have one of its
+// secrets (SEC-42). The tools of a scan end in any order, so it runs after
+// each. Ranges are merged by file, so the time does not depend on how many
+// secrets and findings share one.
+func (q *Queries) HideSecretLines(ctx context.Context, scanID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, hideSecretLines, scanID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 type InsertFindingEvidenceParams struct {
 	FindingID          uuid.UUID
 	Evidence           string
@@ -100,6 +140,8 @@ type InsertFindingsParams struct {
 	Param            *string
 	Fingerprint      []byte
 	CreatedAt        time.Time
+	ContextBefore    []string
+	ContextAfter     []string
 }
 
 const scanInProject = `-- name: ScanInProject :one

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -59,6 +60,10 @@ func (t fakeTool) Parse(_ context.Context, _ ToolJob, res jobs.Result) (Outcome,
 		return Outcome{Findings: []Finding{sampleSCA()}, Manifests: new(3), DatabaseUpdatedAt: new(dbDate)}, nil
 	case "secret":
 		return Outcome{Findings: []Finding{sampleSecret()}}, nil
+	case "context", "no context":
+		return Outcome{Findings: contextFindings(out == "context")}, nil
+	case "secrets around":
+		return Outcome{Findings: secretsAround()}, nil
 	}
 	if out == "huge" {
 		return Outcome{}, ErrOutputTooLarge
@@ -318,6 +323,119 @@ func TestFindingsStoredWithTheJob(t *testing.T) {
 	}
 }
 
+// contextFindings are two in one file, at lines 6 and 12, and one in another.
+func contextFindings(with bool) []Finding {
+	fs := []Finding{sampleFinding(5), sampleFinding(11), sampleFinding(5)}
+	for i := range fs {
+		fs[i].File = "app/a.py"
+		if with {
+			fs[i].Context = &CodeContext{Before: []string{"b1", "b2", "b3"}, After: []string{"a1", "a2"}}
+		}
+	}
+	fs[2].File = "app/b.py"
+	return fs
+}
+
+// secretsAround has secrets in the lines 1 to 4, 6, 8 and 9 of app/a.py.
+func secretsAround() []Finding {
+	var fs []Finding
+	for _, lines := range [][2]int{{1, 4}, {6, 6}, {8, 8}, {8, 9}, {9, 9}} {
+		s := sampleSecret()
+		s.File, s.StartLine, s.EndLine = "app/a.py", lines[0], lines[1]
+		fs = append(fs, s)
+	}
+	return fs
+}
+
+// Whichever tool ends first, a line with a secret is not kept (SEC-42).
+func TestSecretsAroundCodeAreHidden(t *testing.T) {
+	outputs := map[string]string{"opengrep": "context", "trivy-sca": "secrets around"}
+	for _, first := range []string{"opengrep", "trivy-sca"} {
+		t.Run(first+" first", func(t *testing.T) {
+			f := newSchedFixture(t, fakeTool{name: "opengrep", timeout: time.Minute}, fakeTool{name: "trivy-sca", timeout: time.Minute})
+			s := f.launch(f.upload(f.project, "ready"), "opengrep", "trivy-sca")
+			claimed := []ToolJob{f.claim(), f.claim()}
+			if claimed[0].Tool != first {
+				slices.Reverse(claimed)
+			}
+			for _, j := range claimed {
+				f.box.returns(stdout(outputs[j.Tool]), nil)
+				f.sched.Process(f.ctx, j)
+			}
+			got := map[string]string{}
+			for _, r := range f.findings(s.ID) {
+				if r.Category == "sast" {
+					got[fmt.Sprintf("%s:%d", *r.FilePath, *r.StartLine)] = fmt.Sprintf("%q %s %q %v", r.ContextBefore, *r.Snippet, r.ContextAfter, r.ContextHidden)
+				} else if r.ContextBefore != nil || r.ContextAfter != nil || r.ContextHidden != nil {
+					t.Errorf("a secret has lines around it: %+v", r)
+				}
+			}
+			want := map[string]string{
+				"app/a.py:6":  `["" "" "b3"] eval(x) ["a1" ""] [3 4 8]`,
+				"app/a.py:12": `["" "b2" "b3"] eval(x) ["a1" "a2"] [9]`,
+				"app/b.py:6":  `["b1" "b2" "b3"] eval(x) ["a1" "a2"] []`,
+			}
+			if !maps.Equal(got, want) {
+				t.Fatalf("got %v", got)
+			}
+		})
+	}
+}
+
+// The lines around are not part of what identifies a vulnerability.
+func TestContextDoesNotChangeTheFingerprint(t *testing.T) {
+	var got [2][]string
+	for i, out := range []string{"no context", "context"} {
+		f := newSchedFixture(t)
+		s := f.launch(f.upload(f.project, "ready"), "opengrep")
+		f.box.returns(stdout(out), nil)
+		f.sched.Process(f.ctx, f.claim())
+		for _, r := range f.findings(s.ID) {
+			if (r.ContextBefore != nil) != (out == "context") || (r.ContextAfter != nil) != (out == "context") {
+				t.Fatalf("%s: %+v", out, r)
+			}
+			got[i] = append(got[i], fmt.Sprintf("%s:%d %x", *r.FilePath, *r.StartLine, r.Fingerprint))
+		}
+		slices.Sort(got[i])
+	}
+	if len(got[0]) != 3 || !slices.Equal(got[0], got[1]) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// A file full of findings and secrets does not slow a scan down.
+func TestHideSecretLinesScales(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.launch(f.upload(f.project, "ready"), "opengrep")
+	j := f.claim()
+	fs := make([]Finding, 0, 40000)
+	for i := range 20000 {
+		code, secret := contextFindings(true)[0], sampleSecret()
+		code.StartLine, code.EndLine = 3*i+6, 3*i+6
+		secret.File, secret.StartLine, secret.EndLine = code.File, 2*i+2, 2*i+2
+		fs = append(fs, code, secret)
+	}
+	rows, _ := findingRows(j, fs, f.clock)
+	tx, err := f.pool.Begin(f.ctx) // never committed: they have no vulnerabilities
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	if _, err := sqlc.New(tx).InsertFindings(f.ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	n, err := sqlc.New(tx).HideSecretLines(f.ctx, s.ID)
+	if err != nil || n < 10000 {
+		t.Fatalf("%d hidden, %v", n, err)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("took %s", took)
+	} else {
+		t.Logf("took %s for %d findings", took, n)
+	}
+}
+
 func sampleDAST() Finding {
 	f := sampleFinding(0)
 	f.Category, f.File, f.Snippet = CategoryDAST, "", ""
@@ -332,24 +450,33 @@ func TestCheckOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string]func(*Finding){
-		"no rule":          func(f *Finding) { f.RuleID = "" },
-		"no title":         func(f *Finding) { f.Title = "" },
-		"long title":       func(f *Finding) { f.Title = strings.Repeat("t", MaxTitle+1) },
-		"invalid utf-8":    func(f *Finding) { f.Snippet = "a\xffb" },
-		"nul":              func(f *Finding) { f.Snippet = "a\x00b" },
-		"long snippet":     func(f *Finding) { f.Snippet = strings.Repeat("é", MaxSnippet/2+1) },
-		"long path":        func(f *Finding) { f.File = strings.Repeat("a", MaxFilePath+1) },
-		"no cwe":           func(f *Finding) { f.CWE = nil },
-		"zero cwe":         func(f *Finding) { f.CWE = []int{0} },
-		"bad owasp":        func(f *Finding) { f.OWASP = "A11:2025" },
-		"bad confidence":   func(f *Finding) { f.Confidence = "sure" },
-		"bad vector":       func(f *Finding) { f.CVSS40Vector = "CVSS:3.1/AV:N" },
-		"score over 10":    func(f *Finding) { f.CVSS31Score = 10.5 },
-		"line 0":           func(f *Finding) { f.StartLine = 0 },
-		"end before start": func(f *Finding) { f.StartLine, f.EndLine = 5, 4 },
-		"column 0":         func(f *Finding) { f.EndCol = 0 },
-		"no tool version":  func(f *Finding) { f.ToolVersion = "" },
-		"long description": func(f *Finding) { f.Description = strings.Repeat("d", MaxDescription+1) },
+		"no rule":       func(f *Finding) { f.RuleID = "" },
+		"no title":      func(f *Finding) { f.Title = "" },
+		"long title":    func(f *Finding) { f.Title = strings.Repeat("t", MaxTitle+1) },
+		"invalid utf-8": func(f *Finding) { f.Snippet = "a\xffb" },
+		"nul":           func(f *Finding) { f.Snippet = "a\x00b" },
+		"many lines around": func(f *Finding) {
+			f.Context = &CodeContext{After: make([]string, MaxContextLines+1)}
+		},
+		"lines before the first": func(f *Finding) { f.Context = &CodeContext{Before: []string{"a"}} },
+		"long line around": func(f *Finding) {
+			f.Context = &CodeContext{After: []string{strings.Repeat("x", MaxContextLine+1)}}
+		},
+		"line break around": func(f *Finding) { f.Context = &CodeContext{After: []string{"a\nb"}} },
+		"nul around":        func(f *Finding) { f.Context = &CodeContext{After: []string{"a\x00b"}} },
+		"long snippet":      func(f *Finding) { f.Snippet = strings.Repeat("é", MaxSnippet/2+1) },
+		"long path":         func(f *Finding) { f.File = strings.Repeat("a", MaxFilePath+1) },
+		"no cwe":            func(f *Finding) { f.CWE = nil },
+		"zero cwe":          func(f *Finding) { f.CWE = []int{0} },
+		"bad owasp":         func(f *Finding) { f.OWASP = "A11:2025" },
+		"bad confidence":    func(f *Finding) { f.Confidence = "sure" },
+		"bad vector":        func(f *Finding) { f.CVSS40Vector = "CVSS:3.1/AV:N" },
+		"score over 10":     func(f *Finding) { f.CVSS31Score = 10.5 },
+		"line 0":            func(f *Finding) { f.StartLine = 0 },
+		"end before start":  func(f *Finding) { f.StartLine, f.EndLine = 5, 4 },
+		"column 0":          func(f *Finding) { f.EndCol = 0 },
+		"no tool version":   func(f *Finding) { f.ToolVersion = "" },
+		"long description":  func(f *Finding) { f.Description = strings.Repeat("d", MaxDescription+1) },
 	}
 	for name, mutate := range cases {
 		bad := ok
@@ -369,6 +496,7 @@ func TestCheckOutcome(t *testing.T) {
 		"dependency with a snippet": {sampleSCA(), func(f *Finding) { f.Snippet = "x" }},
 		"no version":                {sampleSCA(), func(f *Finding) { f.Dependency = &Dependency{Package: "a", Ecosystem: "npm"} }},
 		"bad ecosystem":             {sampleSCA(), func(f *Finding) { f.Dependency = &Dependency{Package: "a", InstalledVersion: "1", Ecosystem: "<b>"} }},
+		"secret with lines around":  {sampleSecret(), func(f *Finding) { f.Context = &CodeContext{} }},
 		"secret with a snippet":     {sampleSecret(), func(f *Finding) { f.Snippet = "password = 1" }},
 		"secret without type":       {sampleSecret(), func(f *Finding) { f.SecretType = "" }},
 		"secret without line":       {sampleSecret(), func(f *Finding) { f.StartLine, f.EndLine = 0, 0 }},

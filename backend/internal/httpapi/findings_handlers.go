@@ -147,6 +147,12 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 			Reproduction: toReportText(d.Texts[findings.TextReproduction]),
 		},
 	}
+	if c := d.Lead.Context; c != nil {
+		out.Location.Context = &CodeContext{Before: c.Before, After: c.After, HiddenLines: make([]int64, len(c.Hidden))}
+		for i, n := range c.Hidden {
+			out.Location.Context.HiddenLines[i] = int64(n)
+		}
+	}
 	if e := d.Evidence; e != nil {
 		out.Evidence = &HttpEvidence{Request: toHTTPMessage(e.Request), Response: toHTTPMessage(e.Response), Urls: e.URLs, UrlsTotal: int64(e.URLTotal)}
 		if e.Text != "" {

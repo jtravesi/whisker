@@ -46,7 +46,7 @@ Baseline: **OWASP ASVS 5.0 level 2**. Requirement IDs (`SEC-xx`) are referenced 
 |---|---|
 | SEC-40 | Target credentials, tokens, TOTP seeds and login scripts encrypted at rest with a key provided via environment, never stored in the DB |
 | SEC-41 | Secrets are never returned by the API, written to logs, included in reports or error messages |
-| SEC-42 | Secrets found by the secrets scanner are stored redacted |
+| SEC-42 | Secrets found by the secrets scanner are stored redacted. The lines kept around a code finding leave out those where the same scan found a secret |
 | SEC-43 | Uploaded code and raw outputs have a configurable retention period and can be purged per project |
 
 ## 6. Web security

@@ -546,6 +546,11 @@ table.tableAll td {
   white-space: pre;
   padding-right: 16px;
 }
+.lineHidden {
+  font-style: italic;
+  color: var(--color-code-line-number);
+  user-select: none;
+}
 .noCode {
   margin: 0;
   font-size: 13px;

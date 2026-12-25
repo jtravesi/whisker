@@ -86,6 +86,9 @@ type Finding struct {
 	HttpMethod       *string
 	Url              *string
 	Param            *string
+	ContextBefore    []string
+	ContextAfter     []string
+	ContextHidden    []int32
 }
 
 type FindingEvidence struct {

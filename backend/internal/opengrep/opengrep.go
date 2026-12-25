@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jtravesi/whisker/backend/internal/jobs"
+	"github.com/jtravesi/whisker/backend/internal/opengrep/codelines"
 	"github.com/jtravesi/whisker/backend/internal/scans"
 )
 
@@ -98,6 +99,11 @@ func (t *Tool) Spec(job scans.ToolJob) (jobs.Spec, error) {
 	// alone (counted as a file with errors) instead of the whole job.
 	ruleMemMiB := max(t.cfg.MemoryBytes*3/4/cpus>>20, 64)
 	cmd := []string{
+		// For opengrepscan; the rest is for Opengrep.
+		"-root", scans.CodePath, "-timeout", t.cfg.Timeout.String(),
+		"-max-output", strconv.Itoa(t.cfg.MaxOutputBytes),
+		// It is in memory while Opengrep still runs, up to three times.
+		"-max-kept", strconv.FormatInt(t.cfg.MemoryBytes/32, 10), "--",
 		"scan", "--json", "--verbose",
 		"--config", RulesPath,
 		// The rule IDs as written, without the config path prefix.
@@ -120,7 +126,7 @@ func (t *Tool) Spec(job scans.ToolJob) (jobs.Spec, error) {
 	cmd = append(cmd, scans.CodePath)
 	return jobs.Spec{
 		Image:      t.cfg.Image,
-		Entrypoint: []string{"/usr/local/bin/opengrep"},
+		Entrypoint: []string{"/usr/local/bin/opengrepscan"},
 		Cmd:        cmd,
 		Mounts:     []jobs.Mount{{Volume: job.CodeVolume, Target: scans.CodePath, ReadOnly: true}},
 		Limits: jobs.Limits{
@@ -192,10 +198,11 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 	if !bytes.HasPrefix(res.Stdout, header) {
 		return scans.Outcome{}, fmt.Errorf("%w: the start of the output was rotated away", scans.ErrOutputTooLarge)
 	}
+	stdout, added := codelines.Split(res.Stdout)
 	// Unmarshal, not a Decoder: no second copy of up to MaxOutputBytes, and
 	// trailing data is refused.
 	var out output
-	if err := json.Unmarshal(res.Stdout, &out); err != nil {
+	if err := json.Unmarshal(stdout, &out); err != nil {
 		return scans.Outcome{}, fmt.Errorf("decode opengrep output: %w", err)
 	}
 	if out.Version == nil {
@@ -205,13 +212,27 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 		return scans.Outcome{}, fmt.Errorf("%w: %d results", scans.ErrOutputTooLarge, len(out.Results))
 	}
 	log := t.logger.With("scan_id", job.ScanID, "job_id", job.ID)
+	var around map[int]codelines.Around
+	if added != nil {
+		var err error
+		if around, err = codelines.Read(added, len(out.Results)); err != nil {
+			log.WarnContext(ctx, "the lines around the opengrep results are not valid", "error", err)
+			around = nil
+		}
+	}
 	findings := make([]scans.Finding, 0, len(out.Results))
 	dropped := map[string]int{}
-	for _, r := range out.Results {
+	for i, r := range out.Results {
 		f, reason := t.finding(r)
 		if reason != "" {
 			dropped[reason]++
 			continue
+		}
+		if a, ok := around[i]; ok {
+			c := scans.CodeContext{Before: codelines.Clean(a.Before), After: codelines.Clean(a.After)}
+			if len(c.Before) < f.StartLine {
+				f.Context = &c
+			}
 		}
 		findings = append(findings, f)
 	}

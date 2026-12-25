@@ -265,13 +265,16 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
 - The severity shown is the qualitative rating of the CVSS score in the version the project displays (F-002 setting).
 - A result whose path is absolute, contains `..` or lies outside the code root is dropped and logged.
 - Snippets are stored as plain text and always escaped when displayed (SEC-16).
+- The finding also keeps up to 5 lines of code before and 5 after the matched ones, each cut at 400 bytes. They are read inside the scan job, only from regular files under the code root. They are not part of what identifies a vulnerability (F-011).
+- A line around with a secret that the same scan found is not kept, whichever tool ends first (SEC-42). The lines around are not shown until the scan ends. If the secrets tool was not chosen, failed or was cancelled, no secret is known and no line is hidden.
+- The lines around are an extra: when they cannot be read or do not fit in the job's time, memory or output limits, the finding is stored without them. Findings of earlier versions have none.
 
 **Audit log (SEC-60, SEC-61)**
 - Audited events: scan launched (scan ID and number, mode, tools, upload ID) and scan cancelled. Each entry records the project ID and who did it.
 
 **Findings screens**
 - The project opens on its **Findings** tab, which lists its open vulnerabilities, most severe first, 50 per page. A scan selector shows what one scan found instead, and the URL keeps the choice (`?scan=<id>`) (0.2, F-011; in 0.1 the tab listed the findings of one scan). A newer scan still running is announced above the table. A failed or cancelled scan says where the findings of the tools that did not finish come from.
-- A finding's page shows its severity, status, confidence, tool and rule, the scans it was first and last seen in, both CVSS versions (the project's first), its CWE IDs and OWASP category, the location with the stored snippet, its occurrences, and the tool's description as plain text.
+- A finding's page shows its severity, status, confidence, tool and rule, the scans it was first and last seen in, both CVSS versions (the project's first), its CWE IDs and OWASP category, the location with the stored snippet and the lines around it (only the matched ones are highlighted), its occurrences, and the tool's description as plain text.
 
 **API**
 - Scans: launch, list a project's scans (newest first), get a scan with its jobs and each job's finding count, and cancel. Project-scoped: `analyst` to launch and cancel, `viewer` to read (SEC-30, SEC-31).

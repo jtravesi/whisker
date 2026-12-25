@@ -149,6 +149,32 @@ describe("FindingDetailPage", () => {
     expect(cvss.getByText("9.3").parentElement?.textContent).toBe("CVSS 4.0 9.3");
   });
 
+  it("shows the lines around the matched ones, and highlights only those", async () => {
+    const { location } = vulnerability();
+    setup(
+      project(),
+      vulnerability({
+        location: {
+          ...location,
+          start_line: 3,
+          end_line: 3,
+          snippet: "query(sql);\n",
+          context: { before: ["", "<b>a</b>"], after: ["}"], hidden_lines: [1] },
+        },
+      }),
+    );
+    await screen.findByRole("region", { name: "Location · code" });
+    const lines = [...document.querySelectorAll("pre > div")];
+    expect(lines.map((l) => l.textContent)).toEqual([
+      "1Hidden: this line has a secret",
+      "2<b>a</b>",
+      "3query(sql);",
+      "4}",
+    ]);
+    expect(lines.map((l) => l.className.includes("codeHit"))).toEqual([false, false, true, false]);
+    expect(document.querySelector("pre b")).toBeNull();
+  });
+
   it("numbers the snippet from the finding's line and highlights it", async () => {
     setup(
       project(),

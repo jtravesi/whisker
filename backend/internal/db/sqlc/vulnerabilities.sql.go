@@ -207,7 +207,7 @@ func (q *Queries) FixVulnerabilities(ctx context.Context, arg FixVulnerabilities
 
 const getVulnerability = `-- name: GetVulnerability :one
 SELECT v.id, v.status, v.created_at, v.texts_version, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
-    v.fingerprint, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint, f.http_method, f.url, f.param
+    (b.finished_at IS NOT NULL)::bool AS last_scan_finished, v.fingerprint, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint, f.http_method, f.url, f.param, f.context_before, f.context_after, f.context_hidden
 FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN $1::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
 JOIN scans a ON a.id = v.first_scan_id
@@ -222,16 +222,17 @@ type GetVulnerabilityParams struct {
 }
 
 type GetVulnerabilityRow struct {
-	ID              uuid.UUID
-	Status          string
-	CreatedAt       time.Time
-	TextsVersion    int32
-	FirstScanID     uuid.UUID
-	FirstScanNumber int32
-	LastScanID      uuid.UUID
-	LastScanNumber  int32
-	Fingerprint     []byte
-	Finding         Finding
+	ID               uuid.UUID
+	Status           string
+	CreatedAt        time.Time
+	TextsVersion     int32
+	FirstScanID      uuid.UUID
+	FirstScanNumber  int32
+	LastScanID       uuid.UUID
+	LastScanNumber   int32
+	LastScanFinished bool
+	Fingerprint      []byte
+	Finding          Finding
 }
 
 func (q *Queries) GetVulnerability(ctx context.Context, arg GetVulnerabilityParams) (GetVulnerabilityRow, error) {
@@ -246,6 +247,7 @@ func (q *Queries) GetVulnerability(ctx context.Context, arg GetVulnerabilityPara
 		&i.FirstScanNumber,
 		&i.LastScanID,
 		&i.LastScanNumber,
+		&i.LastScanFinished,
 		&i.Fingerprint,
 		&i.Finding.ID,
 		&i.Finding.ProjectID,
@@ -282,6 +284,9 @@ func (q *Queries) GetVulnerability(ctx context.Context, arg GetVulnerabilityPara
 		&i.Finding.HttpMethod,
 		&i.Finding.Url,
 		&i.Finding.Param,
+		&i.Finding.ContextBefore,
+		&i.Finding.ContextAfter,
+		&i.Finding.ContextHidden,
 	)
 	return i, err
 }
@@ -431,7 +436,7 @@ func (q *Queries) ListMissingVulnerabilities(ctx context.Context, arg ListMissin
 }
 
 const listOccurrences = `-- name: ListOccurrences :many
-SELECT s.number AS scan_number, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint, f.http_method, f.url, f.param
+SELECT s.number AS scan_number, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint, f.http_method, f.url, f.param, f.context_before, f.context_after, f.context_hidden
 FROM (
     SELECT DISTINCT ON (x.scan_id) x.id FROM findings x
     WHERE x.project_id = $1 AND x.fingerprint = $2
@@ -502,6 +507,9 @@ func (q *Queries) ListOccurrences(ctx context.Context, arg ListOccurrencesParams
 			&i.Finding.HttpMethod,
 			&i.Finding.Url,
 			&i.Finding.Param,
+			&i.Finding.ContextBefore,
+			&i.Finding.ContextAfter,
+			&i.Finding.ContextHidden,
 		); err != nil {
 			return nil, err
 		}
@@ -515,7 +523,7 @@ func (q *Queries) ListOccurrences(ctx context.Context, arg ListOccurrencesParams
 
 const listVulnerabilities = `-- name: ListVulnerabilities :many
 SELECT v.id, v.status, v.first_scan_id, a.number AS first_scan_number, v.last_scan_id, b.number AS last_scan_number,
-    v.project_id, p.name AS project_name, p.cvss_version, t.body AS edited_title, d.body AS edited_description, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint, f.http_method, f.url, f.param
+    v.project_id, p.name AS project_name, p.cvss_version, t.body AS edited_title, d.body AS edited_description, f.id, f.project_id, f.scan_id, f.scan_job_id, f.tool, f.tool_version, f.rule_id, f.title, f.description, f.cwe, f.owasp, f.confidence, f.cvss31_vector, f.cvss31_score, f.cvss40_vector, f.cvss40_score, f.file_path, f.start_line, f.start_col, f.end_line, f.end_col, f.snippet, f.created_at, f.category, f.cvss31_estimated, f.cvss40_estimated, f.package, f.installed_version, f.fixed_version, f.ecosystem, f.secret_type, f.fingerprint, f.http_method, f.url, f.param, f.context_before, f.context_after, f.context_hidden
 FROM vulnerabilities v
 LEFT JOIN vulnerability_texts t ON t.vulnerability_id = v.id AND t.field = 'title'
 LEFT JOIN vulnerability_texts d ON d.vulnerability_id = v.id AND d.field = 'description'
@@ -600,6 +608,9 @@ func (q *Queries) ListVulnerabilities(ctx context.Context, ids []uuid.UUID) ([]L
 			&i.Finding.HttpMethod,
 			&i.Finding.Url,
 			&i.Finding.Param,
+			&i.Finding.ContextBefore,
+			&i.Finding.ContextAfter,
+			&i.Finding.ContextHidden,
 		); err != nil {
 			return nil, err
 		}

@@ -145,23 +145,26 @@ export function SeveritySummary({
 }
 
 /**
- * The stored snippet with line numbers. The snippet holds the lines the tool
- * matched, so every line is highlighted. Plain text only (SEC-16).
+ * The code of a finding with line numbers: the lines that the tool matched,
+ * highlighted, and those around them. Plain text only (SEC-16).
  */
 export function CodePanel({ location }: { location: FindingLocation }) {
   const lines = snippetLines(location);
-  const { start_line: first = 0, end_line: last = 0 } = location;
   if (lines.length === 0) {
     return <p className={s.noCode}>The tool reported no code for this finding.</p>;
   }
   return (
     <pre className={s.code}>
-      {lines.map(({ n, text }) => (
-        <div key={n} className={cx(s.codeLine, n >= first && n <= last && s.codeHit)}>
+      {lines.map(({ n, text, hit, hidden }) => (
+        <div key={n} className={cx(s.codeLine, hit && s.codeHit)}>
           <span aria-hidden="true" className={s.lineNo}>
             {n}
           </span>
-          <span className={s.lineText}>{text}</span>
+          {hidden ? (
+            <span className={cx(s.lineText, s.lineHidden)}>Hidden: this line has a secret</span>
+          ) : (
+            <span className={s.lineText}>{text}</span>
+          )}
         </div>
       ))}
     </pre>

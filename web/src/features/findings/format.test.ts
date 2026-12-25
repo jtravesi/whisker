@@ -68,13 +68,39 @@ describe("finding formatting", () => {
     expect(secretPlace({ ...l, end_line: 1 })).toBe("certs/server.pem:1");
   });
 
+  it("numbers the lines around the snippet and knows which are hidden", () => {
+    const l = {
+      ...vulnerability().location,
+      start_line: 3,
+      end_line: 4,
+      snippet: "c\nd\n",
+      context: { before: ["a", ""], after: ["e", ""], hidden_lines: [2, 6] },
+    };
+    const line = (n: number, text: string, hit = false, hidden = false) => ({
+      n,
+      text,
+      hit,
+      hidden,
+    });
+    expect(snippetLines(l)).toEqual([
+      line(1, "a"),
+      line(2, "", false, true),
+      line(3, "c", true),
+      line(4, "d", true),
+      line(5, "e"),
+      line(6, "", false, true),
+    ]);
+    // Only the first lines of a long match are kept.
+    expect(snippetLines({ ...l, end_line: 40 }).map((x) => x.n)).toEqual([1, 2, 3, 4, 41, 42]);
+  });
+
   it("numbers snippet lines from the first line, without the final newline", () => {
     const l = { ...vulnerability().location, start_line: 7, snippet: "a\r\nb\n\nc\n" };
     expect(snippetLines(l)).toEqual([
-      { n: 7, text: "a" },
-      { n: 8, text: "b" },
-      { n: 9, text: "" },
-      { n: 10, text: "c" },
+      { n: 7, text: "a", hit: true, hidden: false },
+      { n: 8, text: "b", hit: true, hidden: false },
+      { n: 9, text: "", hit: true, hidden: false },
+      { n: 10, text: "c", hit: true, hidden: false },
     ]);
     expect(snippetLines({ ...l, snippet: "" })).toEqual([]);
   });

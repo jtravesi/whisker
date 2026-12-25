@@ -1978,6 +1978,7 @@ export interface components {
             end_column?: number;
             /** @description Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed. */
             snippet?: string;
+            context?: components["schemas"]["CodeContext"];
             dependency?: {
                 package: string;
                 installed_version: string;
@@ -1999,6 +2000,15 @@ export interface components {
                 /** @description Parameter, header or cookie; absent when it is about the whole page */
                 parameter?: string;
             };
+        };
+        /** @description The lines of code around a `sast` finding, up to 5 at each side, without line breaks and cut when they are very long. Plain text, like the snippet. Only in the `location` of a single vulnerability. Absent when they are not known, as in scans of earlier versions, and until its last scan ends, because that scan may still find a secret in them. */
+        CodeContext: {
+            /** @description The lines that end just before `start_line` */
+            before: string[];
+            /** @description The lines that start just after `end_line` */
+            after: string[];
+            /** @description Numbers of the lines that are empty here because the scan found a secret in them (SEC-42) */
+            hidden_lines: number[];
         };
         /** @description A request or a response, as plain text (SEC-16). The values of its cookies and credentials are masked. */
         HttpMessage: {
