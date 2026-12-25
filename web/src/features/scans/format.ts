@@ -31,9 +31,12 @@ export const STATUS_LABELS: Record<ScanStatus, string> = {
   cancelled: "Cancelled",
 };
 
-export const MODE_LABELS: Record<ScanMode, string> = { sast: "SAST only" };
+export const MODE_LABELS: Record<ScanMode, string> = {
+  sast: "SAST only",
+  black_box: "Black box",
+};
 /** The mode as the New scan launch bar names it. */
-export const MODE_SHORT: Record<ScanMode, string> = { sast: "SAST" };
+export const MODE_SHORT: Record<ScanMode, string> = { sast: "SAST", black_box: "Black box" };
 
 export const SCAN_FAIL_LABELS: Record<NonNullable<Scan["fail_reason"]>, string> = {
   upload_rejected: "Upload rejected",
@@ -53,6 +56,18 @@ export const JOB_FAILURES: Record<ScanJobFailReason, { label: string; hint: stri
   output_too_large: {
     label: "Output too large",
     hint: "The tool produced more results than whisker accepts from one job.",
+  },
+  target_unreachable: {
+    label: "Target unreachable",
+    hint: "whisker could not connect to the target.",
+  },
+  invalid_certificate: {
+    label: "Invalid certificate",
+    hint: "The certificate of the target is not valid.",
+  },
+  address_not_allowed: {
+    label: "Address not allowed",
+    hint: "The target now resolves to an address that is not approved.",
   },
 };
 
@@ -94,14 +109,13 @@ export function rejectionText(reason: RejectReason): string {
  */
 export const TOOLS: Record<
   ScanTool,
-  { name: string; label: string; kind: string; line: string; group: "Code"; filesHint?: string }
+  { name: string; label: string; kind: string; line: string; filesHint?: string }
 > = {
   opengrep: {
     name: "Opengrep",
     label: "Opengrep",
     kind: "Code analysis",
     line: "generic rules for JavaScript/TypeScript, Python, Java, PHP and Go",
-    group: "Code",
     filesHint:
       "Skipped: over the file size limit, minified, or in dependency folders such as node_modules.",
   },
@@ -110,14 +124,18 @@ export const TOOLS: Record<
     label: "Trivy (dependencies)",
     kind: "Dependencies",
     line: "offline database",
-    group: "Code",
   },
   "trivy-secrets": {
     name: "Trivy",
     label: "Trivy (secrets)",
     kind: "Secrets",
     line: "stored redacted, the full value is never kept",
-    group: "Code",
+  },
+  zap: {
+    name: "ZAP",
+    label: "ZAP",
+    kind: "Web application",
+    line: "crawl and passive scan, or also an active scan",
   },
 };
 
@@ -135,6 +153,11 @@ export function isActive(status: ScanStatus): boolean {
 /** An upload a scan can still be launched on (it may still be extracting). */
 export function isUsable(u: Pick<CodeUpload, "status" | "files_deleted_at">): boolean {
   return u.status !== "rejected" && !u.files_deleted_at;
+}
+
+/** What a scan ran on: the archive of its code, or its target. */
+export function inputName(scan: Pick<Scan, "upload" | "target">): string {
+  return scan.upload?.file_name ?? scan.target?.name ?? "—";
 }
 
 /** The findings column: blank while the scan runs, else the sum of its jobs. */

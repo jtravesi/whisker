@@ -17,18 +17,25 @@ type Dashboard struct {
 	Projects int64
 	// HasFinishedScan: a scan of any of them is done, failed or cancelled.
 	HasFinishedScan bool
-	// Severities, OWASP and Tools count open and confirmed ones; Statuses,
-	// all of them.
+	// Severities, OWASP, Modes and Tools count open and confirmed ones;
+	// Statuses, all of them.
 	Severities map[Severity]int64
 	Statuses   map[string]int64
-	// OWASP and Tools have only what has any, highest count first.
+	// OWASP, Modes and Tools have only what has any, highest count first.
 	OWASP []OWASPCount
+	Modes []ModeCount
 	Tools []ToolCount
 }
 
 // OWASPCount is how many vulnerabilities a category has.
 type OWASPCount struct {
 	OWASP
+	Count int64
+}
+
+// ModeCount is how many vulnerabilities the scans of a mode found.
+type ModeCount struct {
+	Mode  string
 	Count int64
 }
 
@@ -71,6 +78,8 @@ func (s *Service) dashboard(ctx context.Context, p auth.Principal, projectID *uu
 				out.Severities[Severity(r.Key)] = r.Total
 			case "status":
 				out.Statuses[r.Key] = r.Total
+			case "mode":
+				out.Modes = append(out.Modes, ModeCount{Mode: r.Key, Count: r.Total})
 			case "tool":
 				out.Tools = append(out.Tools, ToolCount{Tool: r.Key, Count: r.Total})
 			case "owasp":

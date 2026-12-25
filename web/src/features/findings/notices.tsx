@@ -12,6 +12,9 @@ const FAILURE_PHRASES: Record<NonNullable<ScanJob["fail_reason"]>, string> = {
   out_of_memory: "ran out of memory",
   tool_error: "exited with an error",
   output_too_large: "produced too much output",
+  target_unreachable: "could not reach the target",
+  invalid_certificate: "found an invalid certificate",
+  address_not_allowed: "found an address that is not approved",
 };
 
 /**
@@ -29,6 +32,16 @@ export function OutcomeNotice({ scan, selected }: { scan: Scan; selected: boolea
       <Notice tone="warning" icon="alert">
         <strong>Scan #{scan.number} failed: the upload was rejected.</strong> No tool ran.
         {!selected && scan.number > 1 && " Showing findings from earlier scans."}
+      </Notice>
+    );
+  }
+  // The time limit of a scan of a target keeps what was found until then.
+  const partial = scan.jobs.filter((j) => j.partial).map((j) => TOOLS[j.tool].label);
+  if (partial.length > 0) {
+    return (
+      <Notice tone="warning" icon="alert">
+        <strong>Scan #{scan.number} has partial results.</strong> {listNames(partial)} reached the
+        time limit. The findings until then are kept.
       </Notice>
     );
   }

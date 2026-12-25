@@ -23,6 +23,23 @@ type Jobs struct {
 	ScanConcurrency int
 	Opengrep        Opengrep
 	Trivy           Trivy
+	Zap             Zap
+}
+
+// Zap holds the limits of the jobs that scan targets (F-007).
+type Zap struct {
+	Image string
+	// Timeout is the whole job; CrawlTimeout, the part to find pages.
+	Timeout, CrawlTimeout time.Duration
+	MemoryBytes           int64
+	NanoCPUs              int64
+	MaxOutputBytes        int
+	// Concurrency bounds the jobs running at once, apart from
+	// ScanConcurrency.
+	Concurrency int
+	// ScansVolume has the socket of each scan in the scope-gateway, as the
+	// daemon names it.
+	ScansVolume string
 }
 
 // Trivy holds the image and limits of both Trivy jobs (F-005, F-006).
@@ -95,6 +112,26 @@ func LoadJobs(getenv func(string) string) (Jobs, error) {
 			DBVolume:       get("TRIVY_DB_VOLUME", "whisker_trivy-db"),
 			DBDir:          get("TRIVY_DB_DIR", "/var/lib/whisker/trivy-db"),
 		},
+		Zap: Zap{
+			Image: get("ZAP_IMAGE", "whisker-zap:local"),
+			// Java and a browser do not fit in less.
+			MemoryBytes:    int64(number("ZAP_MEMORY_MB", 4096, 2048, 8192)) * mib,
+			NanoCPUs:       int64(number("ZAP_CPUS", 2, 1, 4)) * 1e9,
+			MaxOutputBytes: number("ZAP_MAX_OUTPUT_MB", 32, 1, 64) * mib,
+			Concurrency:    number("ZAP_CONCURRENCY", 1, 1, 8),
+			ScansVolume:    get("GATEWAY_SCANS_VOLUME", "whisker_gateway-scans"),
+		},
+	}
+	j.Zap.Timeout = duration(get, &errs, "ZAP_TIMEOUT", "4h", 5*time.Minute, 24*time.Hour)
+	j.Zap.CrawlTimeout = duration(get, &errs, "ZAP_CRAWL_TIMEOUT", "30m", time.Minute, 12*time.Hour)
+	if j.Zap.Timeout > 0 && j.Zap.CrawlTimeout >= j.Zap.Timeout {
+		errs = append(errs, errors.New("ZAP_CRAWL_TIMEOUT must be shorter than ZAP_TIMEOUT"))
+	}
+	if !validImageRef(j.Zap.Image) {
+		errs = append(errs, errors.New("ZAP_IMAGE must be an image reference"))
+	}
+	if v := j.Zap.ScansVolume; !validVolumeName(v) || v == j.UploadsVolume || v == j.Trivy.DBVolume {
+		errs = append(errs, errors.New("GATEWAY_SCANS_VOLUME must be a Docker volume name, other than the uploads and vulnerability database volumes"))
 	}
 	j.Opengrep.Timeout = duration(get, &errs, "OPENGREP_TIMEOUT", "30m", time.Minute, 6*time.Hour)
 	j.Opengrep.FileTimeout = duration(get, &errs, "OPENGREP_FILE_TIMEOUT", "30s", time.Second, 10*time.Minute)
@@ -155,6 +192,14 @@ func (j Jobs) LogValue() slog.Value {
 		slog.Int64("trivy_nano_cpus", j.Trivy.NanoCPUs),
 		slog.Int("trivy_max_output_bytes", j.Trivy.MaxOutputBytes),
 		slog.String("trivy_db_volume", j.Trivy.DBVolume),
+		slog.String("zap_image", j.Zap.Image),
+		slog.Duration("zap_timeout", j.Zap.Timeout),
+		slog.Duration("zap_crawl_timeout", j.Zap.CrawlTimeout),
+		slog.Int64("zap_memory_bytes", j.Zap.MemoryBytes),
+		slog.Int64("zap_nano_cpus", j.Zap.NanoCPUs),
+		slog.Int("zap_max_output_bytes", j.Zap.MaxOutputBytes),
+		slog.Int("zap_concurrency", j.Zap.Concurrency),
+		slog.String("gateway_scans_volume", j.Zap.ScansVolume),
 	)
 }
 

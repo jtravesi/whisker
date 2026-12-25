@@ -40,7 +40,7 @@ func listed(p Page) string {
 func (f *fixture) launchAs(p auth.Principal, project uuid.UUID) Scan {
 	f.t.Helper()
 	f.clock = f.clock.Add(time.Minute)
-	s, err := f.svc.Launch(f.ctx, p, project, Launch{Mode: ModeSAST, UploadID: f.upload(project, "ready"), Tools: []string{"opengrep"}}, testMeta)
+	s, err := f.svc.Launch(f.ctx, p, project, Launch{Mode: ModeSAST, UploadID: new(f.upload(project, "ready")), Tools: []string{"opengrep"}}, testMeta)
 	if err != nil {
 		f.t.Fatal(err)
 	}

@@ -57,7 +57,7 @@ describe("findings filters", () => {
 
   it("ignores values that are not valid", () => {
     const url =
-      "severity=x&status=closed&category=__proto__&tool=zap&cwe=1e3&owasp=a01&cvss=&page=0&scan=";
+      "severity=x&status=closed&category=__proto__&tool=nuclei&cwe=1e3&owasp=a01&cvss=&page=0&scan=";
     expect(parseFilters(new URLSearchParams(url))).toEqual(NO_FILTERS);
     expect(parseFilters(new URLSearchParams("cwe=2147483648&page=99999"))).toEqual(NO_FILTERS);
     // The valid values of the same filter still apply, once each and in the list's order.

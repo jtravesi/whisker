@@ -222,7 +222,7 @@ func verifyScan(t scans.Tool, target scans.Target, output []byte, state gateway.
 	}
 	var found []string
 	for _, f := range out.Findings {
-		l, _ := report.Locate(f.HTTP.URL)
+		l, _ := scope.Locate(f.HTTP.URL)
 		found = append(found, strings.Join([]string{f.RuleID, f.HTTP.Method, scope.PathTemplate(l.Path), f.HTTP.Param}, " "))
 		if text := f.HTTP.Request.Text + f.HTTP.Response.Text + f.HTTP.Evidence; strings.Contains(text, "c2VjcmV0LWJhc2tldA") {
 			return fmt.Errorf("rule %s: the value of a cookie is part of the finding", f.RuleID)
@@ -261,6 +261,13 @@ func verifyScan(t scans.Tool, target scans.Target, output []byte, state gateway.
 	// scan: neither in the gateway's record nor in what the application saw.
 	if len(state.Problems) > 0 || !slices.Equal(state.Answered, target.Scope.Hosts) {
 		return fmt.Errorf("the gateway had problems: %+v", state.Problems)
+	}
+	// Nor anything that ZAP or its browser ask for themselves: only where the
+	// application redirects to.
+	for _, b := range state.Blocked {
+		if b.Reason == gateway.ReasonHost && !strings.HasPrefix(b.URL, "http://outside.example/") {
+			return fmt.Errorf("the scan asked for %s %d times", b.URL, b.Count)
+		}
 	}
 	for line := range strings.Lines(requests) {
 		if !strings.Contains(line, " "+host+" ") {

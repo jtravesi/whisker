@@ -67,7 +67,7 @@ type Finding struct {
 	Cvss31Score      float64
 	Cvss40Vector     string
 	Cvss40Score      float64
-	FilePath         string
+	FilePath         *string
 	StartLine        *int32
 	StartCol         *int32
 	EndLine          *int32
@@ -83,6 +83,24 @@ type Finding struct {
 	Ecosystem        *string
 	SecretType       *string
 	Fingerprint      []byte
+	HttpMethod       *string
+	Url              *string
+	Param            *string
+}
+
+type FindingEvidence struct {
+	FindingID          uuid.UUID
+	Evidence           string
+	Request            string
+	RequestCut         bool
+	RequestBinaryType  string
+	RequestBinarySize  int64
+	Response           string
+	ResponseCut        bool
+	ResponseBinaryType string
+	ResponseBinarySize int64
+	Urls               []string
+	UrlsTotal          int32
 }
 
 type Project struct {
@@ -110,7 +128,7 @@ type Scan struct {
 	ProjectID   uuid.UUID
 	Number      int32
 	Mode        string
-	UploadID    uuid.UUID
+	UploadID    *uuid.UUID
 	Tools       []string
 	Status      string
 	FailReason  *string
@@ -119,6 +137,18 @@ type Scan struct {
 	CreatedAt   time.Time
 	StartedAt   *time.Time
 	FinishedAt  *time.Time
+	TargetID    *uuid.UUID
+	Target      []byte
+	Intensity   *string
+}
+
+type ScanBlockedRequest struct {
+	ScanID   uuid.UUID
+	Position int32
+	Method   string
+	Url      string
+	Reason   string
+	Count    int64
 }
 
 type ScanJob struct {
@@ -137,6 +167,12 @@ type ScanJob struct {
 	FilesErrored      *int32
 	Manifests         *int32
 	DatabaseUpdatedAt *time.Time
+	SeenAt            *time.Time
+	Phase             *string
+	Urls              *int32
+	RequestsSent      *int64
+	RequestsBlocked   *int64
+	Partial           bool
 }
 
 type Session struct {
@@ -227,7 +263,7 @@ type Vulnerability struct {
 	FingerprintVersion int16
 	Category           string
 	Tool               string
-	FilePath           string
+	FilePath           *string
 	Status             string
 	FirstScanID        uuid.UUID
 	LastScanID         uuid.UUID
@@ -238,6 +274,7 @@ type Vulnerability struct {
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 	TextsVersion       int32
+	TargetID           *uuid.UUID
 }
 
 type VulnerabilityDb struct {

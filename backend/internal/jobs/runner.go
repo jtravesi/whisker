@@ -50,6 +50,9 @@ const (
 	// Default output caps.
 	defaultMaxStdout = 64 << 10
 	defaultMaxStderr = 64 << 10
+	// What Spec.Watch gets, at most.
+	watchLines = 20
+	watchBytes = 64 << 10
 )
 
 // Mount is a volume mounted into a job.
@@ -95,6 +98,10 @@ type Spec struct {
 	LogMaxBytes int64
 	// DiscardStderr keeps the job's stderr out of the worker's log.
 	DiscardStderr bool
+	// Watch, if set, is called every WatchEvery while the job runs, with the
+	// last lines of its stdout. They may be cut at both ends.
+	Watch      func(stdout []byte)
+	WatchEvery time.Duration
 }
 
 // Result is what a job left behind.
@@ -115,6 +122,7 @@ type Engine interface {
 	Kill(ctx context.Context, id string) error
 	Inspect(ctx context.Context, id string) (docker.ContainerInfo, error)
 	Logs(ctx context.Context, id string, maxStdout, maxStderr int, maxRead int64) (docker.Output, error)
+	Tail(ctx context.Context, id string, lines, maxBytes int) ([]byte, error)
 	Remove(ctx context.Context, id string) error
 	ListContainers(ctx context.Context, stack string) ([]docker.ContainerSummary, error)
 	CreateVolume(ctx context.Context, spec docker.VolumeCreate) error
@@ -260,8 +268,10 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 
 	waitCtx, cancel := context.WithTimeout(ctx, spec.Limits.Timeout)
 	defer cancel()
+	stopWatching := r.watch(waitCtx, id, spec)
 	var res Result
 	code, err := r.engine.Wait(waitCtx, id)
+	stopWatching()
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:
@@ -301,6 +311,36 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 	}
 	res.Output = out
 	return res, nil
+}
+
+// watch calls spec.Watch until the function it returns is called, which waits
+// for the last call. Not being able to read the output is not a problem of
+// the job.
+func (r *Runner) watch(ctx context.Context, id string, spec Spec) (stop func()) {
+	if spec.Watch == nil || spec.WatchEvery <= 0 {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(spec.WatchEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			out, err := call(ctx, func(cctx context.Context) ([]byte, error) { return r.engine.Tail(cctx, id, watchLines, watchBytes) })
+			if err != nil {
+				r.logger.DebugContext(ctx, "read the output of a running job", "container", id, "error", err)
+				continue
+			}
+			spec.Watch(out)
+		}
+	}()
+	return func() { cancel(); <-done }
 }
 
 func (r *Runner) kill(ctx context.Context, id string) {

@@ -384,6 +384,10 @@ func TestJobsDefaults(t *testing.T) {
 			Image: "whisker-trivy:local", Timeout: 15 * time.Minute, MemoryBytes: 2048 << 20, NanoCPUs: 2e9,
 			MaxOutputBytes: 32 << 20, DBVolume: "whisker_trivy-db", DBDir: "/var/lib/whisker/trivy-db",
 		},
+		Zap: Zap{
+			Image: "whisker-zap:local", Timeout: 4 * time.Hour, CrawlTimeout: 30 * time.Minute, MemoryBytes: 4096 << 20, NanoCPUs: 2e9,
+			MaxOutputBytes: 32 << 20, Concurrency: 1, ScansVolume: "whisker_gateway-scans",
+		},
 	}
 	if j != want {
 		t.Fatalf("got %+v", j)
@@ -414,6 +418,14 @@ func TestJobsInvalid(t *testing.T) {
 		"TRIVY_MAX_OUTPUT_MB":    "65",
 		"TRIVY_DB_VOLUME":        "whisker_uploads",
 		"TRIVY_DB_DIR":           "db/dir",
+		"ZAP_IMAGE":              "bad image",
+		"ZAP_TIMEOUT":            "25h",
+		"ZAP_CRAWL_TIMEOUT":      "5h",
+		"ZAP_MEMORY_MB":          "1024",
+		"ZAP_CPUS":               "9",
+		"ZAP_MAX_OUTPUT_MB":      "65",
+		"ZAP_CONCURRENCY":        "0",
+		"GATEWAY_SCANS_VOLUME":   "whisker_trivy-db",
 	}
 	for key, val := range cases {
 		_, err := LoadJobs(env(map[string]string{key: val}))

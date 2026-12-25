@@ -8,6 +8,7 @@ import {
   formatCount,
   formatDateTime,
   formatDuration,
+  inputName,
   isActive,
   MODE_LABELS,
   PAGE_SIZE,
@@ -137,8 +138,8 @@ function ScanRow({
         </div>
       </td>
       <td>
-        <span className={s.input} title={scan.upload.file_name}>
-          <bdi>{scan.upload.file_name}</bdi>
+        <span className={s.input} title={inputName(scan)}>
+          <bdi>{inputName(scan)}</bdi>
         </span>
       </td>
       <td>

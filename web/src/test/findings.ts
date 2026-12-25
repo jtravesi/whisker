@@ -118,6 +118,26 @@ export function secretVulnerability(overrides: Overrides<Vulnerability> = {}): V
   });
 }
 
+/** A finding of a black box scan, which has no file. */
+export function targetVulnerability(overrides: Overrides<Vulnerability> = {}): Vulnerability {
+  return vulnerability({
+    category: "dast",
+    tool: "zap",
+    tool_version: "2.17.1",
+    rule_id: "40012",
+    title: "Cross-site scripting (reflected)",
+    cwe: [79],
+    location: {
+      http: {
+        method: "GET",
+        url: "https://staging.example.com/products?sort=1",
+        parameter: "sort",
+      },
+    },
+    ...overrides,
+  });
+}
+
 /** What its page gets: one CVE for a dependency, and an occurrence per scan. */
 export function detail(
   v: Vulnerability,

@@ -830,3 +830,33 @@ func TestProxyStreams(t *testing.T) {
 		t.Errorf("got %q, %v", line, err)
 	}
 }
+
+// The worker asks which pages gave a response, to know what is fixed.
+func TestProxyPagesThatAnswered(t *testing.T) {
+	w := newWorld()
+	w.set("app.example.com", "10.0.0.5")
+	w.serve(t, "10.0.0.5:80", false, func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/gone" {
+			rw.WriteHeader(http.StatusNotFound)
+		}
+	})
+	id := func(path string) string {
+		return scope.Location{Host: host("app.example.com", 80), Path: path}.PageID()
+	}
+	scan := valid()
+	scan.Scope.Hosts = []scope.Host{host("app.example.com", 80), host("down.example.com", 80)}
+	scan.Scope.Excluded = []string{"/logout"}
+	scan.Approved = []Approval{{host("app.example.com", 80), netip.MustParseAddr("10.0.0.5")}}
+	other := scope.Location{Host: host("down.example.com", 80), Path: "/"}.PageID()
+	scan.Pages = []string{id("/"), id("/orders/1"), id("/gone"), id("/never"), id("/logout"), other}
+	c := start(t, w.scans(t), scan)
+	for _, u := range []string{"http://app.example.com", "http://app.example.com/orders/22?a=b", "http://app.example.com/gone",
+		"http://app.example.com/logout", "http://app.example.com/more", "http://down.example.com/"} {
+		c.send("GET", u)
+	}
+	want := []string{id("/"), id("/orders/1"), id("/gone")}
+	slices.Sort(want)
+	if got := c.finish().Pages; !slices.Equal(got, want) {
+		t.Errorf("pages = %q, want %q", got, want)
+	}
+}

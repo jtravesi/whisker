@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scans"
+	"github.com/jtravesi/whisker/backend/internal/targets"
 )
 
 // ScanService is the part of *scans.Service the handlers use. Every method
@@ -22,6 +24,7 @@ type ScanService interface {
 	ListAll(ctx context.Context, p auth.Principal, projectID *uuid.UUID, f scans.Filter) (scans.Page, error)
 	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (scans.Scan, error)
 	Cancel(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, meta auth.RequestMeta) (scans.Scan, error)
+	BlockedRequests(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, reasons []string, limit, offset int32) (scans.BlockedPage, error)
 }
 
 // scanErrorResponse implements the response interfaces of every scan
@@ -43,6 +46,10 @@ func (e scanErrorResponse) VisitListAllScansResponse(w http.ResponseWriter) erro
 func (e scanErrorResponse) VisitGetScanResponse(w http.ResponseWriter) error      { return e.visit(w) }
 func (e scanErrorResponse) VisitCancelScanResponse(w http.ResponseWriter) error   { return e.visit(w) }
 
+func (e scanErrorResponse) VisitListBlockedRequestsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+
 func scanError(err error) (scanErrorResponse, bool) {
 	cases := []struct {
 		err    error
@@ -58,6 +65,11 @@ func scanError(err error) (scanErrorResponse, bool) {
 		{scans.ErrUploadUnavailable, http.StatusConflict, "upload_unavailable"},
 		{scans.ErrUploadUsed, http.StatusConflict, "upload_used"},
 		{scans.ErrToolUnavailable, http.StatusConflict, "tool_unavailable"},
+		{scans.ErrNotConfirmed, http.StatusBadRequest, "confirmation_required"},
+		{targets.ErrNotFound, http.StatusNotFound, "not found"},
+		{targets.ErrNotAuthorised, http.StatusConflict, "target_not_authorised"},
+		{targets.ErrNotChecked, http.StatusConflict, "target_not_checked"},
+		{targets.ErrNotApproved, http.StatusConflict, "address_not_approved"},
 		{scans.ErrScanFinished, http.StatusConflict, "scan_finished"},
 	}
 	for _, c := range cases {
@@ -68,6 +80,24 @@ func scanError(err error) (scanErrorResponse, bool) {
 	return scanErrorResponse{}, false
 }
 
+// scanUpload is the upload of a scan, which the contract leaves unnamed.
+type scanUpload = struct {
+	FileName       string     `json:"file_name"`
+	FilesDeletedAt *time.Time `json:"files_deleted_at,omitempty"`
+	Id             uuid.UUID  `json:"id"` //nolint:revive // as generated
+}
+
+func toScanTarget(t scans.TargetCopy) *ScanTarget {
+	out := ScanTarget{
+		Id: t.ID, Name: t.Name, StartUrl: t.StartURL, Scope: toTargetScope(t.Scope),
+		MaxRequestsPerSecond: t.MaxRequestsPerSec, AcceptInvalidCertificates: t.AcceptInvalidCerts,
+	}
+	a := t.Authorisation
+	out.Authorisation.Id, out.Authorisation.Reference, out.Authorisation.RecordedAt = a.ID, a.Reference, a.RecordedAt
+	out.Authorisation.RecordedBy = UserRef{Id: a.RecordedBy.ID, Username: a.RecordedBy.Username}
+	return &out
+}
+
 func toScan(s scans.Scan) Scan {
 	out := Scan{
 		Id: s.ID, ProjectId: s.ProjectID, Number: int64(s.Number), Mode: ScanMode(s.Mode), Status: ScanStatus(s.Status),
@@ -75,7 +105,11 @@ func toScan(s scans.Scan) Scan {
 		CreatedAt:  s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
 		Tools: make([]ScanTool, 0, len(s.Tools)), Jobs: make([]ScanJob, 0, len(s.Jobs)),
 	}
-	out.Upload.Id, out.Upload.FileName, out.Upload.FilesDeletedAt = s.UploadID, s.UploadFileName, s.CodeDeletedAt
+	if s.Target != nil {
+		out.Target, out.Intensity = toScanTarget(*s.Target), new(ScanIntensity(s.Intensity))
+	} else {
+		out.Upload = &scanUpload{Id: s.UploadID, FileName: s.UploadFileName, FilesDeletedAt: s.CodeDeletedAt}
+	}
 	if s.FailReason != nil {
 		out.FailReason = new(ScanFailReason(*s.FailReason))
 	}
@@ -98,6 +132,16 @@ func toScan(s scans.Scan) Scan {
 			job.Findings = new(int64(*j.Findings))
 		}
 		job.Manifests, job.DatabaseUpdatedAt = optInt64(j.Manifests), j.DatabaseUpdatedAt
+		job.Phase, job.Urls = (*ScanJobPhase)(j.Phase), optInt64(j.URLs)
+		if j.Partial {
+			job.Partial = &j.Partial
+		}
+		if r := j.Requests; r != nil {
+			job.Requests = &struct {
+				Blocked int64 `json:"blocked"`
+				Sent    int64 `json:"sent"`
+			}{Blocked: r.Blocked, Sent: r.Sent}
+		}
 		if j.Files != nil {
 			job.Files = &struct {
 				Errors  int64 `json:"errors"`
@@ -118,7 +162,7 @@ func (s *Server) ListScanTools(ctx context.Context, _ ListScanToolsRequestObject
 	}
 	out := make([]ScanToolInfo, 0, len(tools))
 	for _, t := range tools {
-		info := ScanToolInfo{Tool: ScanTool(t.Name), Available: !t.DatabaseMissing, DatabaseUpdatedAt: t.DatabaseUpdatedAt}
+		info := ScanToolInfo{Tool: ScanTool(t.Name), Mode: ScanMode(t.Mode), Available: !t.DatabaseMissing, DatabaseUpdatedAt: t.DatabaseUpdatedAt}
 		if t.DatabaseMissing {
 			info.Reason = new(DatabaseMissing)
 		}
@@ -127,7 +171,7 @@ func (s *Server) ListScanTools(ctx context.Context, _ ListScanToolsRequestObject
 	return ListScanTools200JSONResponse{Tools: out}, nil
 }
 
-// LaunchScan launches a scan on one of the project's uploads.
+// LaunchScan launches a scan on one of the project's uploads or targets.
 func (s *Server) LaunchScan(ctx context.Context, req LaunchScanRequestObject) (LaunchScanResponseObject, error) {
 	p, err := principal(ctx)
 	if err != nil {
@@ -136,7 +180,16 @@ func (s *Server) LaunchScan(ctx context.Context, req LaunchScanRequestObject) (L
 	if req.Body == nil {
 		return scanErrorResponse{status: http.StatusBadRequest, code: "invalid request"}, nil
 	}
-	l := scans.Launch{Mode: string(req.Body.Mode), UploadID: req.Body.UploadId, Tools: make([]string, 0, len(req.Body.Tools))}
+	l := scans.Launch{
+		Mode: string(req.Body.Mode), UploadID: req.Body.UploadId, TargetID: req.Body.TargetId, Tools: make([]string, 0, len(req.Body.Tools)),
+		AcceptChanges: req.Body.AcceptDataChanges != nil && *req.Body.AcceptDataChanges,
+	}
+	switch {
+	case req.Body.Intensity != nil:
+		l.Intensity = string(*req.Body.Intensity)
+	case l.Mode == scans.ModeBlackBox:
+		l.Intensity = scans.IntensityPassive
+	}
 	for _, t := range req.Body.Tools {
 		l.Tools = append(l.Tools, string(t))
 	}
@@ -179,7 +232,7 @@ func (s *Server) ListAllScans(ctx context.Context, req ListAllScansRequestObject
 	}
 	r := req.Params
 	page, err := s.scans.ListAll(ctx, p, r.ProjectId, toScanFilter(ListScansParams{
-		Status: r.Status, LaunchedBy: r.LaunchedBy, Limit: r.Limit, Offset: r.Offset,
+		Status: r.Status, Mode: r.Mode, LaunchedBy: r.LaunchedBy, Limit: r.Limit, Offset: r.Offset,
 	}))
 	if r, ok := scanError(err); ok {
 		return r, nil
@@ -200,7 +253,7 @@ func toProjectScan(sc scans.Scan) ProjectScan {
 	s := toScan(sc)
 	out := ProjectScan{
 		Id: s.Id, ProjectId: s.ProjectId, Number: s.Number, Mode: s.Mode, Status: s.Status, FailReason: s.FailReason,
-		Upload: s.Upload, Tools: s.Tools, LaunchedBy: s.LaunchedBy, CancelledBy: s.CancelledBy,
+		Upload: s.Upload, Target: s.Target, Intensity: s.Intensity, Tools: s.Tools, LaunchedBy: s.LaunchedBy, CancelledBy: s.CancelledBy,
 		CreatedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt, Jobs: s.Jobs,
 	}
 	out.Project.Id, out.Project.Name = sc.ProjectID, sc.ProjectName
@@ -217,14 +270,45 @@ func toLaunchers(us []scans.User) []UserRef {
 
 // toScanFilter converts parameters that the spec has already validated.
 func toScanFilter(r ListScansParams) scans.Filter {
-	f := scans.Filter{Statuses: values[scans.Status](r.Status), LaunchedBy: r.LaunchedBy, Limit: 50}
-	if r.Limit != nil {
-		f.Limit = int32(*r.Limit) //nolint:gosec // bounded by the spec (100)
-	}
-	if r.Offset != nil {
-		f.Offset = int32(*r.Offset) //nolint:gosec // bounded by the spec (100000)
-	}
+	f := scans.Filter{Statuses: values[scans.Status](r.Status), Modes: values[string](r.Mode), LaunchedBy: r.LaunchedBy}
+	f.Limit, f.Offset = pageOf(r.Limit, r.Offset)
 	return f
+}
+
+// pageOf converts the parameters of a page, which the spec bounds.
+func pageOf(limit, offset *int) (int32, int32) {
+	l, o := 50, 0
+	if limit != nil {
+		l = *limit
+	}
+	if offset != nil {
+		o = *offset
+	}
+	return int32(l), int32(o) //nolint:gosec // bounded by the spec
+}
+
+// ListBlockedRequests returns a page of the requests of a scan that were not
+// let through.
+func (s *Server) ListBlockedRequests(ctx context.Context, req ListBlockedRequestsRequestObject) (ListBlockedRequestsResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	limit, offset := pageOf(req.Params.Limit, req.Params.Offset)
+	page, err := s.scans.BlockedRequests(ctx, p, req.ProjectId, req.ScanId, values[string](req.Params.Reason), limit, offset)
+	if r, ok := scanError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := BlockedRequestList{
+		Requests: make([]BlockedRequest, len(page.Requests)), Total: page.Total, Reasons: values[BlockedReason](&page.Reasons),
+	}
+	for i, r := range page.Requests {
+		out.Requests[i] = BlockedRequest{Method: r.Method, Url: r.URL, Reason: BlockedReason(r.Reason), Count: r.Count}
+	}
+	return ListBlockedRequests200JSONResponse(out), nil
 }
 
 // GetScan returns one scan and its jobs.

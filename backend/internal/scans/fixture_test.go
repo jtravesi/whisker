@@ -136,7 +136,7 @@ func (f *fixture) setUpload(id uuid.UUID, state string) {
 // launch launches a scan as the analyst with the given tools.
 func (f *fixture) launch(upload uuid.UUID, tools ...string) Scan {
 	f.t.Helper()
-	s, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: upload, Tools: tools}, testMeta)
+	s, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: &upload, Tools: tools}, testMeta)
 	if err != nil {
 		f.t.Fatalf("launch: %v", err)
 	}

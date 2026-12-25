@@ -148,20 +148,35 @@ services:
       TRIVY_CPUS: ${TRIVY_CPUS:-2}
       TRIVY_MAX_OUTPUT_MB: ${TRIVY_MAX_OUTPUT_MB:-32}
       TRIVY_DB_VOLUME: *trivy-db-volume
+      # ZAP jobs, which scan targets through the scope-gateway (F-007). They
+      # have their own queue.
+      ZAP_IMAGE: whisker-zap:local
+      ZAP_CONCURRENCY: ${ZAP_CONCURRENCY:-1}
+      ZAP_TIMEOUT: ${ZAP_TIMEOUT:-4h}
+      ZAP_CRAWL_TIMEOUT: ${ZAP_CRAWL_TIMEOUT:-30m}
+      ZAP_MEMORY_MB: ${ZAP_MEMORY_MB:-4096}
+      ZAP_CPUS: ${ZAP_CPUS:-2}
+      ZAP_MAX_OUTPUT_MB: ${ZAP_MAX_OUTPUT_MB:-32}
+      GATEWAY_SCANS_VOLUME: *gateway-scans-volume
     volumes:
       - uploads:/var/lib/whisker/uploads
       - trivy-db:/var/lib/whisker/trivy-db:ro
+      # The scope-gateway's socket to open and close scans. Only the worker
+      # has it.
+      - gateway-control:/run/whisker-control:ro
     networks: [backend, docker]
     depends_on:
       migrate: {condition: service_completed_successfully}
       # Started, not healthy: without Docker the worker still purges and
       # sweeps, and extraction waits for the proxy.
       docker-proxy: {condition: service_started}
+      # Started too: scans of targets wait for it.
+      scope-gateway: {condition: service_started}
     deploy:
       resources:
         # Each finished tool job holds its output (at most *_MAX_OUTPUT_MB)
         # while it is parsed: the worker refuses to start if this limit is
-        # below SCAN_CONCURRENCY x 4 x that + 64 MiB.
+        # below (SCAN_CONCURRENCY + ZAP_CONCURRENCY) x 4 x that + 64 MiB.
         limits: {cpus: "1", memory: 768m, pids: 128}
     restart: unless-stopped
 

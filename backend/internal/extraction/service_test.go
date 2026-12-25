@@ -384,7 +384,7 @@ func TestRejectionFailsWaitingScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	scan, err := f.q.CreateScan(f.ctx, sqlc.CreateScanParams{
-		ID: uuid.New(), ProjectID: f.project, Number: 1, Mode: "sast", UploadID: id,
+		ID: uuid.New(), ProjectID: f.project, Number: 1, Mode: "sast", UploadID: &id,
 		Tools: []string{"opengrep", "trivy-sca"}, LaunchedBy: f.user, Now: f.clock,
 	})
 	if err != nil {

@@ -39,6 +39,13 @@ The CLI prints a temporary password that must be changed at first sign-in. Admin
 
 Serve the UI over HTTPS (your own reverse proxy, preserving the `Host` header) or open it from `localhost`: the session cookie is `Secure`.
 
+### Scanning an application on your own computer
+whisker runs in containers, so a scan cannot reach an application that only listens on `127.0.0.1`. You can:
+- add it as a target by its domain, if it has one in your network, or
+- make it listen on all the addresses of the computer (`0.0.0.0`) or on Docker's one (usually `172.17.0.1` on Linux), and add it as `http://localhost:<port>/`.
+
+In both cases an admin approves its private address.
+
 ## Development
 ```sh
 make gen     # regenerate code from docs/api/openapi.yaml and SQL

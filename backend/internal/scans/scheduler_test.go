@@ -312,7 +312,7 @@ func TestFindingsStoredWithTheJob(t *testing.T) {
 	r := rows[0]
 	if r.ScanJobID != j.ID || r.ProjectID != f.project || r.Tool != "opengrep" || r.ToolVersion != "2.2.0" ||
 		r.RuleID != "py-test-rule" || len(r.Cwe) != 1 || r.Cwe[0] != 89 || r.Owasp == nil || *r.Owasp != "A05:2025" ||
-		r.Cvss31Score != 9.8 || r.Cvss40Score != 9.3 || r.FilePath != "app/f0.py" || *r.StartLine != 1 ||
+		r.Cvss31Score != 9.8 || r.Cvss40Score != 9.3 || *r.FilePath != "app/f0.py" || *r.StartLine != 1 ||
 		*r.Snippet != "eval(x)" || r.Category != "sast" || !r.CreatedAt.Equal(f.clock) {
 		t.Fatalf("finding: %+v", r)
 	}
@@ -562,7 +562,7 @@ func TestCancelStopsRunningJob(t *testing.T) {
 		t.Fatalf("scan: %+v", got)
 	}
 	// Recording late is refused: the claim is gone.
-	f.sched.finish(f.ctx, f.sched.logger, j, "done", nil, &Outcome{Findings: []Finding{sampleFinding(0)}})
+	f.sched.finish(f.ctx, f.sched.logger, j, result{out: &Outcome{Findings: []Finding{sampleFinding(0)}}})
 	if r := f.jobRow(s.ID, "opengrep"); r.Status != "cancelled" || r.Findings != nil {
 		t.Errorf("late outcome overwrote the cancel: %+v", r)
 	}

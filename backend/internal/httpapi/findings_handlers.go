@@ -147,6 +147,12 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 			Reproduction: toReportText(d.Texts[findings.TextReproduction]),
 		},
 	}
+	if e := d.Evidence; e != nil {
+		out.Evidence = &HttpEvidence{Request: toHTTPMessage(e.Request), Response: toHTTPMessage(e.Response), Urls: e.URLs, UrlsTotal: int64(e.URLTotal)}
+		if e.Text != "" {
+			out.Evidence.Text = &e.Text
+		}
+	}
 	out.Adjustments.V31, out.Adjustments.V40 = toAdjustment(d.CVSS31), toAdjustment(d.CVSS40)
 	for _, id := range d.CWE {
 		w := weakness{Id: int64(id)}
@@ -193,6 +199,17 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 	return out
 }
 
+func toHTTPMessage(m findings.Message) HttpMessage {
+	out := HttpMessage{Text: m.Text, Cut: m.Cut}
+	if m.BinaryType != "" {
+		out.Binary = &struct {
+			Size int64  `json:"size"`
+			Type string `json:"type"`
+		}{Size: m.BinarySize, Type: m.BinaryType}
+	}
+	return out
+}
+
 func toReportText(t findings.Text) ReportText {
 	out := ReportText{Text: t.Text, Original: t.Original, EditedAt: t.At}
 	if t.By != nil {
@@ -232,9 +249,19 @@ func toAdjustment(s findings.Score) *CVSSAdjustment {
 
 func toLocation(f findings.Finding) FindingLocation {
 	out := FindingLocation{
-		File: f.File, Snippet: f.Snippet,
+		Snippet:   f.Snippet,
 		StartLine: optInt64(f.StartLine), StartColumn: optInt64(f.StartCol),
 		EndLine: optInt64(f.EndLine), EndColumn: optInt64(f.EndCol),
+	}
+	if f.File != "" {
+		out.File = &f.File
+	}
+	if h := f.HTTP; h != nil {
+		out.Http = &struct {
+			Method    string  `json:"method"`
+			Parameter *string `json:"parameter,omitempty"`
+			Url       string  `json:"url"` //nolint:revive // as generated
+		}{Method: h.Method, Parameter: h.Param, Url: h.URL}
 	}
 	if d := f.Dependency; d != nil {
 		out.Dependency = &struct {
@@ -351,6 +378,10 @@ type (
 		Count int64     `json:"count"`
 		Name  string    `json:"name"`
 	}
+	modeCount = struct {
+		Count int64    `json:"count"`
+		Mode  ScanMode `json:"mode"`
+	}
 	statusCount = struct {
 		Count  int64               `json:"count"`
 		Status VulnerabilityStatus `json:"status"`
@@ -364,13 +395,16 @@ type (
 func toDashboard(d findings.Dashboard) Dashboard {
 	out := Dashboard{
 		Projects: d.Projects, HasFinishedScan: d.HasFinishedScan, Owasp: make([]owaspCount, 0, len(d.OWASP)),
-		Tools: make([]toolCount, 0, len(d.Tools)), Statuses: make([]statusCount, 0, len(findings.Statuses)),
+		Modes: make([]modeCount, 0, len(d.Modes)), Tools: make([]toolCount, 0, len(d.Tools)), Statuses: make([]statusCount, 0, len(findings.Statuses)),
 	}
 	n := toSeverityCounts(d.Severities)
 	out.Severities.Critical, out.Severities.High, out.Severities.Medium = n.Critical, n.High, n.Medium
 	out.Severities.Low, out.Severities.None = n.Low, n.None
 	for _, c := range d.OWASP {
 		out.Owasp = append(out.Owasp, owaspCount{Code: OWASPCode(strings.TrimSuffix(c.ID, owaspYear)), Name: c.Name, Count: c.Count})
+	}
+	for _, c := range d.Modes {
+		out.Modes = append(out.Modes, modeCount{Mode: ScanMode(c.Mode), Count: c.Count})
 	}
 	for _, c := range d.Tools {
 		out.Tools = append(out.Tools, toolCount{Tool: ScanTool(c.Tool), Count: c.Count})
@@ -420,8 +454,9 @@ func toFilter(r ListVulnerabilitiesParams) findings.Filter {
 	f := findings.Filter{
 		ScanID: r.ScanId, Severities: values[findings.Severity](r.Severity), Statuses: values[string](r.Status),
 		Categories: values[string](r.Category), Tools: values[string](r.Tool), OWASP: values[string](r.Owasp),
-		New: r.New != nil && *r.New, Limit: 50,
+		New: r.New != nil && *r.New,
 	}
+	f.Limit, f.Offset = pageOf(r.Limit, r.Offset)
 	if r.Q != nil {
 		f.Query = *r.Q
 	}
@@ -433,12 +468,6 @@ func toFilter(r ListVulnerabilitiesParams) findings.Filter {
 	}
 	for i := range f.OWASP {
 		f.OWASP[i] += owaspYear
-	}
-	if r.Limit != nil {
-		f.Limit = int32(*r.Limit) //nolint:gosec // bounded by the spec (100)
-	}
-	if r.Offset != nil {
-		f.Offset = int32(*r.Offset) //nolint:gosec // bounded by the spec (100000)
 	}
 	return f
 }

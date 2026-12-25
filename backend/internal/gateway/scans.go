@@ -26,7 +26,7 @@ const (
 	maxScans   = 16
 	// maxSessions also counts the closed ones that are not forgotten yet.
 	maxSessions = 4 * maxScans
-	maxScan     = 256 << 10
+	maxScan     = 1 << 20
 	// The most that 1,000 groups with long URLs take.
 	maxFinalState = 16 << 20
 )

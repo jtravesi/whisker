@@ -10,9 +10,7 @@ package report
 import (
 	"encoding/json"
 	"mime"
-	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -130,78 +128,6 @@ type End struct {
 	// NoBrowser: the headless browser did not work.
 	NoBrowser bool `json:"no_browser,omitempty"`
 }
-
-// Location is a URL as whisker compares it.
-type Location struct {
-	// Text is the URL to show, without fragment.
-	Text string
-	Host scope.Host
-	// Path is decoded; Escaped is as it was sent.
-	Path, Escaped string
-}
-
-// Locate reads a URL that ZAP requested. Unlike scope.ParseURL, it takes any
-// path: attacks are part of it.
-func Locate(raw string) (Location, bool) {
-	raw, _, _ = strings.Cut(raw, "#")
-	u, err := url.Parse(raw)
-	if err != nil || u.Opaque != "" || u.User != nil || !utf8.ValidString(raw) {
-		return Location{}, false
-	}
-	port := map[string]int{"http": 80, "https": 443}[u.Scheme]
-	if port == 0 {
-		return Location{}, false
-	}
-	if p := u.Port(); p != "" {
-		if port, err = strconv.Atoi(p); err != nil {
-			return Location{}, false
-		}
-	}
-	h, err := scope.ParseHost(u.Hostname(), port)
-	if err != nil {
-		return Location{}, false
-	}
-	if u.Path == "" {
-		u.Path = "/"
-	}
-	// Written again, so that nothing in it is a space or a control character.
-	u.RawQuery = escapeQuery(u.RawQuery)
-	text := u.String()
-	if len(text) > scope.MaxURLBytes {
-		u.RawQuery = ""
-		text = u.String()
-	}
-	if len(text) > scope.MaxURLBytes || !utf8.ValidString(u.Path) || strings.ContainsRune(u.Path, 0) {
-		// The path says nothing useful in that case, but the host does.
-		return Location{}, false
-	}
-	return Location{Text: text, Host: h, Path: u.Path, Escaped: u.EscapedPath()}, true
-}
-
-func escapeQuery(q string) string {
-	var b strings.Builder
-	for i := range len(q) {
-		if c := q[i]; c <= ' ' || c > '~' {
-			b.WriteString("%" + strings.ToUpper(strconv.FormatInt(int64(c)+0x100, 16)[1:]))
-		} else {
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
-}
-
-// HostPort is the host as the fingerprints and Page have it.
-func (l Location) HostPort() string {
-	name := l.Host.Name
-	if strings.Contains(name, ":") {
-		name = "[" + name + "]"
-	}
-	return name + ":" + strconv.Itoa(l.Host.Port)
-}
-
-// Page names the page of a URL, whatever its parameters: two orders are the
-// same page.
-func (l Location) Page() string { return l.HostPort() + scope.PathTemplate(l.Path) }
 
 // Message is a request or a response, as whisker stores it.
 type Message struct {

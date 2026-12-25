@@ -49,7 +49,7 @@ const maxCases = 20
 
 type found struct {
 	alert
-	loc report.Location
+	loc scope.Location
 }
 
 // group is the cases of one finding.
@@ -170,7 +170,7 @@ func (j *job) groups(ctx context.Context, blocked map[string]bool) ([]*group, er
 			if err != nil || (!passive && !slices.Contains(j.cfg.Active, rule)) || confidences[a.Confidence] == 0 || blocked[a.MessageID] {
 				continue
 			}
-			loc, ok := report.Locate(a.URL)
+			loc, ok := scope.Locate(a.URL)
 			if !ok || rules.Check(loc.Host, loc.Escaped) != nil {
 				continue
 			}

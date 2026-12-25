@@ -843,6 +843,9 @@ paths:
     delete:
       operationId: deleteTarget
       summary: Delete a target of an active project and its authorisations
+      description: >
+        Its scans and findings are kept. Refused with `target_in_use` while a scan of it is
+        queued or running.
       security:
         - sessionCookie: ["project:manager"]
       responses:
@@ -1021,6 +1024,7 @@ paths:
     post:
       operationId: revokePrivateAddress
       summary: Take back an approval
+      description: Cancels the queued and running scans of the target (SEC-02).
       security:
         - sessionCookie: [admin]
       responses:
@@ -1217,12 +1221,21 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
     post:
       operationId: launchScan
-      summary: Launch a scan on one of the project's uploads
+      summary: Launch a scan on one of the project's uploads or targets
       description: >
-        Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). An upload is used
-        by one scan only. A scan launched on an upload that is still being extracted waits
-        for it, and fails with `upload_rejected` if the archive is rejected. Scans on
-        archived projects are refused.
+        Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). A `sast` scan needs
+        an upload, and a `black_box` one a target.
+
+        An upload is used by one scan only. A scan launched on an upload that is still being
+        extracted waits for it, and fails with `upload_rejected` if the archive is rejected.
+
+        A scan of a target keeps a copy of it, so later changes to the target do not affect it
+        (F-007). It is refused with 404 when the target is not in the project, and with 409
+        when testing the target is not authorised (`target_not_authorised`), its hosts were
+        never looked up (`target_not_checked`: saving it again does) or it has a private
+        address without approval (`address_not_approved`). Scans of one target take turns.
+
+        Scans on archived projects are refused.
       security:
         - sessionCookie: ["project:analyst"]
       requestBody:
@@ -1251,6 +1264,7 @@ paths:
         - sessionCookie: ["project:viewer"]
       parameters:
         - $ref: "#/components/parameters/ScanStatusFilter"
+        - $ref: "#/components/parameters/ScanModeFilter"
         - $ref: "#/components/parameters/ScanLaunchedBy"
         - name: limit
           in: query
@@ -1325,6 +1339,59 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/v1/projects/{projectId}/scans/{scanId}/blocked-requests:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ScanId"
+    get:
+      operationId: listBlockedRequests
+      summary: List the requests of a scan that were not let through
+      description: >
+        What the scan of a target tried to send outside its scope (F-007). They are stored
+        when the scan ends, as groups of equal requests, at most 1,000. The number of requests
+        in each scan's job is always exact. The URLs come from the scanned application: plain
+        text, never links (SEC-16).
+      security:
+        - sessionCookie: ["project:viewer"]
+      parameters:
+        - name: reason
+          in: query
+          description: Any of these reasons
+          schema:
+            type: array
+            maxItems: 10
+            items:
+              $ref: "#/components/schemas/BlockedReason"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000
+            default: 0
+      responses:
+        "200":
+          description: A page of groups, in the order they were first seen
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlockedRequestList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/scans:
     get:
       operationId: listAllScans
@@ -1340,6 +1407,7 @@ paths:
             type: string
             format: uuid
         - $ref: "#/components/parameters/ScanStatusFilter"
+        - $ref: "#/components/parameters/ScanModeFilter"
         - $ref: "#/components/parameters/ScanLaunchedBy"
         - name: limit
           in: query
@@ -1485,8 +1553,8 @@ paths:
         Members see those of their projects; admins, those of every project. Archived
         projects are left out unless `project_id` names one (F-011). The filters are those of
         a project's list. Each vulnerability is rated, filtered and ordered in the CVSS
-        version its own project displays, and is new when its project's newest finished scan
-        is the first that found it. Snippets are code from the scanned project: plain text,
+        version its own project displays, and is new when the newest finished scan of its
+        project's code, or of its target, is the first that found it. Snippets are code from the scanned project: plain text,
         escaped when displayed (SEC-16).
       parameters:
         - name: project_id
@@ -2708,14 +2776,16 @@ components:
       description: >-
         A tool a scan can run. A tool the server does not offer yet is refused with
         `tool_unavailable`.
-      enum: [opengrep, trivy-sca, trivy-secrets]
+      enum: [opengrep, trivy-sca, trivy-secrets, zap]
 
     ScanToolInfo:
       type: object
-      required: [tool, available]
+      required: [tool, mode, available]
       properties:
         tool:
           $ref: "#/components/schemas/ScanTool"
+        mode:
+          $ref: "#/components/schemas/ScanMode"
         available:
           type: boolean
           description: Whether a scan can be launched with it now
@@ -2741,8 +2811,17 @@ components:
 
     ScanMode:
       type: string
-      description: Only SAST in 0.1
-      enum: [sast]
+      description: >-
+        `sast` analyses source code. `black_box` tests a running application without
+        credentials (F-007).
+      enum: [sast, black_box]
+
+    ScanIntensity:
+      type: string
+      description: >-
+        `passive` follows links and analyses the responses: it sends only `GET`, `HEAD` and
+        `OPTIONS`. `full` also sends forms and attacks, which can change data in the target.
+      enum: [passive, full]
 
     ScanStatus:
       type: string
@@ -2764,12 +2843,15 @@ components:
 
     ScanJobFailReason:
       type: string
-      description: Why the job failed; details go to the server log only (SEC-53)
-      enum: [timeout, out_of_memory, tool_error, output_too_large]
+      description: >-
+        Why the job failed; details go to the server log only (SEC-53). `address_not_allowed`:
+        a host of the target now has an address that is not approved. If it can be, the
+        admins were asked.
+      enum: [timeout, out_of_memory, tool_error, output_too_large, target_unreachable, invalid_certificate, address_not_allowed]
 
     LaunchScanRequest:
       type: object
-      required: [mode, upload_id, tools]
+      required: [mode, tools]
       additionalProperties: false
       properties:
         mode:
@@ -2777,6 +2859,20 @@ components:
         upload_id:
           type: string
           format: uuid
+          description: For `sast`, which needs it, and only for it
+        target_id:
+          type: string
+          format: uuid
+          description: For `black_box`, which needs it, and only for it
+        intensity:
+          allOf:
+            - $ref: "#/components/schemas/ScanIntensity"
+          description: Only for `black_box`. Without it, `passive`.
+        accept_data_changes:
+          type: boolean
+          description: >-
+            The person confirms that data in the target can change. A `full` scan without it is
+            refused with `confirmation_required`.
         tools:
           type: array
           minItems: 1
@@ -2798,7 +2894,35 @@ components:
         findings:
           type: integer
           format: int64
-          description: Findings the job produced, once done
+          description: Findings the job produced, once done or `partial`
+        partial:
+          type: boolean
+          description: >-
+            It ran out of time, and what it had found until then is kept. Only for scans of a
+            target.
+        phase:
+          type: string
+          enum: [crawling, passive, active]
+          description: >-
+            What the scan of a target is doing, or was doing when it ended. A passive scan has
+            no `active` phase.
+        urls:
+          type: integer
+          format: int64
+          description: URLs found in the target's scope, so far or in all
+        requests:
+          type: object
+          description: Requests of the scan of a target, so far or in all
+          required: [sent, blocked]
+          properties:
+            sent:
+              type: integer
+              format: int64
+              description: Those that reached the target
+            blocked:
+              type: integer
+              format: int64
+              description: Those outside its scope, which were not let through
         files:
           type: object
           description: What the tool looked at, once done; absent for tools that do not report it (`trivy-*`)
@@ -2831,9 +2955,100 @@ components:
           type: string
           format: date-time
 
+    ScanTarget:
+      type: object
+      description: >-
+        The target of a scan as it was when the scan was launched. It may have changed or been
+        deleted since then.
+      required: [id, name, start_url, scope, max_requests_per_second, accept_invalid_certificates, authorisation]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        start_url:
+          type: string
+        scope:
+          $ref: "#/components/schemas/TargetScope"
+        max_requests_per_second:
+          type: integer
+        accept_invalid_certificates:
+          type: boolean
+        authorisation:
+          type: object
+          description: The authorisation the scan used
+          required: [id, reference, recorded_by, recorded_at]
+          properties:
+            id:
+              type: string
+              format: uuid
+            reference:
+              type: string
+            recorded_by:
+              $ref: "#/components/schemas/UserRef"
+            recorded_at:
+              type: string
+              format: date-time
+
+    BlockedReason:
+      type: string
+      description: >-
+        Why a request was not let through. `path_ambiguous`: servers could read its path in
+        different ways. `host_mismatch`: inside HTTPS, it was for a host other than the one of
+        the connection. `protocol_not_allowed`: WebSocket or another protocol.
+        `address_not_allowed`: the host has an address that no scan may reach.
+      enum:
+        - host_not_allowed
+        - path_not_allowed
+        - path_ambiguous
+        - method_not_allowed
+        - host_mismatch
+        - protocol_not_allowed
+        - malformed
+        - too_large
+        - address_not_allowed
+        - address_not_approved
+
+    BlockedRequest:
+      type: object
+      description: A group of equal requests
+      required: [method, url, reason, count]
+      properties:
+        method:
+          type: string
+          description: Empty when the request could not be read
+        url:
+          type: string
+          description: Without credentials or query string
+        reason:
+          $ref: "#/components/schemas/BlockedReason"
+        count:
+          type: integer
+          format: int64
+
+    BlockedRequestList:
+      type: object
+      required: [requests, total, reasons]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/BlockedRequest"
+        total:
+          type: integer
+          format: int64
+          description: How many groups match the filter
+        reasons:
+          type: array
+          description: The reasons of all the groups, without the filter. Values for `reason`.
+          items:
+            $ref: "#/components/schemas/BlockedReason"
+
     Scan:
       type: object
-      required: [id, project_id, number, mode, status, upload, tools, launched_by, created_at, jobs]
+      description: It has an `upload` or, when its mode is `black_box`, a `target` and an `intensity`
+      required: [id, project_id, number, mode, status, tools, launched_by, created_at, jobs]
       properties:
         id:
           type: string
@@ -2864,6 +3079,10 @@ components:
               type: string
               format: date-time
               description: When the scan's code was deleted (by retention or a Manager); findings are kept
+        target:
+          $ref: "#/components/schemas/ScanTarget"
+        intensity:
+          $ref: "#/components/schemas/ScanIntensity"
         tools:
           type: array
           items:
@@ -3007,8 +3226,10 @@ components:
 
     FindingCategory:
       type: string
-      enum: [sast, sca, secrets]
-      description: Code analysis, vulnerable dependency or hard-coded secret
+      enum: [sast, sca, secrets, dast]
+      description: >-
+        Code analysis, vulnerable dependency, hard-coded secret, or found by testing a running
+        application
 
     VulnerabilityStatus:
       type: string
@@ -3201,7 +3422,9 @@ components:
           $ref: "#/components/schemas/VulnerabilityStatus"
         new:
           type: boolean
-          description: The newest finished scan is the first that found it. Never true for a project's first scan.
+          description: >-
+            The newest finished scan is the first that found it: of its target for `dast`, of the
+            project's code for the others. Never true for the first of those scans.
         first_scan:
           $ref: "#/components/schemas/ScanRef"
         last_scan:
@@ -3257,13 +3480,12 @@ components:
     FindingLocation:
       type: object
       description: >-
-        Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or
-        manifest and `dependency`; `secrets` the lines and `secret`.
-      required: [file]
+        Where it is. `sast` has the file, lines, columns and snippet; `sca` the lockfile or
+        manifest and `dependency`; `secrets` the file, lines and `secret`; `dast` only `http`.
       properties:
         file:
           type: string
-          description: Path relative to the code root
+          description: Path relative to the code root. Always there except for `dast`.
         start_line:
           type: integer
           format: int64
@@ -3301,6 +3523,69 @@ components:
             type:
               type: string
               example: AWS Access Key ID
+        http:
+          type: object
+          description: >-
+            Of one of the requests that show it. It comes from the scanned application: plain
+            text, never a link (SEC-16).
+          required: [method, url]
+          properties:
+            method:
+              type: string
+              example: GET
+            url:
+              type: string
+            parameter:
+              type: string
+              description: Parameter, header or cookie; absent when it is about the whole page
+
+    HttpMessage:
+      type: object
+      description: >-
+        A request or a response, as plain text (SEC-16). The values of its cookies and
+        credentials are masked.
+      required: [text, cut]
+      properties:
+        text:
+          type: string
+          description: The first line, the headers and, unless it is binary, the body
+        cut:
+          type: boolean
+          description: It was longer than what is kept (16 KiB)
+        binary:
+          type: object
+          description: A body that is not text, which is not kept
+          required: [type, size]
+          properties:
+            type:
+              type: string
+              example: image/png
+            size:
+              type: integer
+              format: int64
+              description: In bytes
+
+    HttpEvidence:
+      type: object
+      description: What shows a `dast` vulnerability, from the last scan that found it
+      required: [request, response, urls, urls_total]
+      properties:
+        text:
+          type: string
+          description: The part of the response that shows it, if there is one
+        request:
+          $ref: "#/components/schemas/HttpMessage"
+        response:
+          $ref: "#/components/schemas/HttpMessage"
+        urls:
+          type: array
+          description: The URLs affected, at most 500
+          items:
+            type: string
+        urls_total:
+          type: integer
+          format: int64
+          description: How many URLs are affected
 
     Advisory:
       type: object
@@ -3339,6 +3624,8 @@ components:
         - type: object
           required: [weaknesses, attack_patterns, advisories, occurrences, occurrences_total, history, history_total, texts, adjustments]
           properties:
+            evidence:
+              $ref: "#/components/schemas/HttpEvidence"
             weaknesses:
               type: array
               description: The entries of `cwe`, in the same order, with their names in MITRE's catalogue
@@ -3499,7 +3786,7 @@ components:
       description: >
         Counts of vulnerabilities (F-011). Open ones are those with status open or confirmed.
         Each count is the total of the list of vulnerabilities with the same filter.
-      required: [projects, has_finished_scan, severities, owasp, tools, statuses]
+      required: [projects, has_finished_scan, severities, owasp, modes, tools, statuses]
       properties:
         projects:
           type: integer
@@ -3542,6 +3829,20 @@ components:
               name:
                 type: string
                 example: Injection
+              count:
+                type: integer
+                format: int64
+        modes:
+          type: array
+          description: >-
+            Open vulnerabilities found by scans of each mode, highest count first, without modes
+            that have none. Those of `black_box` have the category `dast`.
+          items:
+            type: object
+            required: [mode, count]
+            properties:
+              mode:
+                $ref: "#/components/schemas/ScanMode"
               count:
                 type: integer
                 format: int64
@@ -3590,6 +3891,15 @@ components:
         maxItems: 5
         items:
           $ref: "#/components/schemas/ScanStatus"
+    ScanModeFilter:
+      name: mode
+      in: query
+      description: Any of these modes
+      schema:
+        type: array
+        maxItems: 2
+        items:
+          $ref: "#/components/schemas/ScanMode"
     ScanLaunchedBy:
       name: launched_by
       in: query
@@ -3601,7 +3911,7 @@ components:
       name: q
       in: query
       description: >-
-        Text in the title, file path, rule ID, package, or any CVE or advisory ID. Any part
+        Text in the title, file path, URL, rule ID, package, or any CVE or advisory ID. Any part
         matches, ignoring case; every character is literal.
       schema:
         type: string
@@ -3636,7 +3946,7 @@ components:
       description: Any of these categories
       schema:
         type: array
-        maxItems: 3
+        maxItems: 4
         items:
           $ref: "#/components/schemas/FindingCategory"
     VulnerabilityTool:
@@ -3645,7 +3955,7 @@ components:
       description: Found by any of these tools
       schema:
         type: array
-        maxItems: 3
+        maxItems: 4
         items:
           $ref: "#/components/schemas/ScanTool"
     VulnerabilityCWE:
@@ -3775,8 +4085,8 @@ components:
       description: >
         The change conflicts with the current state. Codes: `archived`, `name_taken`,
         `target_limit` (the project has no room for another target), `target_changed`
-        (someone else edited it), `scope_widened` and `nothing_to_request` (no address was
-        refused or revoked).
+        (someone else edited it), `scope_widened`, `nothing_to_request` (no address was
+        refused or revoked) and `target_in_use` (a scan of it is queued or running).
       content:
         application/json:
           schema:
@@ -3793,7 +4103,8 @@ components:
         `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`,
         `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload
         was rejected or its code deleted), `upload_used` (another scan uses the upload),
-        `tool_unavailable`, `scan_finished`, `status_changed`, `texts_changed`,
+        `tool_unavailable`, `target_not_authorised`, `target_not_checked`,
+        `address_not_approved`, `scan_finished`, `status_changed`, `texts_changed`,
         `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is
         no longer waiting, or no longer approved).
       content:
@@ -3805,7 +4116,8 @@ components:
         Invalid request. Codes besides `invalid request`: `invalid_user` (the user does
         not exist or is disabled), `confirm_mismatch` (the confirmation does not match
         the project name), `unsupported_archive` (the upload is neither a zip nor a
-        tar.gz archive), `invalid_upload` (no such upload in the project), `same_vector` (the
+        tar.gz archive), `invalid_upload` (no such upload in the project),
+        `confirmation_required` (a full scan can change data in the target), `same_vector` (the
         CVSS vector changes nothing).
       content:
         application/json:

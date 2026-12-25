@@ -497,7 +497,10 @@ export interface paths {
          */
         put: operations["updateTarget"];
         post?: never;
-        /** Delete a target of an active project and its authorisations */
+        /**
+         * Delete a target of an active project and its authorisations
+         * @description Its scans and findings are kept. Refused with `target_in_use` while a scan of it is queued or running.
+         */
         delete: operations["deleteTarget"];
         options?: never;
         head?: never;
@@ -614,7 +617,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take back an approval */
+        /**
+         * Take back an approval
+         * @description Cancels the queued and running scans of the target (SEC-02).
+         */
         post: operations["revokePrivateAddress"];
         delete?: never;
         options?: never;
@@ -721,8 +727,11 @@ export interface paths {
         get: operations["listScans"];
         put?: never;
         /**
-         * Launch a scan on one of the project's uploads
-         * @description Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). An upload is used by one scan only. A scan launched on an upload that is still being extracted waits for it, and fails with `upload_rejected` if the archive is rejected. Scans on archived projects are refused.
+         * Launch a scan on one of the project's uploads or targets
+         * @description Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). A `sast` scan needs an upload, and a `black_box` one a target.
+         *     An upload is used by one scan only. A scan launched on an upload that is still being extracted waits for it, and fails with `upload_rejected` if the archive is rejected.
+         *     A scan of a target keeps a copy of it, so later changes to the target do not affect it (F-007). It is refused with 404 when the target is not in the project, and with 409 when testing the target is not authorised (`target_not_authorised`), its hosts were never looked up (`target_not_checked`: saving it again does) or it has a private address without approval (`address_not_approved`). Scans of one target take turns.
+         *     Scans on archived projects are refused.
          */
         post: operations["launchScan"];
         delete?: never;
@@ -768,6 +777,29 @@ export interface paths {
          * @description Running jobs are stopped. Findings from jobs that had already finished are kept. Allowed on archived projects: it stops work and changes nothing else.
          */
         post: operations["cancelScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/scans/{scanId}/blocked-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the requests of a scan that were not let through
+         * @description What the scan of a target tried to send outside its scope (F-007). They are stored when the scan ends, as groups of equal requests, at most 1,000. The number of requests in each scan's job is always exact. The URLs come from the scanned application: plain text, never links (SEC-16).
+         */
+        get: operations["listBlockedRequests"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -864,7 +896,7 @@ export interface paths {
         };
         /**
          * List the vulnerabilities of every project visible to the caller
-         * @description Members see those of their projects; admins, those of every project. Archived projects are left out unless `project_id` names one (F-011). The filters are those of a project's list. Each vulnerability is rated, filtered and ordered in the CVSS version its own project displays, and is new when its project's newest finished scan is the first that found it. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
+         * @description Members see those of their projects; admins, those of every project. Archived projects are left out unless `project_id` names one (F-011). The filters are those of a project's list. Each vulnerability is rated, filtered and ordered in the CVSS version its own project displays, and is new when the newest finished scan of its project's code, or of its target, is the first that found it. Snippets are code from the scanned project: plain text, escaped when displayed (SEC-16).
          */
         get: operations["listAllVulnerabilities"];
         put?: never;
@@ -1521,9 +1553,10 @@ export interface components {
          * @description A tool a scan can run. A tool the server does not offer yet is refused with `tool_unavailable`.
          * @enum {string}
          */
-        ScanTool: "opengrep" | "trivy-sca" | "trivy-secrets";
+        ScanTool: "opengrep" | "trivy-sca" | "trivy-secrets" | "zap";
         ScanToolInfo: {
             tool: components["schemas"]["ScanTool"];
+            mode: components["schemas"]["ScanMode"];
             /** @description Whether a scan can be launched with it now */
             available: boolean;
             /**
@@ -1541,10 +1574,15 @@ export interface components {
             tools: components["schemas"]["ScanToolInfo"][];
         };
         /**
-         * @description Only SAST in 0.1
+         * @description `sast` analyses source code. `black_box` tests a running application without credentials (F-007).
          * @enum {string}
          */
-        ScanMode: "sast";
+        ScanMode: "sast" | "black_box";
+        /**
+         * @description `passive` follows links and analyses the responses: it sends only `GET`, `HEAD` and `OPTIONS`. `full` also sends forms and attacks, which can change data in the target.
+         * @enum {string}
+         */
+        ScanIntensity: "passive" | "full";
         /**
          * @description `queued` until its first job starts, then `running`. It ends `done` when every job is done, `failed` when its upload was rejected or a job failed, or `cancelled`.
          * @enum {string}
@@ -1558,14 +1596,26 @@ export interface components {
          */
         ScanJobStatus: "queued" | "running" | "done" | "failed" | "cancelled";
         /**
-         * @description Why the job failed; details go to the server log only (SEC-53)
+         * @description Why the job failed; details go to the server log only (SEC-53). `address_not_allowed`: a host of the target now has an address that is not approved. If it can be, the admins were asked.
          * @enum {string}
          */
-        ScanJobFailReason: "timeout" | "out_of_memory" | "tool_error" | "output_too_large";
+        ScanJobFailReason: "timeout" | "out_of_memory" | "tool_error" | "output_too_large" | "target_unreachable" | "invalid_certificate" | "address_not_allowed";
         LaunchScanRequest: {
             mode: components["schemas"]["ScanMode"];
-            /** Format: uuid */
-            upload_id: string;
+            /**
+             * Format: uuid
+             * @description For `sast`, which needs it, and only for it
+             */
+            upload_id?: string;
+            /**
+             * Format: uuid
+             * @description For `black_box`, which needs it, and only for it
+             */
+            target_id?: string;
+            /** @description Only for `black_box`. Without it, `passive`. */
+            intensity?: components["schemas"]["ScanIntensity"];
+            /** @description The person confirms that data in the target can change. A `full` scan without it is refused with `confirmation_required`. */
+            accept_data_changes?: boolean;
             tools: components["schemas"]["ScanTool"][];
         };
         ScanJob: {
@@ -1574,9 +1624,34 @@ export interface components {
             fail_reason?: components["schemas"]["ScanJobFailReason"];
             /**
              * Format: int64
-             * @description Findings the job produced, once done
+             * @description Findings the job produced, once done or `partial`
              */
             findings?: number;
+            /** @description It ran out of time, and what it had found until then is kept. Only for scans of a target. */
+            partial?: boolean;
+            /**
+             * @description What the scan of a target is doing, or was doing when it ended. A passive scan has no `active` phase.
+             * @enum {string}
+             */
+            phase?: "crawling" | "passive" | "active";
+            /**
+             * Format: int64
+             * @description URLs found in the target's scope, so far or in all
+             */
+            urls?: number;
+            /** @description Requests of the scan of a target, so far or in all */
+            requests?: {
+                /**
+                 * Format: int64
+                 * @description Those that reached the target
+                 */
+                sent: number;
+                /**
+                 * Format: int64
+                 * @description Those outside its scope, which were not let through
+                 */
+                blocked: number;
+            };
             /** @description What the tool looked at, once done; absent for tools that do not report it (`trivy-*`) */
             files?: {
                 /** Format: int64 */
@@ -1610,6 +1685,51 @@ export interface components {
             /** Format: date-time */
             finished_at?: string;
         };
+        /** @description The target of a scan as it was when the scan was launched. It may have changed or been deleted since then. */
+        ScanTarget: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            start_url: string;
+            scope: components["schemas"]["TargetScope"];
+            max_requests_per_second: number;
+            accept_invalid_certificates: boolean;
+            /** @description The authorisation the scan used */
+            authorisation: {
+                /** Format: uuid */
+                id: string;
+                reference: string;
+                recorded_by: components["schemas"]["UserRef"];
+                /** Format: date-time */
+                recorded_at: string;
+            };
+        };
+        /**
+         * @description Why a request was not let through. `path_ambiguous`: servers could read its path in different ways. `host_mismatch`: inside HTTPS, it was for a host other than the one of the connection. `protocol_not_allowed`: WebSocket or another protocol. `address_not_allowed`: the host has an address that no scan may reach.
+         * @enum {string}
+         */
+        BlockedReason: "host_not_allowed" | "path_not_allowed" | "path_ambiguous" | "method_not_allowed" | "host_mismatch" | "protocol_not_allowed" | "malformed" | "too_large" | "address_not_allowed" | "address_not_approved";
+        /** @description A group of equal requests */
+        BlockedRequest: {
+            /** @description Empty when the request could not be read */
+            method: string;
+            /** @description Without credentials or query string */
+            url: string;
+            reason: components["schemas"]["BlockedReason"];
+            /** Format: int64 */
+            count: number;
+        };
+        BlockedRequestList: {
+            requests: components["schemas"]["BlockedRequest"][];
+            /**
+             * Format: int64
+             * @description How many groups match the filter
+             */
+            total: number;
+            /** @description The reasons of all the groups, without the filter. Values for `reason`. */
+            reasons: components["schemas"]["BlockedReason"][];
+        };
+        /** @description It has an `upload` or, when its mode is `black_box`, a `target` and an `intensity` */
         Scan: {
             /** Format: uuid */
             id: string;
@@ -1623,7 +1743,7 @@ export interface components {
             mode: components["schemas"]["ScanMode"];
             status: components["schemas"]["ScanStatus"];
             fail_reason?: components["schemas"]["ScanFailReason"];
-            upload: {
+            upload?: {
                 /** Format: uuid */
                 id: string;
                 file_name: string;
@@ -1633,6 +1753,8 @@ export interface components {
                  */
                 files_deleted_at?: string;
             };
+            target?: components["schemas"]["ScanTarget"];
+            intensity?: components["schemas"]["ScanIntensity"];
             tools: components["schemas"]["ScanTool"][];
             launched_by: components["schemas"]["UserRef"];
             cancelled_by?: components["schemas"]["UserRef"];
@@ -1713,10 +1835,10 @@ export interface components {
             at: string;
         };
         /**
-         * @description Code analysis, vulnerable dependency or hard-coded secret
+         * @description Code analysis, vulnerable dependency, hard-coded secret, or found by testing a running application
          * @enum {string}
          */
-        FindingCategory: "sast" | "sca" | "secrets";
+        FindingCategory: "sast" | "sca" | "secrets" | "dast";
         /**
          * @description Set by users (F-012). A newer scan that no longer finds an `open` or `confirmed` one sets `fixed`, and undoes it if it comes back (F-011).
          * @enum {string}
@@ -1813,7 +1935,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             status: components["schemas"]["VulnerabilityStatus"];
-            /** @description The newest finished scan is the first that found it. Never true for a project's first scan. */
+            /** @description The newest finished scan is the first that found it: of its target for `dast`, of the project's code for the others. Never true for the first of those scans. */
             new: boolean;
             first_scan: components["schemas"]["ScanRef"];
             last_scan: components["schemas"]["ScanRef"];
@@ -1842,10 +1964,10 @@ export interface components {
             v3_1: components["schemas"]["CVSSScore"];
             v4_0: components["schemas"]["CVSSScore"];
         };
-        /** @description Where it is. `sast` has the lines, columns and snippet; `sca` the lockfile or manifest and `dependency`; `secrets` the lines and `secret`. */
+        /** @description Where it is. `sast` has the file, lines, columns and snippet; `sca` the lockfile or manifest and `dependency`; `secrets` the file, lines and `secret`; `dast` only `http`. */
         FindingLocation: {
-            /** @description Path relative to the code root */
-            file: string;
+            /** @description Path relative to the code root. Always there except for `dast`. */
+            file?: string;
             /** Format: int64 */
             start_line?: number;
             /** Format: int64 */
@@ -1869,6 +1991,45 @@ export interface components {
                 /** @example AWS Access Key ID */
                 type: string;
             };
+            /** @description Of one of the requests that show it. It comes from the scanned application: plain text, never a link (SEC-16). */
+            http?: {
+                /** @example GET */
+                method: string;
+                url: string;
+                /** @description Parameter, header or cookie; absent when it is about the whole page */
+                parameter?: string;
+            };
+        };
+        /** @description A request or a response, as plain text (SEC-16). The values of its cookies and credentials are masked. */
+        HttpMessage: {
+            /** @description The first line, the headers and, unless it is binary, the body */
+            text: string;
+            /** @description It was longer than what is kept (16 KiB) */
+            cut: boolean;
+            /** @description A body that is not text, which is not kept */
+            binary?: {
+                /** @example image/png */
+                type: string;
+                /**
+                 * Format: int64
+                 * @description In bytes
+                 */
+                size: number;
+            };
+        };
+        /** @description What shows a `dast` vulnerability, from the last scan that found it */
+        HttpEvidence: {
+            /** @description The part of the response that shows it, if there is one */
+            text?: string;
+            request: components["schemas"]["HttpMessage"];
+            response: components["schemas"]["HttpMessage"];
+            /** @description The URLs affected, at most 500 */
+            urls: string[];
+            /**
+             * Format: int64
+             * @description How many URLs are affected
+             */
+            urls_total: number;
         };
         /** @description One CVE or advisory of a vulnerable dependency */
         Advisory: {
@@ -1888,6 +2049,7 @@ export interface components {
             location: components["schemas"]["FindingLocation"];
         };
         VulnerabilityDetail: components["schemas"]["Vulnerability"] & {
+            evidence?: components["schemas"]["HttpEvidence"];
             /** @description The entries of `cwe`, in the same order, with their names in MITRE's catalogue */
             weaknesses: {
                 /** Format: int64 */
@@ -2000,6 +2162,12 @@ export interface components {
                 /** Format: int64 */
                 count: number;
             }[];
+            /** @description Open vulnerabilities found by scans of each mode, highest count first, without modes that have none. Those of `black_box` have the category `dast`. */
+            modes: {
+                mode: components["schemas"]["ScanMode"];
+                /** Format: int64 */
+                count: number;
+            }[];
             /** @description Open vulnerabilities each tool found, highest count first, without tools that have none */
             tools: {
                 tool: components["schemas"]["ScanTool"];
@@ -2079,7 +2247,7 @@ export interface components {
                 "application/json": components["schemas"]["TargetError"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `archived`, `name_taken`, `target_limit` (the project has no room for another target), `target_changed` (someone else edited it), `scope_widened` and `nothing_to_request` (no address was refused or revoked). */
+        /** @description The change conflicts with the current state. Codes: `archived`, `name_taken`, `target_limit` (the project has no room for another target), `target_changed` (someone else edited it), `scope_widened`, `nothing_to_request` (no address was refused or revoked) and `target_in_use` (a scan of it is queued or running). */
         TargetConflict: {
             headers: {
                 [name: string]: unknown;
@@ -2097,7 +2265,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is no longer waiting, or no longer approved). */
+        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `target_not_authorised`, `target_not_checked`, `address_not_approved`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is no longer waiting, or no longer approved). */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -2106,7 +2274,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Invalid request. Codes besides `invalid request`: `invalid_user` (the user does not exist or is disabled), `confirm_mismatch` (the confirmation does not match the project name), `unsupported_archive` (the upload is neither a zip nor a tar.gz archive), `invalid_upload` (no such upload in the project), `same_vector` (the CVSS vector changes nothing). */
+        /** @description Invalid request. Codes besides `invalid request`: `invalid_user` (the user does not exist or is disabled), `confirm_mismatch` (the confirmation does not match the project name), `unsupported_archive` (the upload is neither a zip nor a tar.gz archive), `invalid_upload` (no such upload in the project), `confirmation_required` (a full scan can change data in the target), `same_vector` (the CVSS vector changes nothing). */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -2164,9 +2332,11 @@ export interface components {
     parameters: {
         /** @description Any of these statuses */
         ScanStatusFilter: components["schemas"]["ScanStatus"][];
+        /** @description Any of these modes */
+        ScanModeFilter: components["schemas"]["ScanMode"][];
         /** @description Launched by this user. No scans, not 404, for a user the caller cannot see. */
         ScanLaunchedBy: string;
-        /** @description Text in the title, file path, rule ID, package, or any CVE or advisory ID. Any part matches, ignoring case; every character is literal. */
+        /** @description Text in the title, file path, URL, rule ID, package, or any CVE or advisory ID. Any part matches, ignoring case; every character is literal. */
         VulnerabilityQuery: string;
         /** @description Any of these severities */
         VulnerabilitySeverity: components["schemas"]["Severity"][];
@@ -3357,6 +3527,8 @@ export interface operations {
             query?: {
                 /** @description Any of these statuses */
                 status?: components["parameters"]["ScanStatusFilter"];
+                /** @description Any of these modes */
+                mode?: components["parameters"]["ScanModeFilter"];
                 /** @description Launched by this user. No scans, not 404, for a user the caller cannot see. */
                 launched_by?: components["parameters"]["ScanLaunchedBy"];
                 limit?: number;
@@ -3445,6 +3617,38 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    listBlockedRequests: {
+        parameters: {
+            query?: {
+                /** @description Any of these reasons */
+                reason?: components["schemas"]["BlockedReason"][];
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of groups, in the order they were first seen */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockedRequestList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listAllScans: {
         parameters: {
             query?: {
@@ -3452,6 +3656,8 @@ export interface operations {
                 project_id?: string;
                 /** @description Any of these statuses */
                 status?: components["parameters"]["ScanStatusFilter"];
+                /** @description Any of these modes */
+                mode?: components["parameters"]["ScanModeFilter"];
                 /** @description Launched by this user. No scans, not 404, for a user the caller cannot see. */
                 launched_by?: components["parameters"]["ScanLaunchedBy"];
                 limit?: number;
@@ -3531,7 +3737,7 @@ export interface operations {
             query?: {
                 /** @description A scan of the project */
                 scan_id?: string;
-                /** @description Text in the title, file path, rule ID, package, or any CVE or advisory ID. Any part matches, ignoring case; every character is literal. */
+                /** @description Text in the title, file path, URL, rule ID, package, or any CVE or advisory ID. Any part matches, ignoring case; every character is literal. */
                 q?: components["parameters"]["VulnerabilityQuery"];
                 /** @description Any of these severities */
                 severity?: components["parameters"]["VulnerabilitySeverity"];
@@ -3581,7 +3787,7 @@ export interface operations {
                 project_id?: string;
                 /** @description A scan of the project. Needs `project_id`. */
                 scan_id?: string;
-                /** @description Text in the title, file path, rule ID, package, or any CVE or advisory ID. Any part matches, ignoring case; every character is literal. */
+                /** @description Text in the title, file path, URL, rule ID, package, or any CVE or advisory ID. Any part matches, ignoring case; every character is literal. */
                 q?: components["parameters"]["VulnerabilityQuery"];
                 /** @description Any of these severities */
                 severity?: components["parameters"]["VulnerabilitySeverity"];

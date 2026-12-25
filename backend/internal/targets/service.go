@@ -117,6 +117,12 @@ func (s *Service) Authorisations(ctx context.Context, p auth.Principal, projectI
 	return out, err
 }
 
+// Load reads a target of the project in the transaction of q. The caller has
+// checked access to the project, and locked it if the target must not change.
+func Load(ctx context.Context, q *sqlc.Queries, projectID, id uuid.UUID) (Target, error) {
+	return get(ctx, q, projectID, id)
+}
+
 func get(ctx context.Context, q *sqlc.Queries, projectID, id uuid.UUID) (Target, error) {
 	ts, err := load(ctx, q, projectID, &id)
 	if err != nil {
@@ -376,12 +382,20 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, id uu
 	return out, nil
 }
 
-// Delete deletes a target with its authorisations.
+// Delete deletes a target with its authorisations. Its scans and what they
+// found stay.
 func (s *Service) Delete(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, meta auth.RequestMeta) error {
 	return s.change(ctx, p, projectID, func(q *sqlc.Queries, a projects.Access) error {
 		t, err := get(ctx, q, projectID, id)
 		if err != nil {
 			return err
+		}
+		used, err := q.TargetInUse(ctx, id)
+		if err != nil {
+			return err
+		}
+		if used {
+			return ErrInUse
 		}
 		if err := q.DeleteTarget(ctx, sqlc.DeleteTargetParams{ProjectID: projectID, ID: id}); err != nil {
 			return err

@@ -17,6 +17,10 @@ func TestCheckMemory(t *testing.T) {
 		j.Trivy.MaxOutputBytes = outMiB << 20
 		return j
 	}
+	zap := func(j config.Jobs, conc, outMiB int) config.Jobs {
+		j.Zap.Concurrency, j.Zap.MaxOutputBytes = conc, outMiB<<20
+		return j
+	}
 	file := func(s string) func(string) ([]byte, error) {
 		return func(p string) ([]byte, error) {
 			if p != cgroupMemoryMax {
@@ -32,11 +36,13 @@ func TestCheckMemory(t *testing.T) {
 		read func(string) ([]byte, error)
 		ok   bool
 	}{
-		// docker-compose.yml: 768 MiB, 2 jobs of 32 MiB need 320 MiB.
-		{"compose defaults", jobs(2, 32), file("805306368\n"), true},
+		// docker-compose.yml: 768 MiB, 3 jobs of 32 MiB need 448 MiB.
+		{"compose defaults", zap(jobs(2, 32), 1, 32), file("805306368\n"), true},
 		{"at the limit", jobs(2, 32), file("335544320\n"), true},
 		{"over the limit", jobs(16, 64), file("805306368\n"), false},
 		{"trivy over the limit", trivy(jobs(2, 32), 64), file("335544320\n"), false},
+		{"zap at the limit", zap(jobs(2, 32), 1, 32), file("469762048\n"), true},
+		{"zap over the limit", zap(jobs(2, 32), 2, 32), file("469762048\n"), false},
 		{"no limit", jobs(16, 64), file("max\n"), true},
 		{"no cgroup v2", jobs(16, 64), missing, true},
 	} {

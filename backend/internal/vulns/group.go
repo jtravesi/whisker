@@ -3,11 +3,13 @@ package vulns
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
+	"github.com/jtravesi/whisker/backend/internal/scope"
 )
 
 // Job is a finished tool job whose findings are already stored.
@@ -19,6 +21,21 @@ type Job struct {
 	// Unanalysed are the files, relative to the code root, that the tool
 	// skipped or failed on: not finding something in them proves nothing.
 	Unanalysed []string
+	// Target is set for the scan of a target.
+	Target *Target
+}
+
+// Target is what decides which vulnerabilities of a target a scan fixes
+// (F-007).
+type Target struct {
+	ID uuid.UUID
+	// Rules that ran until the end.
+	Rules []string
+	// Answered are the pages (scope.Location.PageID) that gave a response, of
+	// those with vulnerabilities that the scan could fix.
+	Answered []string
+	// Partial: the job ran out of time, so it fixes nothing.
+	Partial bool
 }
 
 // Changes counts what a job changed.
@@ -29,26 +46,31 @@ type Changes struct {
 }
 
 // Group updates the project's vulnerabilities with a job that finished
-// well. It runs in the transaction that stored the job's findings. Jobs of
+// well, or that ran out of time but keeps its findings. A scan of a target
+// only changes those of its target, and one of code only those of the code. It runs in the transaction that stored the job's findings. Jobs of
 // the same tool and project come in scan order; only a scan left unfinished
 // by 0.1, which ran them in parallel, may come late. A late job adds its
 // findings and changes nothing else.
 func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Changes, error) {
 	var c Changes
-	late, err := q.NewerScanDone(ctx, sqlc.NewerScanDoneParams{ProjectID: job.ProjectID, ScanID: job.ScanID, Tool: job.Tool})
+	var target *uuid.UUID
+	if job.Target != nil {
+		target = &job.Target.ID
+	}
+	late, err := q.NewerScanDone(ctx, sqlc.NewerScanDoneParams{ProjectID: job.ProjectID, ScanID: job.ScanID, Tool: job.Tool, TargetID: target})
 	if err != nil {
 		return Changes{}, fmt.Errorf("look for newer scans: %w", err)
 	}
 	if late {
 		c.Found, err = q.UpsertVulnerabilities(ctx, sqlc.UpsertVulnerabilitiesParams{
-			ScanJobID: job.ID, RootDir: job.RootDir, FingerprintVersion: FingerprintVersion, Now: now,
+			ScanJobID: job.ID, TargetID: target, RootDir: job.RootDir, FingerprintVersion: FingerprintVersion, Now: now,
 		})
 		if err != nil {
 			return Changes{}, fmt.Errorf("store vulnerabilities: %w", err)
 		}
 		return c, nil
 	}
-	if err := q.LockToolVulnerabilities(ctx, sqlc.LockToolVulnerabilitiesParams{ProjectID: job.ProjectID, Tool: job.Tool}); err != nil {
+	if err := q.LockToolVulnerabilities(ctx, sqlc.LockToolVulnerabilitiesParams{ProjectID: job.ProjectID, Tool: job.Tool, TargetID: target}); err != nil {
 		return Changes{}, fmt.Errorf("lock vulnerabilities: %w", err)
 	}
 	c.Reopened, err = q.ReopenVulnerabilities(ctx, sqlc.ReopenVulnerabilitiesParams{
@@ -58,7 +80,7 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 		return Changes{}, fmt.Errorf("reopen vulnerabilities: %w", err)
 	}
 	c.Found, err = q.UpsertVulnerabilities(ctx, sqlc.UpsertVulnerabilitiesParams{
-		ScanJobID: job.ID, RootDir: job.RootDir, FingerprintVersion: FingerprintVersion, Newest: true, Now: now,
+		ScanJobID: job.ID, TargetID: target, RootDir: job.RootDir, FingerprintVersion: FingerprintVersion, Newest: true, Now: now,
 	})
 	if err != nil {
 		return Changes{}, fmt.Errorf("store vulnerabilities: %w", err)
@@ -69,11 +91,32 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 	if err != nil {
 		return Changes{}, fmt.Errorf("end score adjustments: %w", err)
 	}
+	fixed, err := fixable(ctx, q, job)
+	if err != nil {
+		return Changes{}, fmt.Errorf("list missing vulnerabilities: %w", err)
+	}
+	if len(fixed) == 0 {
+		return c, nil
+	}
+	c.Fixed, err = q.FixVulnerabilities(ctx, sqlc.FixVulnerabilitiesParams{
+		ProjectID: job.ProjectID, ScanID: job.ScanID, Ids: fixed, Now: now,
+	})
+	if err != nil {
+		return Changes{}, fmt.Errorf("fix vulnerabilities: %w", err)
+	}
+	return c, nil
+}
+
+// fixable returns the open vulnerabilities that the job proves to be gone.
+func fixable(ctx context.Context, q *sqlc.Queries, job Job) ([]uuid.UUID, error) {
+	if job.Target != nil {
+		return fixableInTarget(ctx, q, job)
+	}
 	missing, err := q.ListMissingVulnerabilities(ctx, sqlc.ListMissingVulnerabilitiesParams{
 		ProjectID: job.ProjectID, Tool: job.Tool, ScanID: job.ScanID,
 	})
 	if err != nil {
-		return Changes{}, fmt.Errorf("list missing vulnerabilities: %w", err)
+		return nil, err
 	}
 	unanalysed := make(map[string]bool, len(job.Unanalysed))
 	for _, f := range job.Unanalysed {
@@ -87,14 +130,34 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 			fixed = append(fixed, v.ID)
 		}
 	}
-	if len(fixed) == 0 {
-		return c, nil
+	return fixed, nil
+}
+
+// fixableInTarget: not finding something in a target only proves that it is
+// gone if its rule ran until the end and one of its pages answered.
+func fixableInTarget(ctx context.Context, q *sqlc.Queries, job Job) ([]uuid.UUID, error) {
+	t := job.Target
+	if t.Partial || len(t.Rules) == 0 || len(t.Answered) == 0 {
+		return nil, nil
 	}
-	c.Fixed, err = q.FixVulnerabilities(ctx, sqlc.FixVulnerabilitiesParams{
-		ProjectID: job.ProjectID, ScanID: job.ScanID, Ids: fixed, Now: now,
+	missing, err := q.ListMissingTargetVulnerabilities(ctx, sqlc.ListMissingTargetVulnerabilitiesParams{
+		ProjectID: job.ProjectID, Tool: job.Tool, TargetID: t.ID, ScanID: job.ScanID,
 	})
 	if err != nil {
-		return Changes{}, fmt.Errorf("fix vulnerabilities: %w", err)
+		return nil, err
 	}
-	return c, nil
+	answered := make(map[string]bool, len(t.Answered))
+	for _, p := range t.Answered {
+		answered[p] = true
+	}
+	var fixed []uuid.UUID
+	for _, v := range missing {
+		if slices.Contains(t.Rules, v.RuleID) && slices.ContainsFunc(v.Urls, func(u string) bool {
+			l, ok := scope.Locate(u)
+			return ok && answered[l.PageID()]
+		}) {
+			fixed = append(fixed, v.ID)
+		}
+	}
+	return fixed, nil
 }

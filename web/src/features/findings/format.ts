@@ -91,6 +91,7 @@ export const CATEGORY_LABELS: Record<Vulnerability["category"], string> = {
   sast: "SAST",
   sca: "SCA",
   secrets: "Secrets",
+  dast: "DAST",
 };
 
 /** OWASP Top 10:2025. */
@@ -134,9 +135,13 @@ export function owaspShort(owasp: NonNullable<Vulnerability["owasp"]>): string {
   return `${owaspCode(owasp.id)} ${owasp.name}`.trim();
 }
 
-/** "src/routes/products.js:42", or "lodash@4.17.15" for a dependency. */
+/**
+ * "src/routes/products.js:42", "lodash@4.17.15" for a dependency, or
+ * "GET https://shop.example.com/products" for a finding in a target.
+ */
 export function locationText(f: Pick<Vulnerability, "location">): string {
-  const { file, start_line, dependency: d } = f.location;
+  const { file = "", start_line, dependency: d, http } = f.location;
+  if (http) return `${http.method} ${http.url}`;
   if (d) return `${d.package}@${d.installed_version}`;
   return start_line === undefined ? file : `${file}:${start_line}`;
 }
@@ -144,7 +149,7 @@ export function locationText(f: Pick<Vulnerability, "location">): string {
 /** "config/aws.js:7", or "certs/server.pem:1–27" for a secret of several lines. */
 export function secretPlace(l: FindingLocation): string {
   const range = l.end_line === l.start_line ? "" : `–${l.end_line}`;
-  return `${l.file}:${l.start_line}${range}`;
+  return `${l.file ?? ""}:${l.start_line}${range}`;
 }
 
 /** "line 42 · columns 15–72", "line 42" or "lines 42–45" (design: FindingDetail). */

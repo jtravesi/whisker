@@ -52,6 +52,7 @@ var (
 	// Container references in paths: ids or names.
 	containerRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 	fullID       = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	logTail      = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
 )
 
 type denial struct {
@@ -211,7 +212,16 @@ func (p *Proxy) containerCall(w http.ResponseWriter, r *http.Request, parts []st
 		_, _ = w.Write(raw) //nolint:gosec // JSON API response, not HTML
 		return route, nil
 	case "logs":
-		return route, p.forward(w, r, http.MethodGet, base+"/logs", url.Values{"stdout": {"1"}, "stderr": {"1"}, "follow": {"0"}}, nil)
+		query := url.Values{"stdout": {"1"}, "stderr": {"1"}, "follow": {"0"}}
+		// The last lines of a running job, to see how it goes.
+		if tail := r.URL.Query().Get("tail"); tail != "" {
+			if !logTail.MatchString(tail) {
+				return route, deny("tail is not allowed")
+			}
+			query.Set("tail", tail)
+			query.Del("stderr")
+		}
+		return route, p.forward(w, r, http.MethodGet, base+"/logs", query, nil)
 	case "wait":
 		return route, p.forward(w, r, http.MethodPost, base+"/wait", url.Values{"condition": {"not-running"}}, nil)
 	case "start", "kill":

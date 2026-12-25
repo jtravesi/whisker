@@ -5,49 +5,7 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/jtravesi/whisker/backend/internal/scope"
 )
-
-func TestLocate(t *testing.T) {
-	for raw, want := range map[string]Location{
-		"http://localhost:8000":           {"http://localhost:8000/", scope.Host{Name: "localhost", Port: 8000}, "/", "/"},
-		"https://App.example.com/a?b=c#d": {"https://App.example.com/a?b=c", scope.Host{Name: "app.example.com", Port: 443}, "/a", "/a"},
-		"http://[::1]/x":                  {"http://[::1]/x", scope.Host{Name: "::1", Port: 80}, "/x", "/x"},
-		"http://a.example/%2e%2e/etc":     {"http://a.example/%2e%2e/etc", scope.Host{Name: "a.example", Port: 80}, "/../etc", "/%2e%2e/etc"},
-		// Attacks that a browser would write in another way.
-		"http://a.example/?q=<b> \n\"":                      {"http://a.example/?q=<b>%20%0A\"", scope.Host{Name: "a.example", Port: 80}, "/", "/"},
-		"http://a.example/s?q=" + strings.Repeat("a", 3000): {"http://a.example/s", scope.Host{Name: "a.example", Port: 80}, "/s", "/s"},
-	} {
-		got, ok := Locate(raw)
-		if raw == "http://a.example/?q=<b> \n\"" {
-			// net/url takes no control characters.
-			if ok {
-				t.Errorf("Locate(%q) = %+v", raw, got)
-			}
-			continue
-		}
-		if !ok || got != want {
-			t.Errorf("Locate(%.60q) = %+v, %v", raw, got, ok)
-		}
-	}
-	if got, ok := Locate("http://a.example/?q=<b> ñ"); !ok || got.Text != "http://a.example/?q=<b>%20%C3%B1" {
-		t.Errorf("query = %+v, %v", got, ok)
-	}
-	for _, raw := range []string{
-		"", "/a", "ftp://a.example/", "http://user:pw@a.example/", "http://a.example:0/", "http://a.example:x/", "javascript:alert(1)",
-		"http:///a", "http://a.example/" + strings.Repeat("a", 3000), "http://a.example/%00", "http://a.example/%ff",
-	} {
-		if got, ok := Locate(raw); ok {
-			t.Errorf("Locate(%.60q) = %+v", raw, got)
-		}
-	}
-	a, _ := Locate("http://a.example/orders/1?x=1")
-	b, _ := Locate("http://a.example/orders/22")
-	if a.Page() != b.Page() || a.Page() != "a.example:80/orders/{id}" {
-		t.Errorf("pages %q and %q", a.Page(), b.Page())
-	}
-}
 
 func TestMessagesAreMasked(t *testing.T) {
 	m, secrets := NewMessage("GET http://a.example/ HTTP/1.1\r\nHost: a.example\r\nCookie: sid=s3cr3t-1; theme=dark; lonely-value\r\n"+
@@ -122,22 +80,6 @@ func FuzzClean(f *testing.F) {
 		m, _ := Message{Text: s}.Clean()
 		if len(m.Text) > MaxMessage || !utf8.ValidString(m.Text) || strings.ContainsAny(m.Text, "\x00\x1b\r") {
 			t.Errorf("Clean(%q) = %q", s, m.Text)
-		}
-	})
-}
-
-func FuzzLocate(f *testing.F) {
-	f.Add("http://a.example/a?b=c")
-	f.Fuzz(func(t *testing.T, s string) {
-		l, ok := Locate(s)
-		if !ok {
-			return
-		}
-		if len(l.Text) > scope.MaxURLBytes || strings.ContainsAny(l.Text, " \n\x00#") || !utf8.ValidString(l.Text) {
-			t.Errorf("Locate(%q) = %q", s, l.Text)
-		}
-		if again, ok := Locate(l.Text); !ok || again.Host != l.Host || again.Path != l.Path {
-			t.Errorf("Locate(%q) = %+v, and again %+v", s, l, again)
 		}
 	})
 }

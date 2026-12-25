@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -202,6 +203,23 @@ func (c *Client) Logs(ctx context.Context, id string, maxStdout, maxStderr int, 
 		}
 	}
 	return out, err
+}
+
+// Tail returns the last lines of a container's stdout, at most maxBytes of
+// them. The container may be running.
+func (c *Client) Tail(ctx context.Context, id string, lines, maxBytes int) ([]byte, error) {
+	resp, err := c.do(ctx, http.MethodGet, v("/containers/"+url.PathEscape(id)+"/logs"),
+		url.Values{"stdout": {"1"}, "tail": {strconv.Itoa(lines)}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	lr := &io.LimitedReader{R: resp.Body, N: int64(maxBytes)}
+	out, err := Demux(lr, maxBytes, 1)
+	if err != nil && lr.N > 0 {
+		return nil, err
+	}
+	return out.Stdout, nil
 }
 
 // Remove force-removes a container. A container that is already gone is

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/docker"
+	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/scope"
 	"github.com/jtravesi/whisker/backend/internal/vulns"
@@ -75,6 +76,10 @@ type Target struct {
 	Full bool
 	// Access is the ID of this run in the scope-gateway.
 	Access uuid.UUID
+	// RequestsPerSecond and AcceptInvalidCerts are for the scope-gateway.
+	RequestsPerSecond  int
+	AcceptInvalidCerts bool
+	LaunchedBy         uuid.UUID
 }
 
 // MaxFindings bounds the findings of one tool job; a tool's parser
@@ -184,7 +189,8 @@ type Outcome struct {
 // Dynamic is what a dynamic scan says besides its findings.
 type Dynamic struct {
 	// Partial is the reason why the job ended early, as in a job that
-	// failed. Its findings are kept, and it fixes no vulnerability.
+	// failed. Only JobFailTimeout keeps its findings, and fixes no
+	// vulnerability with them.
 	Partial string
 	// Unreached is the scope-gateway's reason if the target never answered.
 	Unreached string
@@ -227,12 +233,14 @@ var toolName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 type Scheduler struct {
 	pool    *pgxpool.Pool
 	sandbox Sandbox
-	tools   map[string]Tool
-	names   []string
-	lease   time.Duration
-	cfg     SchedulerConfig
-	logger  *slog.Logger
-	now     func() time.Time
+	// access is set for scans of targets, and nil for those of code.
+	access Access
+	tools  map[string]Tool
+	names  []string
+	lease  time.Duration
+	cfg    SchedulerConfig
+	logger *slog.Logger
+	now    func() time.Time
 	// poll is how often the queue is checked, retryAfter the back-off
 	// after an outage, watchEvery how often a running job checks that its
 	// claim still holds (it was not cancelled).
@@ -241,7 +249,9 @@ type Scheduler struct {
 	watchEvery time.Duration
 	// One error log per streak of Docker outages or refusals.
 	dockerDown atomic.Bool
-	refused    atomic.Bool
+	// own has the jobs of targets that this scheduler is running.
+	own     sync.Map
+	refused atomic.Bool
 }
 
 // NewScheduler returns a scheduler for the given tools.
@@ -287,9 +297,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	ticker := time.NewTicker(s.poll)
 	defer ticker.Stop()
+	var hold time.Time
 	for {
 	fill:
-		for {
+		for time.Now().After(hold) {
 			select {
 			case slots <- struct{}{}:
 			default:
@@ -298,6 +309,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 			job, ok, err := s.Claim(ctx)
 			if err != nil && ctx.Err() == nil {
 				s.logger.ErrorContext(ctx, "claim a scan job", "error", err)
+				if s.access != nil {
+					// Other workers could not say that their jobs go on either.
+					hold = time.Now().Add(2 * s.watchEvery)
+				}
 			}
 			if !ok || err != nil {
 				<-slots
@@ -328,27 +343,23 @@ func (s *Scheduler) Claim(ctx context.Context) (ToolJob, bool, error) {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		now := s.now()
-		row, err := q.FindScanJob(ctx, sqlc.FindScanJobParams{
-			Tools: s.names, Now: now, LeaseExpiredBefore: now.Add(-s.lease),
-		})
+		find := s.findCodeJob
+		if s.access != nil {
+			find = s.findTargetJob
+		}
+		var err error
+		job, err = find(ctx, q, now)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if err := q.StartScanJob(ctx, sqlc.StartScanJobParams{ID: row.ID, Now: now}); err != nil {
+		if err := q.StartScanJob(ctx, sqlc.StartScanJobParams{ID: job.ID, Now: now}); err != nil {
 			return err
 		}
-		if err := q.StartScan(ctx, sqlc.StartScanParams{ID: row.ScanID, Now: now}); err != nil {
+		if err := q.StartScan(ctx, sqlc.StartScanParams{ID: job.ScanID, Now: now}); err != nil {
 			return err
-		}
-		job = ToolJob{
-			ID: row.ID, ScanID: row.ScanID, ProjectID: row.ProjectID, UploadID: row.UploadID, Tool: row.Tool,
-			CodeVolume: docker.CodeVolumeName(row.UploadID), StartedAt: now,
-		}
-		if row.RootDir != nil {
-			job.RootDir = *row.RootDir
 		}
 		found = true
 		return nil
@@ -357,6 +368,21 @@ func (s *Scheduler) Claim(ctx context.Context) (ToolJob, bool, error) {
 		return ToolJob{}, false, err
 	}
 	return job, found, nil
+}
+
+func (s *Scheduler) findCodeJob(ctx context.Context, q *sqlc.Queries, now time.Time) (ToolJob, error) {
+	row, err := q.FindScanJob(ctx, sqlc.FindScanJobParams{Tools: s.names, Now: now, LeaseExpiredBefore: now.Add(-s.lease)})
+	if err != nil {
+		return ToolJob{}, err
+	}
+	job := ToolJob{
+		ID: row.ID, ScanID: row.ScanID, ProjectID: row.ProjectID, UploadID: *row.UploadID, Tool: row.Tool,
+		CodeVolume: docker.CodeVolumeName(*row.UploadID), StartedAt: now,
+	}
+	if row.RootDir != nil {
+		job.RootDir = *row.RootDir
+	}
+	return job, nil
 }
 
 // spec is the tool's job with what the scheduler enforces: the tool's
@@ -406,6 +432,12 @@ func (s *Scheduler) Process(ctx context.Context, job ToolJob) {
 		log.WarnContext(ctx, "removed containers left by an earlier claim", "count", n)
 	}
 
+	if job.Target != nil {
+		s.own.Store(job.ID, true)
+		defer s.own.Delete(job.ID)
+		s.processTarget(ctx, log, t, job)
+		return
+	}
 	res, voided, err := s.run(ctx, t, job)
 	if voided {
 		log.InfoContext(ctx, "scan job stopped: its scan was cancelled or its claim taken over")
@@ -415,50 +447,60 @@ func (s *Scheduler) Process(ctx context.Context, job ToolJob) {
 		s.retry(ctx, log, job, err)
 		return
 	}
+	s.reachable(ctx, log)
+	out, reason := s.outcome(ctx, log, t, job, res)
+	s.finish(ctx, log, job, result{reason: reason, out: out})
+}
+
+// reachable notes that Docker ran a job.
+func (s *Scheduler) reachable(ctx context.Context, log *slog.Logger) {
 	if s.dockerDown.Swap(false) {
 		log.InfoContext(ctx, "docker is reachable again")
 	}
 	s.refused.Store(false)
+}
+
+// outcome reads what a job that ran produced, or gives the reason why it
+// failed.
+func (s *Scheduler) outcome(ctx context.Context, log *slog.Logger, t Tool, job ToolJob, res jobs.Result) (*Outcome, string) {
 	stderr := string(res.Stderr[:min(len(res.Stderr), maxLoggedStderr)])
 
 	switch {
 	case res.TimedOut:
 		log.WarnContext(ctx, "scan job timed out", "stderr", stderr)
-		s.fail(ctx, log, job, JobFailTimeout)
-		return
-	case res.OOMKilled:
+		return nil, JobFailTimeout
+	case res.OOMKilled && (job.Target == nil || res.ExitCode != 0):
 		log.WarnContext(ctx, "scan job ran out of memory", "stderr", stderr)
-		s.fail(ctx, log, job, JobFailOutOfMemory)
-		return
+		return nil, JobFailOutOfMemory
 	case res.StdoutTruncated:
 		log.WarnContext(ctx, "scan job output is over the size limit", "stderr", stderr)
-		s.fail(ctx, log, job, JobFailOutputTooLarge)
-		return
+		return nil, JobFailOutputTooLarge
 	}
 	out, err := t.Parse(ctx, job, res)
 	switch {
 	case errors.Is(err, ErrOutputTooLarge):
 		log.WarnContext(ctx, "scan job output is over the size limit", "error", err, "stderr", stderr)
-		s.fail(ctx, log, job, JobFailOutputTooLarge)
-		return
+		return nil, JobFailOutputTooLarge
+	case err != nil && res.OOMKilled:
+		// Docker says it when any process of the job is killed, such as one
+		// of its browsers. The job may have ended well without it.
+		log.WarnContext(ctx, "scan job ran out of memory", "error", err, "stderr", stderr)
+		return nil, JobFailOutOfMemory
 	case err != nil:
 		log.ErrorContext(ctx, "scan job failed", "exit_code", res.ExitCode, "error", err, "stderr", stderr)
-		s.fail(ctx, log, job, JobFailToolError)
-		return
+		return nil, JobFailToolError
 	case len(out.Findings) > MaxFindings:
 		log.WarnContext(ctx, "scan job has too many findings", "findings", len(out.Findings))
-		s.fail(ctx, log, job, JobFailOutputTooLarge)
-		return
+		return nil, JobFailOutputTooLarge
 	}
 	if err := CheckOutcome(out); err != nil {
 		// The adapter let through something the database would refuse:
 		// a bug, so the job fails instead of retrying forever.
 		log.ErrorContext(ctx, "scan tool adapter produced an invalid outcome", "error", err)
-		s.fail(ctx, log, job, JobFailToolError)
-		return
+		return nil, JobFailToolError
 	}
 	log.DebugContext(ctx, "scan job output", "stderr", stderr)
-	s.finish(ctx, log, job, "done", nil, &out)
+	return &out, ""
 }
 
 // run runs the job while watching its claim: when the scan is cancelled
@@ -510,16 +552,44 @@ func outcomeCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func (s *Scheduler) fail(ctx context.Context, log *slog.Logger, job ToolJob, reason string) {
-	s.finish(ctx, log, job, "failed", &reason, nil)
+	s.finish(ctx, log, job, result{reason: reason})
 }
 
-// finish records the job's outcome while the claim holds and settles the
+// result is what finish records.
+type result struct {
+	// reason is why the job failed, or empty.
+	reason string
+	// out is nil if the job failed, unless its findings are kept.
+	out *Outcome
+	// access is what the job did through the scope-gateway, if it had one.
+	access *gateway.State
+}
+
+// finish records the job's outcome, and returns false if its claim is gone.
+func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, r result) bool {
+	recorded, err := s.record(ctx, log, job, r)
+	if err != nil {
+		log.ErrorContext(ctx, "record scan job outcome", "error", err)
+		if job.Target != nil {
+			return s.recordLater(ctx, log, job, r, err)
+		}
+		return true // nothing says that the claim is gone
+	}
+	return recorded
+}
+
+// record records the job's outcome while the claim holds and settles the
 // scan if this was its last job. The scan is locked first, so two jobs of
 // one scan finishing at once cannot both leave it running. A done job's
 // findings are stored and grouped into the project's vulnerabilities in the
 // same transaction: a job whose claim was cancelled or taken over changes
-// nothing.
-func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, status string, reason *string, out *Outcome) {
+// nothing, and then record returns false.
+func (s *Scheduler) record(ctx context.Context, log *slog.Logger, job ToolJob, r result) (bool, error) {
+	out, status := r.out, "done"
+	var reason *string
+	if r.reason != "" {
+		status, reason = "failed", &r.reason
+	}
 	timeout := outcomeTimeout
 	if out != nil {
 		// Not by its own findings: it may fix as many as an older scan had.
@@ -556,20 +626,35 @@ func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, s
 				params.Manifests = new(int32(*out.Manifests)) //nolint:gosec // checked by CheckOutcome
 			}
 			params.DatabaseUpdatedAt = out.DatabaseUpdatedAt
+			if out.Dynamic != nil {
+				params.Partial = r.reason != ""
+				params.Urls = new(int32(out.Dynamic.URLs)) //nolint:gosec // bounded by the adapter
+			}
 		}
 		n, err := q.FinishScanJob(octx, params)
 		if err != nil || n == 0 {
 			return err
 		}
-		if out != nil && len(out.Findings) > 0 {
-			if _, err := q.InsertFindings(octx, findingRows(job, out.Findings, now)); err != nil {
+		if r.access != nil {
+			if err := storeAccess(octx, q, job, *r.access); err != nil {
 				return err
+			}
+		}
+		if out != nil && len(out.Findings) > 0 {
+			rows, evidence := findingRows(job, out.Findings, now)
+			if _, err := q.InsertFindings(octx, rows); err != nil {
+				return err
+			}
+			if len(evidence) > 0 {
+				if _, err := q.InsertFindingEvidence(octx, evidence); err != nil {
+					return err
+				}
 			}
 		}
 		if out != nil {
 			changes, err = vulns.Group(octx, q, vulns.Job{
 				ID: job.ID, ScanID: job.ScanID, ProjectID: job.ProjectID, Tool: job.Tool,
-				RootDir: job.RootDir, Unanalysed: out.Unanalysed,
+				RootDir: job.RootDir, Unanalysed: out.Unanalysed, Target: job.grouped(r),
 			}, now)
 			if err != nil {
 				return err
@@ -582,16 +667,18 @@ func (s *Scheduler) finish(ctx context.Context, log *slog.Logger, job ToolJob, s
 	})
 	switch {
 	case err != nil:
-		log.ErrorContext(ctx, "record scan job outcome", "error", err)
+		return false, err
 	case !recorded:
 		log.WarnContext(ctx, "scan job finished after its claim was cancelled or taken over")
 	default:
 		log.InfoContext(ctx, "scan job finished", "status", status, "reason", reason, "findings", findings,
 			"vulnerabilities", changes.Found, "reopened", changes.Reopened, "fixed", changes.Fixed, "scores_ended", changes.Unadjusted, "scan_settled", settled)
 	}
+	return recorded, nil
 }
 
-func findingRows(job ToolJob, fs []Finding, now time.Time) []sqlc.InsertFindingsParams {
+func findingRows(job ToolJob, fs []Finding, now time.Time) ([]sqlc.InsertFindingsParams, []sqlc.InsertFindingEvidenceParams) {
+	var evidence []sqlc.InsertFindingEvidenceParams
 	rows := make([]sqlc.InsertFindingsParams, len(fs))
 	items := make([]vulns.Item, len(fs))
 	for i, f := range fs {
@@ -601,6 +688,12 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) []sqlc.InsertFindings
 		}
 		if d := f.Dependency; d != nil {
 			items[i].Ecosystem, items[i].Package, items[i].InstalledVersion = d.Ecosystem, d.Package, d.InstalledVersion
+		}
+		if h := f.HTTP; h != nil && job.Target != nil {
+			l, _ := scope.Locate(h.URL) // the adapter did
+			it := &items[i]
+			it.Target, it.Host, it.Path = job.Target.ID.String(), l.HostPort(), l.Path
+			it.Method, it.Param, it.Passive = h.Method, h.Param, h.Passive
 		}
 	}
 	fingerprints := vulns.Fingerprints(job.RootDir, items)
@@ -614,15 +707,18 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) []sqlc.InsertFindings
 			owasp = new(f.OWASP)
 		}
 		rows[i] = sqlc.InsertFindingsParams{
-			ProjectID: job.ProjectID, ScanID: job.ScanID, ScanJobID: job.ID, Tool: job.Tool,
+			ID: uuid.New(), ProjectID: job.ProjectID, ScanID: job.ScanID, ScanJobID: job.ID, Tool: job.Tool,
 			ToolVersion: f.ToolVersion, Category: f.Category, RuleID: f.RuleID, Title: f.Title, Description: f.Description,
 			Cwe: cwe, Owasp: owasp, Confidence: f.Confidence,
 			Cvss31Vector: f.CVSS31Vector, Cvss31Score: f.CVSS31Score, Cvss31Estimated: f.CVSS31Estimated,
 			Cvss40Vector: f.CVSS40Vector, Cvss40Score: f.CVSS40Score, Cvss40Estimated: f.CVSS40Estimated,
-			FilePath: f.File, Fingerprint: fingerprints[i], CreatedAt: now,
+			Fingerprint: fingerprints[i], CreatedAt: now,
 		}
 		r := &rows[i]
-		if f.Category != CategorySCA {
+		if f.File != "" {
+			r.FilePath = &f.File
+		}
+		if f.StartLine != 0 {
 			r.StartLine, r.EndLine = new(int32(f.StartLine)), new(int32(f.EndLine)) //nolint:gosec // checked by CheckOutcome
 		}
 		switch f.Category {
@@ -637,9 +733,21 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) []sqlc.InsertFindings
 			}
 		case CategorySecrets:
 			r.SecretType = new(f.SecretType)
+		case CategoryDAST:
+			h := *f.HTTP
+			r.HttpMethod, r.Url = &h.Method, &h.URL
+			if h.Param != "" {
+				r.Param = &h.Param
+			}
+			evidence = append(evidence, sqlc.InsertFindingEvidenceParams{
+				FindingID: r.ID, Evidence: h.Evidence,
+				Request: h.Request.Text, RequestCut: h.Request.Cut, RequestBinaryType: h.Request.BinaryType, RequestBinarySize: h.Request.BinarySize,
+				Response: h.Response.Text, ResponseCut: h.Response.Cut, ResponseBinaryType: h.Response.BinaryType, ResponseBinarySize: h.Response.BinarySize,
+				Urls: h.URLs, UrlsTotal: int32(h.URLTotal), //nolint:gosec // checked by CheckOutcome
+			})
 		}
 	}
-	return rows
+	return rows, evidence
 }
 
 // retry puts the job back after a failure outside the tool: Docker or the

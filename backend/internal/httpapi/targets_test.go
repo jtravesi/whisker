@@ -177,6 +177,7 @@ func TestTargetErrors(t *testing.T) {
 		{targets.ErrNameTaken, 409, `{"error":"name_taken"}`},
 		{targets.ErrLimit, 409, `{"error":"target_limit"}`},
 		{targets.ErrChanged, 409, `{"error":"target_changed"}`},
+		{targets.ErrInUse, 409, `{"error":"target_in_use"}`},
 		{&targets.InvalidError{Fields: []targets.FieldError{{Field: targets.FieldHosts, Index: &one, Reason: targets.ReasonDuplicate}}}, 400,
 			`{"error":"invalid_target","fields":[{"field":"hosts","index":1,"reason":"duplicate"}]}`},
 		{&targets.WidenedError{Changes: []scope.Change{{Kind: scope.HostAdded, Host: &scope.Host{Name: "b.example", Port: 443}}, {Kind: scope.ExcludedPathRemoved, Path: "/logout"}}}, 409,

@@ -39,6 +39,13 @@ var (
 	ErrLimit = errors.New("too many targets")
 	// ErrChanged: the target is not in the version the person saw.
 	ErrChanged = errors.New("target has changed")
+	// ErrInUse: a scan of the target is queued or running.
+	ErrInUse = errors.New("target is used by a scan")
+	// Why a target cannot be scanned (F-007). ErrNotChecked: a host was saved
+	// before whisker looked hosts up.
+	ErrNotAuthorised = errors.New("testing the target is not authorised")
+	ErrNotChecked    = errors.New("a host of the target was never looked up")
+	ErrNotApproved   = errors.New("a private address of the target is not approved")
 	// ErrNothingToRequest: no address of the target was refused or revoked.
 	ErrNothingToRequest = errors.New("no address to ask for again")
 	// ErrAddressChanged: the private address is not in the status the
@@ -257,6 +264,23 @@ type HostCheck struct {
 
 // Authorised reports whether the current scope is authorised.
 func (t Target) Authorised() bool { return t.Authorisation != nil && t.Authorisation.End == nil }
+
+// Scannable says why a scan of the target cannot be launched, or nil. A host
+// that did not resolve is not a reason: it is looked up again then.
+func (t Target) Scannable() error {
+	if !t.Authorised() {
+		return ErrNotAuthorised
+	}
+	for _, c := range t.Checks {
+		if c.Status == HostUnchecked {
+			return ErrNotChecked
+		}
+		if c.Status == HostPrivate && c.Approval != ApprovalApproved {
+			return ErrNotApproved
+		}
+	}
+	return nil
+}
 
 // Authorisation is a person's statement that testing a scope is allowed.
 type Authorisation struct {
