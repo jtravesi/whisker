@@ -511,6 +511,10 @@ table.tableAll td {
   cursor: pointer;
   white-space: nowrap;
 }
+.copy:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .copy:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
@@ -555,6 +559,95 @@ table.tableAll td {
   margin: 0;
   font-size: 13px;
   color: var(--color-muted);
+}
+/* Location · HTTP */
+.method {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-hover);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.httpFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin: 0;
+}
+.message {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.message summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  background: var(--color-surface-2);
+  font-size: 13px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+.message summary::-webkit-details-marker {
+  display: none;
+}
+.message summary:focus-visible,
+.messageText:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+.messageArrow {
+  display: flex;
+  transform: rotate(-90deg);
+}
+.message[open] .messageArrow {
+  transform: none;
+}
+.messageHint {
+  font-weight: 400;
+  color: var(--color-muted);
+}
+.messageText {
+  position: relative;
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 420px;
+  overflow: auto;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-code-bg);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mark {
+  background: var(--color-code-highlight-bg);
+  color: inherit;
+  box-shadow: 0 0 0 1px var(--color-code-highlight-border);
+  border-radius: 2px;
+}
+.messageNote {
+  padding: 12px 14px;
+  border-top: 1px dashed var(--color-border-strong);
+  background: var(--color-surface-2);
+  font-size: 13px;
+  color: var(--color-text-2);
+}
+.urls {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.urls li {
+  padding: 7px 0;
+  border-top: 1px solid var(--color-divider);
 }
 /* Location of a dependency or a secret */
 .fields {

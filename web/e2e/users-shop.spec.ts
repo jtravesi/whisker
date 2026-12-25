@@ -60,10 +60,21 @@ test("the scan of a target finds its flaws and stays in its scope", async ({ bro
   await shot(page, "scan-black-box");
   await page.getByRole("button", { name: "View findings" }).click();
   await page.getByRole("link", { name: "Missing Content-Security-Policy header" }).click();
-  await expect(page.getByRole("region", { name: "Location · HTTP" })).toContainText(
-    "GET http://localhost:8000/",
+  const location = page.getByRole("region", { name: "Location · HTTP" });
+  await expect(location).toContainText("http://localhost:8000/");
+  await expect(location.getByLabel("Evidence response")).toContainText("HTTP/1.1 200");
+  await expect(page.getByRole("region", { name: /^Affected URLs · / })).toContainText(
+    "http://localhost:8000/",
   );
   await shot(page, "finding-black-box");
+
+  await page.goto("/projects/shop/overview");
+  const modes = page.getByRole("region", { name: "Open by scan mode" });
+  await expect(modes.getByRole("link", { name: /^Black box/ })).toBeVisible();
+  await expect(modes.getByRole("link", { name: /^SAST only/ })).toHaveCount(0);
+  await modes.getByRole("link", { name: /^Black box/ }).click();
+  await expect(page).toHaveURL(/category=dast/);
+  await expect(page.getByText("Missing Content-Security-Policy header")).toBeVisible();
 
   await send("POST", `${base}/archive`, 200);
   await send("DELETE", `${base}?confirm_name=shop`, 204);

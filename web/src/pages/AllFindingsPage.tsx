@@ -118,7 +118,7 @@ function AllFindings() {
         <ActiveNotice scan={scan} base={base} first />
       ) : (
         <>
-          {scan && <OutcomeNotice scan={scan} selected />}
+          {scan && <OutcomeNotice scan={scan} />}
           {findings.isError && !data && <LoadError />}
           {data && data.total > 0 && (
             <VulnerabilityTable

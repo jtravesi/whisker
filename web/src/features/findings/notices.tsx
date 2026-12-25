@@ -21,17 +21,22 @@ const FAILURE_PHRASES: Record<NonNullable<ScanJob["fail_reason"]>, string> = {
  * Why the selected scan, or the newest finished one when none is selected,
  * is incomplete (design: Findings, Failed scan with partial findings).
  */
-export function OutcomeNotice({ scan, selected }: { scan: Scan; selected: boolean }) {
-  // Without a selection, earlier scans fill in for the tools that failed.
-  const rest =
-    selected || scan.number === 1
-      ? "Showing findings from the tools that finished."
-      : "Findings of the tools that did not finish are from earlier scans.";
+export function OutcomeNotice({
+  scan,
+  earlier = false,
+}: {
+  scan: Scan;
+  /** Findings of earlier scans fill in for the tools that failed. */
+  earlier?: boolean;
+}) {
+  const rest = earlier
+    ? "Findings of the tools that did not finish are from earlier scans."
+    : "Showing findings from the tools that finished.";
   if (scan.status === "failed" && scan.fail_reason === "upload_rejected") {
     return (
       <Notice tone="warning" icon="alert">
         <strong>Scan #{scan.number} failed: the upload was rejected.</strong> No tool ran.
-        {!selected && scan.number > 1 && " Showing findings from earlier scans."}
+        {earlier && " Showing findings from earlier scans."}
       </Notice>
     );
   }

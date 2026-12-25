@@ -489,7 +489,8 @@ describe("FindingsPage", () => {
     vi.unstubAllGlobals();
 
     // The project's list keeps what earlier scans found with that tool.
-    const { unmount: unmountAny } = setup(project(), [failed], { "": [vulnerability()] });
+    const earlier = scan({ id: id(22), number: 12 });
+    const { unmount: unmountAny } = setup(project(), [failed, earlier], { "": [vulnerability()] });
     expect(await outcome(/Scan #13 failed/)).toBe(
       "Scan #13 failed: Opengrep timed out. Findings of the tools that did not finish are from earlier scans.",
     );
@@ -502,13 +503,52 @@ describe("FindingsPage", () => {
     );
   });
 
+  it("explains the newest scan of each mode", async () => {
+    const zap = scan({
+      id: id(21),
+      number: 14,
+      mode: "black_box",
+      jobs: [job({ tool: "zap", findings: 0, files: undefined })],
+    });
+    const failed = scan({
+      status: "failed",
+      fail_reason: "tool_failed",
+      jobs: [
+        job({ status: "failed", fail_reason: "timeout", findings: undefined, files: undefined }),
+      ],
+    });
+    const { unmount: unmountFailed } = setup(project(), [zap, failed], { "": [vulnerability()] });
+    // A good scan of a target does not hide that the code's failed.
+    expect(await outcome(/Scan #13 failed/)).toContain("Opengrep timed out");
+    unmountFailed();
+    vi.unstubAllGlobals();
+
+    // The first scan of a target has no earlier ones, whatever its number.
+    const first = scan({
+      ...zap,
+      status: "failed",
+      fail_reason: "tool_failed",
+      jobs: [job({ tool: "zap", status: "failed", fail_reason: "target_unreachable" })],
+    });
+    const { unmount } = setup(project(), [first, scan()], { "": [vulnerability()] });
+    expect(await outcome(/Scan #14 failed/)).toBe(
+      "Scan #14 failed: ZAP could not reach the target. Showing findings from the tools that finished.",
+    );
+    unmount();
+    vi.unstubAllGlobals();
+
+    // Nor does it say that nothing was found when the code's findings are solved.
+    setup(project(), [zap, scan({ jobs: [job({ findings: 3 })] })], { "": [] });
+    expect(await screen.findByText("No open findings")).toBeTruthy();
+  });
+
   it("explains a rejected upload", async () => {
     const rejected = scan({
       status: "failed",
       fail_reason: "upload_rejected",
       jobs: [job({ status: "cancelled", findings: undefined, files: undefined })],
     });
-    setup(project(), [rejected], { [SCAN_ID]: [] });
+    setup(project(), [rejected, scan({ id: id(22), number: 12 })], { "": [vulnerability()] });
     expect(await outcome(/Scan #13 failed/)).toBe(
       "Scan #13 failed: the upload was rejected. No tool ran. Showing findings from earlier scans.",
     );

@@ -4,7 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client.ts";
 import type { components } from "../api/schema.gen.ts";
-import type { TextField, Vulnerability, VulnerabilityDetail } from "../features/findings/format.ts";
+import type {
+  FindingLocation,
+  TextField,
+  Vulnerability,
+  VulnerabilityDetail,
+} from "../features/findings/format.ts";
 import type { Project } from "../features/projects/format.ts";
 import { fakeApi } from "../test/fakeApi.ts";
 import {
@@ -294,15 +299,124 @@ describe("FindingDetailPage", () => {
     expect(document.querySelector("pre")).toBeNull();
   });
 
-  it("shows where a finding of a target is, as text and never as a link", async () => {
-    setup(project(), targetVulnerability());
-    const place = "GET https://staging.example.com/products?sort=1";
-    const panel = within(await screen.findByRole("region", { name: "Location · HTTP" }));
-    expect(panel.getByText(place)).toBeTruthy();
-    expect(panel.queryByRole("link")).toBeNull();
-    expect(screen.getByText(/DAST · ZAP/)).toBeTruthy();
-    // In the list of scans that found it too.
-    expect(screen.getAllByTitle(place)).not.toHaveLength(0);
+  describe("of a target", () => {
+    const http = {
+      method: "POST",
+      url: "https://staging.example.com/login",
+      parameter: "email",
+    };
+    const evidence = {
+      text: "SQLITE_ERROR",
+      request: {
+        text: `POST https://staging.example.com/login HTTP/1.1\nHost: staging.example.com\n\n{"email":"'","password":"x"}`,
+        cut: false,
+      },
+      response: { text: "HTTP/1.1 500 Error\n\n<b>SQLITE_ERROR</b>: near", cut: false },
+      urls: [http.url],
+      urls_total: 1,
+    };
+    const open = (e: Partial<typeof evidence>, location: FindingLocation = { http }) => {
+      return setup(
+        project(),
+        detail(targetVulnerability({ location }), { evidence: { ...evidence, ...e } }),
+      );
+    };
+    const panel = async () =>
+      within(await screen.findByRole("region", { name: "Location · HTTP" }));
+    const marks = (el: HTMLElement) => [...el.querySelectorAll("mark")].map((m) => m.textContent);
+    const isOpen = (el: HTMLElement) => el.closest("details")?.open;
+
+    it("shows the request and the response, with the parameter and the evidence highlighted", async () => {
+      open({});
+      const p = await panel();
+      expect(p.getByText("POST", { selector: "span" })).toBeTruthy();
+      expect(p.getByText(http.url)).toBeTruthy();
+      expect(p.getByText("Parameter").nextElementSibling?.textContent).toBe("email");
+      expect(p.getByText("Evidence").nextElementSibling?.textContent).toBe("SQLITE_ERROR");
+      const request = p.getByLabelText("Evidence request");
+      expect(request.textContent).toBe(evidence.request.text);
+      expect(marks(request)).toEqual([`"email":"'"`]);
+      expect(isOpen(request)).toBe(true);
+      const response = p.getByLabelText("Evidence response");
+      // The page of the application is text here.
+      expect(response.textContent).toBe(evidence.response.text);
+      expect(marks(response)).toEqual(["SQLITE_ERROR"]);
+      expect(response.querySelector("b")).toBeNull();
+      expect(p.getByText("· parameter highlighted")).toBeTruthy();
+      expect(p.queryByRole("link")).toBeNull();
+      expect(screen.getByText(/DAST · ZAP/)).toBeTruthy();
+      // In the list of scans that found it too.
+      expect(screen.getAllByTitle(`POST ${http.url}`)).not.toHaveLength(0);
+      expect(screen.queryByRole("region", { name: /Affected URLs/ })).toBeNull();
+    });
+
+    it("shows one with nothing to highlight, cut and binary", async () => {
+      const location = { http: { method: "GET", url: http.url, parameter: "x-frame-options" } };
+      setup(
+        project(),
+        detail(targetVulnerability({ location }), {
+          evidence: {
+            request: { text: "GET / HTTP/1.1", cut: true },
+            response: {
+              text: "HTTP/1.1 200 OK",
+              cut: false,
+              binary: { type: "image/png", size: 48211 },
+            },
+            urls: [http.url],
+            urls_total: 1,
+          },
+        }),
+      );
+      const p = await panel();
+      expect(p.getByText("Parameter").nextElementSibling?.textContent).toBe("x-frame-options");
+      expect(p.queryByText("Evidence")).toBeNull();
+      const request = p.getByLabelText("Evidence request");
+      expect(isOpen(request)).toBe(false);
+      expect(marks(request)).toEqual([]);
+      expect(p.queryByText(/highlighted/)).toBeNull();
+      expect(p.getByText("It was longer: whisker keeps the first 16 KB.")).toBeTruthy();
+      expect(isOpen(p.getByLabelText("Evidence response"))).toBe(true);
+      expect(p.getByText("Binary body (image/png, 47 KB) not shown.")).toBeTruthy();
+    });
+
+    it("says when there is no parameter", async () => {
+      open({}, { http: { method: "GET", url: http.url } });
+      const p = await panel();
+      expect(p.getByText("Parameter").nextElementSibling?.textContent).toBe("None");
+      expect(isOpen(p.getByLabelText("Evidence request"))).toBe(false);
+    });
+
+    it("lists a few affected URLs without a filter", async () => {
+      open({ urls: [http.url, "https://staging.example.com/<img src=x>"], urls_total: 2 });
+      const list = await screen.findByRole("region", { name: "Affected URLs · 2" });
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .map((x) => x.textContent),
+      ).toEqual([http.url, "https://staging.example.com/<img src=x>"]);
+      expect(list.querySelector("a, img, input, button")).toBeNull();
+    });
+
+    it("filters, shows and copies many affected URLs", async () => {
+      const urls = Array.from({ length: 40 }, (_, i) => `https://staging.example.com/Page${i}`);
+      const { user } = open({ urls, urls_total: 1200 });
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const list = within(await screen.findByRole("region", { name: "Affected URLs · 1,200" }));
+      const shown = () => list.queryAllByRole("listitem").length;
+      expect(shown()).toBe(10);
+      expect(list.getByText(/^Showing 10 of 40\. The same issue/)).toBeTruthy();
+      expect(list.getByText("whisker keeps the first 40 of 1,200 URLs.")).toBeTruthy();
+      await user.click(list.getByRole("button", { name: "Show all 40" }));
+      expect(shown()).toBe(40);
+      await user.type(list.getByRole("searchbox", { name: "Filter URLs" }), "page3");
+      expect(list.getByText(/^Showing 11 of 11 that match\./)).toBeTruthy();
+      await user.click(list.getByRole("button", { name: "Copy list" }));
+      expect(writeText).toHaveBeenCalledWith(urls.filter((u) => u.includes("Page3")).join("\n"));
+      await user.type(list.getByRole("searchbox", { name: "Filter URLs" }), "x");
+      expect(list.getByText("No URL matches the filter.")).toBeTruthy();
+      expect(shown()).toBe(0);
+    });
   });
 
   it("copies the path", async () => {
