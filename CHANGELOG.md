@@ -4,6 +4,9 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- **Sign-in hosts** of a target, for applications whose login is on another host, such as a company's single sign-on. They are part of the scope that a Manager authorises, and whisker never crawls or attacks them. Nothing uses them yet: scans that sign in come later in 0.4.
+
 ## [0.3.0] - 2026-12-25
 
 whisker now tests running applications too: declare a target with its scope and authorisation, and scan it with OWASP ZAP without touching anything else. Scans that sign in to the application start in 0.4 of the [roadmap](docs/roadmap.md).

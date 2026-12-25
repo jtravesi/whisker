@@ -139,7 +139,7 @@ func toTargetHosts(hosts []scope.Host) []TargetHost {
 func toTargetScope(s scope.Scope) TargetScope {
 	// Never null, whatever was stored.
 	return TargetScope{
-		Hosts: toTargetHosts(s.Hosts), AllowedPaths: append([]string{}, s.Allowed...), ExcludedPaths: append([]string{}, s.Excluded...),
+		Hosts: toTargetHosts(s.Hosts), SignInHosts: toTargetHosts(s.SignIn), AllowedPaths: append([]string{}, s.Allowed...), ExcludedPaths: append([]string{}, s.Excluded...),
 	}
 }
 
@@ -172,12 +172,12 @@ func toTargetAuthorisation(a targets.Authorisation) TargetAuthorisation {
 	return out
 }
 
-func toHostStates(t targets.Target) []TargetHostState {
-	out := make([]TargetHostState, 0, len(t.Scope.Hosts))
-	for i, h := range t.Scope.Hosts {
+func toHostStates(hosts []scope.Host, checks []targets.HostCheck) []TargetHostState {
+	out := make([]TargetHostState, 0, len(hosts))
+	for i, h := range hosts {
 		st := TargetHostState{Host: h.Name, Port: h.Port, ThisComputer: scope.ThisComputer(h.Name), Status: Unchecked}
-		if i < len(t.Checks) {
-			c := t.Checks[i]
+		if i < len(checks) {
+			c := checks[i]
 			st.Status = TargetHostStateStatus(c.Status)
 			if c.Approval != "" {
 				a := TargetHostStateApproval(c.Approval)
@@ -194,7 +194,8 @@ func toHostStates(t targets.Target) []TargetHostState {
 
 func toTarget(t targets.Target) Target {
 	out := Target{
-		Id: t.ID, Name: t.Name, StartUrl: t.StartURL, Hosts: toHostStates(t),
+		Id: t.ID, Name: t.Name, StartUrl: t.StartURL,
+		Hosts: toHostStates(t.Scope.Hosts, t.Checks), SignInHosts: toHostStates(t.Scope.SignIn, t.SignInChecks),
 		AllowedPaths: t.Scope.Allowed, ExcludedPaths: t.Scope.Excluded,
 		MaxRequestsPerSecond: t.MaxRequestsPerSec, AcceptInvalidCertificates: t.AcceptInvalidCerts,
 		Version: t.Version, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
@@ -214,13 +215,16 @@ func toTarget(t targets.Target) Target {
 	return out
 }
 
-func targetInput(name, startURL string, hosts []TargetHost, allowed, excluded []string, speed int, acceptInvalid bool) targets.Input {
+func targetInput(name, startURL string, hosts, signIn []TargetHost, allowed, excluded []string, speed int, acceptInvalid bool) targets.Input {
 	in := targets.Input{
 		Name: name, StartURL: startURL, MaxRequestsPerSec: speed, AcceptInvalidCerts: acceptInvalid,
 		Scope: scope.Scope{Allowed: allowed, Excluded: excluded},
 	}
 	for _, h := range hosts {
 		in.Scope.Hosts = append(in.Scope.Hosts, scope.Host{Name: h.Host, Port: h.Port})
+	}
+	for _, h := range signIn {
+		in.Scope.SignIn = append(in.Scope.SignIn, scope.Host{Name: h.Host, Port: h.Port})
 	}
 	return in
 }
@@ -271,7 +275,7 @@ func (s *Server) AddTarget(ctx context.Context, req AddTargetRequestObject) (Add
 	if b == nil {
 		return badTargetRequest, nil
 	}
-	in := targetInput(b.Name, b.StartUrl, b.Hosts, b.AllowedPaths, b.ExcludedPaths, b.MaxRequestsPerSecond, b.AcceptInvalidCertificates)
+	in := targetInput(b.Name, b.StartUrl, b.Hosts, b.SignInHosts, b.AllowedPaths, b.ExcludedPaths, b.MaxRequestsPerSecond, b.AcceptInvalidCertificates)
 	t, err := s.targets.Add(ctx, p, req.ProjectId, in, requestMeta(ctx))
 	if r, ok := targetError(err); ok {
 		return r, nil
@@ -292,7 +296,7 @@ func (s *Server) UpdateTarget(ctx context.Context, req UpdateTargetRequestObject
 	if b == nil {
 		return badTargetRequest, nil
 	}
-	in := targetInput(b.Name, b.StartUrl, b.Hosts, b.AllowedPaths, b.ExcludedPaths, b.MaxRequestsPerSecond, b.AcceptInvalidCertificates)
+	in := targetInput(b.Name, b.StartUrl, b.Hosts, b.SignInHosts, b.AllowedPaths, b.ExcludedPaths, b.MaxRequestsPerSecond, b.AcceptInvalidCertificates)
 	end := b.EndAuthorisation != nil && *b.EndAuthorisation
 	t, err := s.targets.Update(ctx, p, req.ProjectId, req.TargetId, b.Version, in, end, requestMeta(ctx))
 	if r, ok := targetError(err); ok {
@@ -382,7 +386,7 @@ func (s *Server) RequestTargetAddresses(ctx context.Context, req RequestTargetAd
 func toPrivateAddress(a targets.PrivateAddress) PrivateAddress {
 	out := PrivateAddress{
 		Id: a.ID, Project: ProjectRef{Id: a.ProjectID, Name: a.ProjectName}, Target: TargetRef{Id: a.TargetID, Name: a.TargetName},
-		Host: a.Host.Name, Port: a.Host.Port, Address: a.Address.String(), ThisComputer: a.ThisComputer(), Status: PrivateAddressStatus(a.Status),
+		Host: a.Host.Name, Port: a.Host.Port, SignIn: a.SignIn, Address: a.Address.String(), ThisComputer: a.ThisComputer(), Status: PrivateAddressStatus(a.Status),
 		RequestedBy: UserRef{Id: a.RequestedBy.ID, Username: a.RequestedBy.Username}, RequestedAt: a.RequestedAt, DecidedAt: a.DecidedAt,
 	}
 	if a.DecidedBy != nil {

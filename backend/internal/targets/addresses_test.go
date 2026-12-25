@@ -58,9 +58,11 @@ func (f *fixture) save(t *testing.T, tg Target) Target {
 	return out
 }
 
-func checks(tg Target) string {
+func checks(tg Target) string { return checkText(tg.Checks) }
+
+func checkText(checks []HostCheck) string {
 	var out []string
-	for _, c := range tg.Checks {
+	for _, c := range checks {
 		s := string(c.Status)
 		if c.Approval != "" {
 			s += ":" + string(c.Approval)
@@ -204,6 +206,56 @@ func TestApprovalsAreNarrow(t *testing.T) {
 	in.Name = "other target"
 	if other := f.add(t, in); checks(other) != "private:pending" {
 		t.Errorf("another target: %s", checks(other))
+	}
+}
+
+// Sign-in hosts are looked up and approved like the rest, and an approval to
+// sign in is not one to test the host.
+func TestPrivateSignInHosts(t *testing.T) {
+	f := newFixture(t)
+	_, dns := portalInput("10.20.4.15")
+	*f.dns = *dns
+	in, host := input(), scope.Host{Name: portal, Port: 8080}
+	in.Scope.SignIn = []scope.Host{host}
+	tg := f.authorise(t, f.add(t, in))
+	if checks(tg) != "public" || checkText(tg.SignInChecks) != "private:pending" {
+		t.Fatalf("checks = %s, %s", checks(tg), checkText(tg.SignInChecks))
+	}
+	// It waits, and black box scans do not.
+	if err := tg.Scannable(); err != nil {
+		t.Errorf("scannable: %v", err)
+	}
+	approve := func(signIn bool) {
+		t.Helper()
+		l := f.lists(t)
+		if len(l.Pending) != 1 || l.Pending[0].Host != host || l.Pending[0].SignIn != signIn {
+			t.Fatalf("pending = %+v", l.Pending)
+		}
+		if a, err := f.svc.Approve(f.ctx, f.admin, l.Pending[0].ID, meta); err != nil || a.SignIn != signIn {
+			t.Fatalf("approved = %+v, %v", a, err)
+		}
+	}
+	approve(true)
+	tg.Scope.Hosts, tg.Scope.SignIn = append(tg.Scope.Hosts, host), nil
+	if tg = f.save(t, tg); checks(tg) != "public private:pending" || len(tg.SignInChecks) != 0 {
+		t.Fatalf("to test it: %s", checks(tg))
+	}
+	tg = f.authorise(t, tg)
+	wantErr(t, "scannable", tg.Scannable(), ErrNotApproved)
+	approve(false)
+	tg.Scope.Hosts, tg.Scope.SignIn = tg.Scope.Hosts[:1], []scope.Host{host}
+	if tg = f.save(t, tg); checkText(tg.SignInChecks) != "private:approved" || !tg.Authorised() {
+		t.Fatalf("only to sign in: %s", checkText(tg.SignInChecks))
+	}
+
+	// What nobody can approve is said of the right list.
+	f.dns.names["meta.example.com"] = []string{"169.254.169.254"}
+	in.Name, in.Scope.SignIn = "other", []scope.Host{{Name: "login.example.com", Port: 443}, {Name: "meta.example.com", Port: 443}, {Name: "localhost", Port: 8090}}
+	_, err := f.svc.Add(f.ctx, f.manager, f.project, in, meta)
+	var bad *InvalidError
+	if !errors.As(err, &bad) || len(bad.Fields) != 2 || bad.Fields[0].Field != FieldSignIn || *bad.Fields[0].Index != 1 || bad.Fields[0].Reason != ReasonAddress ||
+		bad.Fields[1].Field != FieldSignIn || *bad.Fields[1].Index != 2 || bad.Fields[1].Reason != ReasonWhisker {
+		t.Errorf("err = %+v", err)
 	}
 }
 

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
 import type { components } from "../../api/schema.gen.ts";
@@ -29,7 +29,7 @@ export function AuthorisationChip({ state }: { state: Target["authorisation_stat
 
 /** The state of the target's private hosts; nothing when it has none. */
 export function ApprovalChip({ target }: { target: Target }) {
-  const approval = targetApproval(target.hosts);
+  const approval = targetApproval([...target.hosts, ...target.sign_in_hosts]);
   if (!approval) return null;
   const { tone, icon, text } = APPROVAL[approval];
   return (
@@ -204,6 +204,38 @@ export function ScopeView({
         />
       </div>
     </div>
+  );
+}
+
+/**
+ * The hosts that scans use only to sign in, apart from those they test
+ * (design: TargetUsers). Nothing when the target has none.
+ */
+export function SignInHosts({ hosts, action }: { hosts: Host[]; action?: ReactNode }) {
+  const id = useId();
+  if (hosts.length === 0) return null;
+  return (
+    <section className={cx(s.card, s.signIn)} aria-labelledby={id}>
+      <div className={s.cardHead}>
+        <h2 id={id} className={s.cardTitle}>
+          <Icon name="key" size={16} />
+          Sign-in hosts · sign-in only
+        </h2>
+        {action}
+      </div>
+      <p className={s.small}>
+        Hosts that only receive sign-in requests, such as a separate login server. whisker never
+        crawls or attacks them.
+      </p>
+      <ul className={s.list}>
+        {hosts.map((h) => (
+          <li key={hostText(h)}>
+            <Icon name="key" size={15} />
+            <HostName of={h} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

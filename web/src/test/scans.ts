@@ -94,6 +94,7 @@ export function targetScan(overrides: Overrides<Scan> = {}): Scan {
       start_url: "https://staging.example.com/",
       scope: {
         hosts: [{ host: "staging.example.com", port: 443 }],
+        sign_in_hosts: [],
         allowed_paths: [],
         excluded_paths: ["/logout"],
       },

@@ -84,7 +84,7 @@ func Handler(lookup Lookup, own func() (Own, error), logger *slog.Logger) http.H
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("POST /resolve", func(w http.ResponseWriter, r *http.Request) {
 		var req request
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest)).Decode(&req); err != nil || len(req.Hosts) > scope.MaxHosts {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest)).Decode(&req); err != nil || len(req.Hosts) > scope.MaxHosts+scope.MaxSignInHosts {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}

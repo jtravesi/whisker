@@ -18,6 +18,7 @@ test("a scan of a target starts from New scan", async ({ browser }) => {
     name: "shop",
     start_url: "http://localhost:8000/",
     hosts: [{ host: "localhost", port: 8000 }],
+    sign_in_hosts: [],
     allowed_paths: [],
     excluded_paths: ["/logout"],
     max_requests_per_second: 50,

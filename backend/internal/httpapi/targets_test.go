@@ -20,7 +20,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/targets"
 )
 
-const targetBody = `"name":"staging-shop","start_url":"https://staging.example.com/","hosts":[{"host":"staging.example.com","port":443}],` +
+const targetBody = `"name":"staging-shop","start_url":"https://staging.example.com/","hosts":[{"host":"staging.example.com","port":443}],"sign_in_hosts":[{"host":"login.example.com","port":443}],` +
 	`"allowed_paths":[],"excluded_paths":["/logout"],"max_requests_per_second":10,"accept_invalid_certificates":false`
 
 // fakeTargets implements TargetService with canned data.
@@ -205,13 +205,14 @@ func TestUpdateTargetRequest(t *testing.T) {
 	if rec := serve(w.h, http.MethodPut, path, `{"version":3,"end_authorisation":true,`+targetBody+`}`, w.as("manager")...); rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if w.fg.version != 3 || !w.fg.end || w.fg.in.Name != "staging-shop" || len(w.fg.in.Scope.Hosts) != 1 || w.fg.in.Scope.Excluded[0] != "/logout" {
+	if w.fg.version != 3 || !w.fg.end || w.fg.in.Name != "staging-shop" || len(w.fg.in.Scope.Hosts) != 1 || len(w.fg.in.Scope.SignIn) != 1 || w.fg.in.Scope.SignIn[0].Name != "login.example.com" || w.fg.in.Scope.Excluded[0] != "/logout" {
 		t.Errorf("service got %+v", w.fg)
 	}
 	for name, body := range map[string]string{
 		"no version":    "{" + targetBody + "}",
 		"unknown field": `{"version":1,"project_id":"x",` + targetBody + "}",
-		"no hosts":      `{"version":1,"name":"a","start_url":"https://a.example/","allowed_paths":[],"excluded_paths":[],"max_requests_per_second":10,"accept_invalid_certificates":false}`,
+		"no sign-in":    `{"version":1,"name":"a","start_url":"https://a.example/","hosts":[],"allowed_paths":[],"excluded_paths":[],"max_requests_per_second":10,"accept_invalid_certificates":false}`,
+		"no hosts":      `{"version":1,"name":"a","start_url":"https://a.example/","sign_in_hosts":[],"allowed_paths":[],"excluded_paths":[],"max_requests_per_second":10,"accept_invalid_certificates":false}`,
 	} {
 		if rec := serve(w.h, http.MethodPut, path, body, w.as("manager")...); rec.Code != 400 {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
@@ -226,7 +227,7 @@ func TestTargetLimitsReachTheService(t *testing.T) {
 	path := "/api/v1/projects/" + w.project.String() + "/targets"
 	many := strings.TrimSuffix(strings.Repeat(`{"host":"a.example","port":70000},`, 21), ",")
 	for name, hosts := range map[string]string{"none": "", "too many": many} {
-		body := `{"name":"` + strings.Repeat("a", 65) + `","start_url":"x","hosts":[` + hosts + `],"allowed_paths":[],"excluded_paths":[],"max_requests_per_second":0,"accept_invalid_certificates":false}`
+		body := `{"name":"` + strings.Repeat("a", 65) + `","start_url":"x","hosts":[` + hosts + `],"sign_in_hosts":[` + hosts + `],"allowed_paths":[],"excluded_paths":[],"max_requests_per_second":0,"accept_invalid_certificates":false}`
 		if rec := serve(w.h, http.MethodPost, path, body, w.as("manager")...); rec.Code != 201 {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}

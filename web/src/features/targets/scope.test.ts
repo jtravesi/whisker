@@ -5,6 +5,7 @@ import { startHost, tidyHost, tidyNumber, tidyPath, widened, type Scope } from "
 const hosts = (...names: string[]) => names.map((host) => ({ host, port: 443 }));
 const base: Scope = {
   hosts: hosts("a.example"),
+  sign_in_hosts: [],
   allowed_paths: ["/shop"],
   excluded_paths: ["/shop/admin/users"],
 };
@@ -13,6 +14,7 @@ const base: Scope = {
 describe("widened", () => {
   const two = { ...base, hosts: hosts("a.example", "b.example") };
   const open = { ...base, allowed_paths: [] };
+  const login = { ...base, sign_in_hosts: hosts("b.example") };
   const cases: [string, Scope, Scope, string[]][] = [
     ["same", base, base, []],
     ["host added", base, two, ["host_added"]],
@@ -34,10 +36,14 @@ describe("widened", () => {
     ],
     ["exclusion made broader", base, { ...base, excluded_paths: ["/SHOP/admin"] }, []],
     ["exclusion added", base, { ...base, excluded_paths: ["/shop/x", "/shop/admin/users"] }, []],
+    ["sign-in host added", base, login, ["sign_in_host_added"]],
+    ["sign-in host removed", login, base, []],
+    ["allowed host only to sign in", two, login, []],
+    ["sign-in host allowed", login, two, ["host_added"]],
     [
       "several",
       base,
-      { hosts: hosts("b.example"), allowed_paths: [], excluded_paths: [] },
+      { hosts: hosts("b.example"), sign_in_hosts: [], allowed_paths: [], excluded_paths: [] },
       ["host_added", "allowed_paths_removed", "excluded_path_removed"],
     ],
   ];

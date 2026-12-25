@@ -526,7 +526,7 @@ func (q *Queries) KeepScanJob(ctx context.Context, arg KeepScanJobParams) (int64
 }
 
 const listApprovedAddresses = `-- name: ListApprovedAddresses :many
-SELECT host, port, address FROM target_addresses WHERE target_id = $1 AND status = 'approved'
+SELECT host, port, address FROM target_addresses WHERE target_id = $1 AND status = 'approved' AND NOT sign_in_only
 ORDER BY host, port, address
 `
 
@@ -536,7 +536,8 @@ type ListApprovedAddressesRow struct {
 	Address netip.Addr
 }
 
-// The private addresses that a scan of the target may reach now.
+// The private addresses that a scan of the target may test now, not those
+// approved only to sign in.
 func (q *Queries) ListApprovedAddresses(ctx context.Context, targetID uuid.UUID) ([]ListApprovedAddressesRow, error) {
 	rows, err := q.db.Query(ctx, listApprovedAddresses, targetID)
 	if err != nil {

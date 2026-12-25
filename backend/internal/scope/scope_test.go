@@ -140,7 +140,15 @@ func TestWidened(t *testing.T) {
 		"exclusion removed":       {base, with(func(s *Scope) { s.Excluded = nil }), []ChangeKind{ExcludedPathRemoved}},
 		"exclusion made narrower": {base, with(func(s *Scope) { s.Excluded = []string{"/shop/admin/users/1"} }), []ChangeKind{ExcludedPathRemoved}},
 		"exclusion made broader":  {base, with(func(s *Scope) { s.Excluded = []string{"/SHOP/admin"} }), nil},
-		"exclusion added":         {base, with(func(s *Scope) { s.Excluded = append([]string{"/shop/x"}, s.Excluded...) }), nil},
+		"sign-in host added":      {base, with(func(s *Scope) { s.SignIn = hosts("b.example") }), []ChangeKind{SignInHostAdded}},
+		"sign-in host removed":    {with(func(s *Scope) { s.SignIn = hosts("b.example") }), base, nil},
+		"sign-in port changed": {with(func(s *Scope) { s.SignIn = hosts("b.example") }),
+			with(func(s *Scope) { s.SignIn = []Host{{"b.example", 8443}} }), []ChangeKind{SignInHostAdded}},
+		"allowed host only to sign in": {with(func(s *Scope) { s.Hosts = hosts("a.example", "b.example") }),
+			with(func(s *Scope) { s.SignIn = hosts("b.example") }), nil},
+		"sign-in host allowed": {with(func(s *Scope) { s.SignIn = hosts("b.example") }),
+			with(func(s *Scope) { s.Hosts = hosts("a.example", "b.example") }), []ChangeKind{HostAdded}},
+		"exclusion added": {base, with(func(s *Scope) { s.Excluded = append([]string{"/shop/x"}, s.Excluded...) }), nil},
 		"several": {base, Scope{Hosts: hosts("b.example")},
 			[]ChangeKind{HostAdded, AllowedPathsRemoved, ExcludedPathRemoved}},
 	}
@@ -153,6 +161,14 @@ func TestWidened(t *testing.T) {
 		if !ok {
 			t.Errorf("%s: %+v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// SEC-06: nothing but signing in reaches these hosts.
+func TestSignInHostsAreNotAllowed(t *testing.T) {
+	s := Scope{Hosts: hosts("a.example"), SignIn: hosts("login.example")}
+	if !s.Allows(Host{"a.example", 443}, "/") || s.Allows(Host{"login.example", 443}, "/") {
+		t.Error("only the allowed host is")
 	}
 }
 

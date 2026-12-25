@@ -22,6 +22,10 @@ export function widened(from: Scope, to: Scope): ScopeChange[] {
   const out: ScopeChange[] = to.hosts
     .filter((h) => !from.hosts.some((x) => sameHost(x, h)))
     .map((host) => ({ kind: "host_added", host }));
+  for (const host of to.sign_in_hosts) {
+    if (![...from.sign_in_hosts, ...from.hosts].some((x) => sameHost(x, host)))
+      out.push({ kind: "sign_in_host_added", host });
+  }
   if (from.allowed_paths.length > 0 && !from.allowed_paths.includes("/")) {
     if (to.allowed_paths.length === 0) out.push({ kind: "allowed_paths_removed" });
     for (const path of to.allowed_paths) {

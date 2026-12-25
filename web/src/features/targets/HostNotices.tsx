@@ -25,10 +25,12 @@ export function HostNotices({
   const refresh = useRefreshTargets();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Black box scans do not use the sign-in hosts, so they do not stop one.
+  const hosts = launching ? target.hosts : [...target.hosts, ...target.sign_in_hosts];
   const unchecked = target.hosts.some((h) => h.status === "unchecked");
-  const unresolved = target.hosts.filter((h) => h.status === "unresolved");
-  const pending = target.hosts.filter((h) => h.approval === "pending");
-  const denied = target.hosts.filter((h) => h.approval === "refused" || h.approval === "revoked");
+  const unresolved = hosts.filter((h) => h.status === "unresolved");
+  const pending = hosts.filter((h) => h.approval === "pending");
+  const denied = hosts.filter((h) => h.approval === "refused" || h.approval === "revoked");
 
   async function askAgain() {
     setBusy(true);

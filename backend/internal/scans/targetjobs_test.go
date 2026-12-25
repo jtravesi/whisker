@@ -638,6 +638,86 @@ func TestRevokingAnApprovalCancelsItsScans(t *testing.T) {
 	wantErr(t, "launch after revoking", err, targets.ErrNotApproved)
 }
 
+// Black box scans do not sign in: a sign-in host is not theirs to reach, and
+// what is decided about it does not touch them (F-008).
+func TestBlackBoxScansLeaveSignInHostsOut(t *testing.T) {
+	f := newTargetFixture(t)
+	update := func(tg targets.Target, hosts, signIn []scope.Host) targets.Target {
+		t.Helper()
+		in := tg.Input
+		in.Scope.Hosts, in.Scope.SignIn = hosts, signIn
+		tg, err := f.targets.Update(f.ctx, f.manager, f.project, tg.ID, tg.Version, in, true, testMeta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tg, err = f.targets.Authorise(f.ctx, f.manager, f.project, tg.ID, tg.Version, "", testMeta); err != nil {
+			t.Fatal(err)
+		}
+		return tg
+	}
+	tg := update(f.add("shop"), []scope.Host{shop}, []scope.Host{portal})
+	s := f.launchOn(tg, IntensityPassive) // with its address waiting
+	if len(s.Target.Scope.SignIn) != 0 {
+		t.Errorf("copy = %+v", s.Target.Scope)
+	}
+	id := f.approve()
+	f.sched.Process(f.ctx, f.claim())
+	if g := f.access.opened[0]; !slices.Equal(g.Scope.Hosts, []scope.Host{shop}) || len(g.Scope.SignIn) != 0 || len(g.Approved) != 0 {
+		t.Errorf("opened %+v", g)
+	}
+	queued := f.launchOn(tg, IntensityPassive)
+	if _, err := f.targets.Revoke(f.ctx, f.admin, id, testMeta); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get(queued.ID); got.Status != StatusQueued {
+		t.Errorf("revoking a sign-in host: %+v", got)
+	}
+
+	// A scan from when it was an allowed host still attacks it.
+	both := f.authorised("both", portal)
+	id = f.approve()
+	old := f.launchOn(both, IntensityPassive)
+	both = update(both, []scope.Host{shop}, []scope.Host{portal})
+	later := f.launchOn(both, IntensityPassive)
+	if _, err := f.targets.Revoke(f.ctx, f.admin, id, testMeta); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := f.get(old.ID).Status, f.get(later.ID).Status; a != StatusCancelled || b != StatusQueued {
+		t.Errorf("old %s, later %s", a, b)
+	}
+}
+
+// What a scan launched while the host was an allowed one may do once the host
+// is only for signing in: use the approval it had, never one to sign in.
+func TestApprovalsToSignInAreNotToTest(t *testing.T) {
+	for name, approvedBefore := range map[string]bool{"approved to test": true, "approved to sign in": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newTargetFixture(t)
+			tg := f.authorised("both", portal)
+			id := f.approve()
+			s := f.launchOn(tg, IntensityFull)
+			in := tg.Input
+			in.Scope.Hosts, in.Scope.SignIn = []scope.Host{shop}, []scope.Host{portal}
+			tg, err := f.targets.Update(f.ctx, f.manager, f.project, tg.ID, tg.Version, in, false, testMeta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !approvedBefore {
+				// As if its address had appeared after the scan was launched.
+				if _, err := f.pool.Exec(f.ctx, "UPDATE target_addresses SET status = 'pending', decided_by = NULL, decided_at = NULL WHERE id = $1", id); err != nil {
+					t.Fatal(err)
+				}
+				f.approve()
+			}
+			f.sched.Process(f.ctx, f.claim())
+			g := f.access.opened[0]
+			if want := map[bool]int{true: 1, false: 0}[approvedBefore]; len(g.Approved) != want || !slices.Contains(g.Scope.Hosts, portal) {
+				t.Errorf("scan %d opened %+v", s.Number, g)
+			}
+		})
+	}
+}
+
 func TestNewAddressStopsTheScan(t *testing.T) {
 	f := newTargetFixture(t)
 	tg := f.authorised("shop")
@@ -992,6 +1072,32 @@ func TestPages(t *testing.T) {
 	}
 }
 
+// signInMigration goes back before sign-in hosts. They are not left as hosts
+// that scans may attack.
+func (f *targetFixture) signInMigration() {
+	f.t.Helper()
+	tg := f.add("old", portal)
+	in := tg.Input
+	in.Scope.Hosts, in.Scope.SignIn = []scope.Host{shop}, []scope.Host{portal}
+	if _, err := f.targets.Update(f.ctx, f.manager, f.project, tg.ID, tg.Version, in, false, testMeta); err != nil {
+		f.t.Fatal(err)
+	}
+	m, err := db.NewMigrator(f.pool)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = m.Close() }()
+	if err := m.DownTo(f.ctx, 20); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := m.Up(f.ctx, slog.New(slog.DiscardHandler)); err != nil {
+		f.t.Fatal(err)
+	}
+	if tg, err = f.targets.Get(f.ctx, f.manager, f.project, tg.ID); err != nil || !slices.Equal(tg.Scope.Hosts, []scope.Host{shop}) || len(tg.Scope.SignIn) != 0 {
+		f.t.Errorf("down and up: %+v, %v", tg.Scope, err)
+	}
+}
+
 func TestTargetsMigrationDownAndUp(t *testing.T) {
 	v := newVulnFixture(t)
 	v.scan("opengrep", found(sampleFinding(0)))
@@ -1005,6 +1111,7 @@ func TestTargetsMigrationDownAndUp(t *testing.T) {
 	onCode := f.sched
 	f.sched = f.scheduler()
 	f.scan(f.authorised("shop"), true, "", nil, at("10020", true, "https://shop.example.com/"))
+	f.signInMigration()
 	m, err := db.NewMigrator(f.pool)
 	if err != nil {
 		t.Fatal(err)

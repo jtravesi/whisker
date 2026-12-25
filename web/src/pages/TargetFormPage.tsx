@@ -12,6 +12,7 @@ import {
   fieldErrorText,
   hostText,
   MAX_HOSTS,
+  MAX_SIGN_IN_HOSTS,
   MAX_PATHS,
   scopeOf,
   targetErrorText,
@@ -19,7 +20,7 @@ import {
   type Target,
   type TargetInput,
 } from "../features/targets/format.ts";
-import { Card, ScopeView } from "../features/targets/parts.tsx";
+import { Card, ScopeView, SignInHosts } from "../features/targets/parts.tsx";
 import {
   sameHost,
   startHost,
@@ -114,6 +115,14 @@ function TargetForm({
       saved: true,
     })),
   );
+  const [signIn, setSignIn] = useState<HostRow[]>(() =>
+    (target?.sign_in_hosts ?? []).map((h, id) => ({
+      id,
+      host: h.host,
+      port: String(h.port),
+      saved: true,
+    })),
+  );
   const [paths, setPaths] = useState<Record<PathField, PathRow[]>>(() => ({
     allowed_paths: (target?.allowed_paths ?? []).map((path, id) => ({ id, path })),
     excluded_paths: (target?.excluded_paths ?? []).map((path, id) => ({ id, path })),
@@ -144,9 +153,11 @@ function TargetForm({
     (h) => !(h.saved && start && sameHost(tidyHost(h.host, h.port), start)),
   );
   const filledHosts = hosts.filter((h) => h.host.trim() !== "");
+  const filledSignIn = signIn.filter((h) => h.host.trim() !== "");
   const filledPaths = (f: PathField) => paths[f].filter((r) => r.path.trim() !== "");
   const scope = {
     hosts: [...(start ? [start] : []), ...filledHosts.map((h) => tidyHost(h.host, h.port))],
+    sign_in_hosts: filledSignIn.map((h) => tidyHost(h.host, h.port)),
     allowed_paths: filledPaths("allowed_paths").map((r) => tidyPath(r.path)),
     excluded_paths: filledPaths("excluded_paths").map((r) => tidyPath(r.path)),
   };
@@ -159,6 +170,14 @@ function TargetForm({
   };
   const changes =
     target?.authorisation_state === "authorised" ? widened(scopeOf(target), scope) : [];
+  const added = (kind: ScopeChange["kind"], h: HostRow) =>
+    changes.some(
+      (c) =>
+        c.kind === kind &&
+        c.host &&
+        h.host.trim() !== "" &&
+        sameHost(c.host, tidyHost(h.host, h.port)),
+    );
   const wrong = Object.keys(errors).length;
 
   /** Forgets the errors of what is being corrected. */
@@ -179,6 +198,11 @@ function TargetForm({
         if (index === undefined && badUrl) continue;
         const host = index === undefined ? undefined : scope.hosts[index];
         if (index !== undefined) key = hostRows[index] ?? field;
+        if (host) value = hostText(host);
+      } else if (field === "sign_in_hosts" && index !== undefined) {
+        const row = filledSignIn[index];
+        if (row) key = `${field}:${row.id}`;
+        const host = scope.sign_in_hosts[index];
         if (host) value = hostText(host);
       } else if ((field === "allowed_paths" || field === "excluded_paths") && index !== undefined) {
         const row = filledPaths(field)[index];
@@ -241,6 +265,11 @@ function TargetForm({
   const setHost = (id: number, change: Partial<HostRow>) => {
     setRows((all) => all.map((r) => (r.id === id ? { ...r, ...change, saved: false } : r)));
     clear(`hosts:${id}`, "hosts");
+  };
+
+  const setSignInHost = (id: number, change: Partial<HostRow>) => {
+    setSignIn((all) => all.map((r) => (r.id === id ? { ...r, ...change } : r)));
+    clear(`sign_in_hosts:${id}`, "sign_in_hosts");
   };
 
   const pathProps = (field: PathField) => {
@@ -312,25 +341,20 @@ function TargetForm({
                   error={errors[START_ROW]}
                 />
               )}
-              {hosts.map((h) => {
-                const isNew = changes.some(
-                  (c) => c.host && h.host.trim() && sameHost(c.host, tidyHost(h.host, h.port)),
-                );
-                return (
-                  <HostInputs
-                    key={h.id}
-                    host={h.host}
-                    port={h.port}
-                    note={isNew ? "New host · widens the scope" : ""}
-                    error={errors[`hosts:${h.id}`]}
-                    onChange={(change) => setHost(h.id, change)}
-                    onRemove={() => {
-                      setRows((all) => all.filter((r) => r.id !== h.id));
-                      clear(`hosts:${h.id}`, "hosts");
-                    }}
-                  />
-                );
-              })}
+              {hosts.map((h) => (
+                <HostInputs
+                  key={h.id}
+                  host={h.host}
+                  port={h.port}
+                  note={added("host_added", h) ? "New host · widens the scope" : ""}
+                  error={errors[`hosts:${h.id}`]}
+                  onChange={(change) => setHost(h.id, change)}
+                  onRemove={() => {
+                    setRows((all) => all.filter((r) => r.id !== h.id));
+                    clear(`hosts:${h.id}`, "hosts");
+                  }}
+                />
+              ))}
               <ErrorLine>{errors.hosts}</ErrorLine>
               <Add
                 label="Add host"
@@ -342,6 +366,44 @@ function TargetForm({
                   ])
                 }
               />
+            </Section>
+            <Section
+              signIn
+              title="Sign-in hosts · optional"
+              hint={`Only for signing in, for example a separate login server. Never crawled or attacked. Up to ${MAX_SIGN_IN_HOSTS}, with their port.`}
+            >
+              {signIn.map((h) => (
+                <HostInputs
+                  key={h.id}
+                  signIn
+                  host={h.host}
+                  port={h.port}
+                  note={added("sign_in_host_added", h) ? "New sign-in host" : ""}
+                  error={errors[`sign_in_hosts:${h.id}`]}
+                  onChange={(change) => setSignInHost(h.id, change)}
+                  onRemove={() => {
+                    setSignIn((all) => all.filter((r) => r.id !== h.id));
+                    clear(`sign_in_hosts:${h.id}`, "sign_in_hosts");
+                  }}
+                />
+              ))}
+              <ErrorLine>{errors.sign_in_hosts}</ErrorLine>
+              <Add
+                label="Add sign-in host"
+                disabled={signIn.length >= MAX_SIGN_IN_HOSTS}
+                onClick={() =>
+                  setSignIn((all) => [
+                    ...all,
+                    { id: nextId(all), host: "", port: "443", saved: false },
+                  ])
+                }
+              />
+              {changes.some((c) => c.kind === "sign_in_host_added") && (
+                <Notice tone="warning" icon="alert">
+                  <strong>Adding a sign-in host ends the authorisation.</strong> A Manager records
+                  it again before the next scan. A private address also needs an admin’s approval.
+                </Notice>
+              )}
             </Section>
             <Paths
               title="Allowed paths · optional"
@@ -417,6 +479,7 @@ function TargetForm({
               }}
             />
           </Card>
+          <SignInHosts hosts={scope.sign_in_hosts} />
           {wrong > 0 && (
             <Notice tone="error" icon="alert">
               Fix {wrong} {wrong === 1 ? "field" : "fields"} before saving.
@@ -458,10 +521,24 @@ function ErrorLine({ id, children }: { id?: string; children: string | undefined
   );
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+function Section({
+  title,
+  hint,
+  signIn = false,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  /** For the hosts used only to sign in. */
+  signIn?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <fieldset className={cx(s.card, s.section)}>
-      <legend className={s.sectionTitle}>{title}</legend>
+    <fieldset className={cx(s.card, s.section, signIn && s.signIn)}>
+      <legend className={s.sectionTitle}>
+        {signIn && <Icon name="key" size={16} />}
+        {title}
+      </legend>
       {hint && <span className={s.sectionHint}>{hint}</span>}
       {children}
     </fieldset>
@@ -501,6 +578,7 @@ function Remove({ label, onClick }: { label: string; onClick?: (() => void) | un
 
 /** A host and its port. Without onChange, it is the start URL's. */
 function HostInputs({
+  signIn = false,
   host,
   port,
   note,
@@ -508,6 +586,7 @@ function HostInputs({
   onChange,
   onRemove,
 }: {
+  signIn?: boolean;
   host: string;
   port: string;
   note: string;
@@ -516,6 +595,7 @@ function HostInputs({
   onRemove?: () => void;
 }) {
   const id = useId();
+  const what = signIn ? "sign-in host" : "host";
   const input = {
     type: "text",
     autoComplete: "off",
@@ -529,8 +609,8 @@ function HostInputs({
       <div className={s.inputs}>
         <input
           {...input}
-          aria-label="Host"
-          placeholder="Host, for example shop.example.com"
+          aria-label={signIn ? "Sign-in host" : "Host"}
+          placeholder={`Host, for example ${signIn ? "login" : "shop"}.example.com`}
           maxLength={255}
           className={cx(ui.input, s.input)}
           value={host}
@@ -546,7 +626,7 @@ function HostInputs({
           value={port}
           onChange={(e) => onChange?.({ port: e.target.value })}
         />
-        <Remove label={`Remove host ${host}`} onClick={onRemove} />
+        <Remove label={`Remove ${what} ${host}`} onClick={onRemove} />
       </div>
       {error ? (
         <ErrorLine id={`${id}-error`}>{error}</ErrorLine>

@@ -371,6 +371,13 @@ Where the app differs from the design, because of the specs:
 - Only admins see the address a name resolves to, for sign-in hosts too (iteration 1e).
 - Limits, versions, path templates such as `/orders/{id}` and the CVSS or tools of the sample data are illustrative.
 
+Built in the sign-in hosts part of 0.4, from the drawn patterns:
+- The panel of sign-in hosts is only there when the target has some. The dialog that records an authorisation has it too, below the scope.
+- What each sign-in host is for ("Sign-in page and token endpoint") is not shown: it depends on the test users.
+- The notice that adding a sign-in host ends the authorisation shows only when it does.
+- The state of private addresses next to the target's name counts the sign-in hosts. New scan does not, because black box scans do not use them.
+- An admin who approves or revokes an address sees "sign-in only" next to a sign-in host.
+
 States the specs need that are not drawn, to be built from the drawn patterns:
 - Test login when the authorisation is not recorded or a private address waits for approval: disabled, with the reasons of New scan.
 - A login test that was cancelled: the last result is "Not tested".
