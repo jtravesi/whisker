@@ -71,7 +71,7 @@ func (f *fixture) scanTargetAs(target uuid.UUID, as *testUser, rules ...string) 
 			}
 			if _, err := q.InsertFindingEvidence(f.ctx, []sqlc.InsertFindingEvidenceParams{{
 				FindingID: finding, Evidence: "<b>", Request: "GET /", Response: "HTTP/1.1 200", ResponseCut: true, ResponseBinaryType: "image/png", ResponseBinarySize: 9,
-				Urls: []string{url}, UrlsTotal: 3,
+				Urls: []string{url}, UrlsTotal: 3, SessionLost: true,
 			}}); err != nil {
 				return err
 			}
@@ -138,7 +138,7 @@ func TestFindingsOfTargets(t *testing.T) {
 	}
 	e := d.Evidence
 	if e == nil || e.Text != "<b>" || e.Request.Text != "GET /" || e.Response != (findings.Message{Text: "HTTP/1.1 200", Cut: true, BinaryType: "image/png", BinarySize: 9}) ||
-		!slices.Equal(e.URLs, []string{"https://shop.example.com/2"}) || e.URLTotal != 3 {
+		!slices.Equal(e.URLs, []string{"https://shop.example.com/2"}) || e.URLTotal != 3 || !e.SessionLost {
 		t.Errorf("evidence = %+v", e)
 	}
 	if d, err = f.svc.Get(f.ctx, f.viewer, f.project, f.ids["xxe"]); err != nil || d.Evidence != nil || d.Lead.HTTP != nil {

@@ -314,7 +314,7 @@ func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, fr
 		}
 		if to == ApprovalRevoked {
 			// Black box scans do not use a sign-in host, except those that
-			// started when it was an allowed one.
+			// started when it was an allowed one. Gray box ones do.
 			var only *scope.Host
 			if cur.SignIn {
 				only = &cur.Host
@@ -336,7 +336,7 @@ func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, fr
 }
 
 // cancelScans cancels the queued and running scans of a target, or only those
-// that attack one host. The worker notices, and ends their access.
+// that use one host. The worker notices, and ends their access.
 func cancelScans(ctx context.Context, q *sqlc.Queries, p auth.Principal, a projects.Access, target uuid.UUID, only *scope.Host, now time.Time, meta auth.RequestMeta) error {
 	params := sqlc.CancelTargetScansParams{TargetID: target, CancelledBy: &p.UserID, Now: now}
 	if only != nil {

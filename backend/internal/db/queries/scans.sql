@@ -115,6 +115,8 @@ WHERE id = @id AND status IN ('queued', 'running');
 
 -- Stops the scan's unfinished jobs. Clearing started_at voids the running
 -- job's claim: its worker notices, kills the job and records nothing.
+-- The worker of one that runs may take a few seconds to stop it (see
+-- ReleaseScanJob).
 -- name: CancelScanJobs :exec
 UPDATE scan_jobs SET status = 'cancelled', started_at = NULL, finished_at = sqlc.arg(now)::timestamptz
 WHERE scan_id = @scan_id AND status IN ('queued', 'running');
@@ -169,17 +171,23 @@ WHERE j.tool = ANY(@tools::text[])
   AND NOT EXISTS (
     SELECT 1 FROM scans os
     JOIN scan_jobs oj ON oj.scan_id = os.id
-    WHERE os.target_id = s.target_id AND os.number < s.number AND os.status IN ('queued', 'running')
-      AND oj.tool = j.tool AND oj.status IN ('queued', 'running')
+    WHERE os.target_id = s.target_id AND oj.tool = j.tool
+      AND ((os.number < s.number AND os.status IN ('queued', 'running') AND oj.status IN ('queued', 'running'))
+        -- Cancelled, but its worker has not stopped it yet.
+        OR (oj.status = 'cancelled' AND oj.seen_at >= sqlc.arg(unseen_since)::timestamptz))
   )
 ORDER BY j.created_at, j.id
 LIMIT 1
 FOR UPDATE OF j, s SKIP LOCKED;
 
+-- The worker of a cancelled job has stopped it.
+-- name: ReleaseScanJob :exec
+UPDATE scan_jobs SET seen_at = NULL WHERE id = @id AND status = 'cancelled';
+
 -- A job that starts again starts from nothing.
 -- name: StartScanJob :exec
 UPDATE scan_jobs SET status = 'running', started_at = sqlc.arg(now)::timestamptz, seen_at = sqlc.arg(now)::timestamptz,
-    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL
+    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL, session = NULL
 WHERE id = @id;
 
 -- name: StartScan :exec
@@ -201,7 +209,8 @@ WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::tim
 -- name: SetScanJobProgress :exec
 UPDATE scan_jobs SET phase = COALESCE(sqlc.narg(phase), phase), urls = COALESCE(sqlc.narg(urls), urls),
     requests_sent = COALESCE(sqlc.narg(requests_sent), requests_sent),
-    requests_blocked = COALESCE(sqlc.narg(requests_blocked), requests_blocked)
+    requests_blocked = COALESCE(sqlc.narg(requests_blocked), requests_blocked),
+    session = COALESCE(sqlc.narg(session), session)
 WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
 
 -- The last figures of a job of a target, when it ended or was cancelled.
@@ -227,10 +236,10 @@ WHERE scan_id = @scan_id
 GROUP BY reason
 ORDER BY reason;
 
--- The private addresses that a scan of the target may test now, not those
--- approved only to sign in.
+-- The private addresses that a scan of the target may reach now. It may not
+-- test those approved only to sign in.
 -- name: ListApprovedAddresses :many
-SELECT host, port, address FROM target_addresses WHERE target_id = @target_id AND status = 'approved' AND NOT sign_in_only
+SELECT host, port, address, sign_in_only FROM target_addresses WHERE target_id = @target_id AND status = 'approved'
 ORDER BY host, port, address;
 
 -- Records a job's outcome while the claim still holds.
@@ -240,14 +249,15 @@ UPDATE scan_jobs SET status = @status, fail_reason = sqlc.narg(fail_reason), fin
     files_errored = sqlc.narg(files_errored),
     manifests = sqlc.narg(manifests), database_updated_at = sqlc.narg(database_updated_at),
     partial = @partial, urls = COALESCE(sqlc.narg(urls), urls),
+    session = COALESCE(sqlc.narg(session), session), sign_in = sqlc.narg(sign_in),
     started_at = NULL, finished_at = sqlc.arg(now)::timestamptz
 WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
 
 -- Puts a claimed job back in the queue (Docker outage, shutdown). It starts
 -- again, so what it had done so far no longer counts.
 -- name: RequeueScanJob :execrows
-UPDATE scan_jobs SET status = 'queued', started_at = NULL, run_after = sqlc.arg(after)::timestamptz,
-    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL
+UPDATE scan_jobs SET status = 'queued', started_at = NULL, seen_at = NULL, run_after = sqlc.arg(after)::timestamptz,
+    phase = NULL, urls = NULL, requests_sent = NULL, requests_blocked = NULL, session = NULL
 WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::timestamptz;
 
 -- Ends a running scan once none of its jobs is queued or running: failed

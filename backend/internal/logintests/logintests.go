@@ -29,8 +29,9 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/testusers"
 )
 
-// TimeLimit of a test, since it starts to run.
-const TimeLimit = 3 * time.Minute
+// TimeLimit of a test, since it starts to run: signing in once, and the time to
+// start the container.
+const TimeLimit = testusers.SignInLimit + 10*time.Second
 
 var (
 	// ErrNotTested: there is no test, or no picture of it.
@@ -39,13 +40,6 @@ var (
 	ErrActive = errors.New("login test already waits or runs")
 	// ErrFinished: there is nothing to cancel.
 	ErrFinished = errors.New("login test already finished")
-	// ErrOutdated: the target changed, so the credentials would go somewhere
-	// else (SEC-44).
-	ErrOutdated = errors.New("the test user does not match its target")
-	// ErrUnreadable: the credentials were encrypted with another key.
-	ErrUnreadable = errors.New("credentials encrypted with another key")
-	// ErrExpired: the client certificate is no longer valid.
-	ErrExpired = errors.New("client certificate expired")
 )
 
 // Status of a login test.
@@ -125,19 +119,7 @@ func ready(t targets.Target, u testusers.TestUser, now time.Time) error {
 	if err := t.SignInReady(); err != nil {
 		return err
 	}
-	st, err := testusers.SignInTarget(t)
-	if err != nil {
-		return err
-	}
-	switch c := u.Settings.Certificate; {
-	case u.Settings.Outdated(st):
-		return ErrOutdated
-	case !u.Readable:
-		return ErrUnreadable
-	case c != nil && !now.Before(c.NotAfter):
-		return ErrExpired
-	}
-	return nil
+	return u.Ready(t.StartURL, t.Scope, now)
 }
 
 // Start asks for a login test, which replaces the last one of the test user.
@@ -156,7 +138,7 @@ func (s *Service) Start(ctx context.Context, p auth.Principal, projectID, target
 		if err != nil {
 			return err
 		}
-		u, err := testusers.Load(ctx, q, s.box, targetID, testUserID)
+		u, err := testusers.Load(ctx, q, s.box, targetID, testUserID, s.now())
 		if err != nil {
 			return err
 		}
@@ -165,6 +147,10 @@ func (s *Service) Start(ctx context.Context, p auth.Principal, projectID, target
 			if st := Status(u.LastTest.Status); st == Queued || st == Running {
 				return ErrActive
 			}
+		}
+		if u.InUse {
+			// It could end the session of the scan, or use the same code.
+			return testusers.ErrInUse
 		}
 		now := s.now()
 		if err := ready(t, u, now); err != nil {

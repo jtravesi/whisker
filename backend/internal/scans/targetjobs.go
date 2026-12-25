@@ -20,8 +20,11 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/secrets"
+	"github.com/jtravesi/whisker/backend/internal/signin"
 	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/targets"
+	"github.com/jtravesi/whisker/backend/internal/testusers"
 	"github.com/jtravesi/whisker/backend/internal/vulns"
 )
 
@@ -62,18 +65,24 @@ type Watched interface {
 	Progress(stdout []byte) (Progress, bool)
 }
 
+// SignsIn is a Tool that can sign in to a target. Codes are the numbers of the
+// one-time codes that its output says that it used.
+type SignsIn interface {
+	Codes(stdout []byte) []int64
+}
+
 // NewTargetScheduler returns a scheduler for tools that scan targets through
 // the scope-gateway. It has its own queue, so that scans of hours do not hold
-// up those of code.
-func NewTargetScheduler(pool *pgxpool.Pool, sandbox Sandbox, access Access, tools []Tool, cfg SchedulerConfig, logger *slog.Logger) (*Scheduler, error) {
-	if access == nil {
-		return nil, errors.New("a scheduler of targets needs the scope-gateway")
+// up those of code. box reads the credentials of the test users.
+func NewTargetScheduler(pool *pgxpool.Pool, sandbox Sandbox, access Access, box *secrets.Box, tools []Tool, cfg SchedulerConfig, logger *slog.Logger) (*Scheduler, error) {
+	if access == nil || box == nil {
+		return nil, errors.New("a scheduler of targets needs the scope-gateway and the key of the credentials")
 	}
 	s, err := NewScheduler(pool, sandbox, tools, cfg, logger)
 	if err != nil {
 		return nil, err
 	}
-	s.access = access
+	s.access, s.box = access, box
 	return s, nil
 }
 
@@ -97,9 +106,51 @@ func (s *Scheduler) findTargetJob(ctx context.Context, q *sqlc.Queries, now time
 		Target: &Target{
 			ID: t.ID, StartURL: t.StartURL, Scope: t.Scope, Full: row.Intensity == IntensityFull,
 			RequestsPerSecond: t.MaxRequestsPerSec, AcceptInvalidCerts: t.AcceptInvalidCerts, LaunchedBy: row.LaunchedBy,
-			TestUser: row.TestUserID,
+			TestUser: row.TestUserID, SignInRequests: t.SignInRequests,
 		},
 	}, nil
+}
+
+// signIn reads who the job signs in as, in a gray box scan. Nobody can change
+// the test user since the scan was launched, but its certificate may expire and
+// the key of whisker change.
+func (s *Scheduler) signIn(ctx context.Context, t *Target) error {
+	if t.TestUser == nil {
+		return nil
+	}
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		u, err := testusers.Load(ctx, q, s.box, t.ID, *t.TestUser, s.now())
+		if err != nil {
+			return err
+		}
+		if err := u.Ready(t.StartURL, t.Scope, s.now()); err != nil {
+			return err
+		}
+		if t.account, err = testusers.Open(ctx, q, s.box, u); err != nil {
+			return err
+		}
+		t.SignIn = &SignIn{Config: t.account.Config(t.StartURL, t.Scope), Hide: t.account.Hider(nil)}
+		return nil
+	})
+}
+
+// cannotSignIn ends a job that sent no request, and says why.
+func (s *Scheduler) cannotSignIn(ctx context.Context, log *slog.Logger, job ToolJob, err error) {
+	why := map[error]engine.Reason{testusers.ErrExpired: ReasonExpired, testusers.ErrUnreadable: ReasonUnreadable}
+	for e, reason := range why {
+		if errors.Is(err, e) {
+			log.WarnContext(ctx, "scan job failed: its test user cannot sign in", "error", err)
+			s.finish(ctx, log, job, result{reason: JobFailSignIn, signIn: &engine.Result{Status: engine.Failed, Reason: reason}})
+			return
+		}
+	}
+	if errors.Is(err, testusers.ErrNotFound) || errors.Is(err, testusers.ErrOutdated) {
+		log.ErrorContext(ctx, "the test user of a scan changed since it was launched", "error", err)
+		s.fail(ctx, log, job, JobFailToolError)
+		return
+	}
+	s.waitForGateway(ctx, log, job, "read the test user", err)
 }
 
 // permission is what the scope-gateway lets the job do: the scope as it was
@@ -119,7 +170,8 @@ func (s *Scheduler) permission(ctx context.Context, job ToolJob) (gateway.Scan, 
 	}
 	for _, r := range rows {
 		// The target may have hosts now that the scan does not.
-		if h := (scope.Host{Name: r.Host, Port: int(r.Port)}); slices.Contains(t.Scope.Hosts, h) {
+		h := scope.Host{Name: r.Host, Port: int(r.Port)}
+		if slices.Contains(t.Scope.Hosts, h) && !r.SignInOnly || slices.Contains(t.Scope.SignIn, h) {
 			out.Approved = append(out.Approved, gateway.Approval{Host: h, Address: r.Address.Unmap()})
 		}
 	}
@@ -134,7 +186,13 @@ func (s *Scheduler) permission(ctx context.Context, job ToolJob) (gateway.Scan, 
 		urls[i] = v.Urls
 	}
 	out.Pages = pages(urls, gateway.MaxPages)
-	return out, nil
+	if t.SignIn == nil {
+		return out, nil
+	}
+	if !t.Full {
+		out.Needed = t.SignInRequests
+	}
+	return out, t.account.Allow(&out)
 }
 
 // pages names the pages of the vulnerabilities whose URLs are given, at most
@@ -168,6 +226,11 @@ func pages(urls [][]string, limit int) []string {
 func (s *Scheduler) processTarget(ctx context.Context, log *slog.Logger, t Tool, job ToolJob) {
 	job.Target.Access = uuid.New() // one for each run
 	log = log.With("target_id", job.Target.ID, "access", job.Target.Access)
+	defer s.release(ctx, log, job)
+	if err := s.signIn(ctx, job.Target); err != nil {
+		s.cannotSignIn(ctx, log, job, err)
+		return
+	}
 	scan, err := s.permission(ctx, job)
 	if err != nil {
 		s.waitForGateway(ctx, log, job, "read what the scan may reach", err)
@@ -191,6 +254,12 @@ func (s *Scheduler) processTarget(ctx context.Context, log *slog.Logger, t Tool,
 	if !closed && run.state != nil {
 		final = *run.state
 	}
+	if job.Target.SignIn != nil {
+		used := s.usedCodes(t, job, run)
+		s.saveCodes(ctx, log, job, used)
+		job.Target.SignIn.Hide = job.Target.account.Hider(used)
+		final = hidden(final, job.Target.SignIn.Hide)
+	}
 	if run.voided {
 		log.InfoContext(ctx, "scan job stopped: its scan was cancelled or its claim taken over")
 		s.keepFigures(ctx, log, job, final)
@@ -213,6 +282,9 @@ func (s *Scheduler) processTarget(ctx context.Context, log *slog.Logger, t Tool,
 	r := result{access: &final}
 	r.out, r.reason = s.outcome(ctx, log, t, job, run.res)
 	if r.reason == "" {
+		if r.out.Dynamic != nil {
+			r.session = r.out.Dynamic.Session
+		}
 		switch d := r.out.Dynamic; {
 		case d == nil:
 			log.ErrorContext(ctx, "scan tool adapter did not say how a scan of a target went")
@@ -228,14 +300,66 @@ func (s *Scheduler) processTarget(ctx context.Context, log *slog.Logger, t Tool,
 			if why == gateway.ReasonCertificate {
 				r.reason = JobFailCertificate
 			}
-		case d.Partial == JobFailTimeout:
-			// The only failure that keeps its findings.
+		case d.SignIn != nil:
+			if blockedByNetworks(final) {
+				s.waitForGateway(ctx, log, job, "sign in to a target", errors.New("the scope-gateway does not know whisker's networks yet"))
+				return
+			}
+			// A person may add it to the scope, so the gateway has to say it too.
+			if h := d.SignIn.Host; h != nil && !final.HostBlocked(*h) {
+				d.SignIn.Host = nil
+			}
+			log.WarnContext(ctx, "the scan could not sign in", "reason", string(d.SignIn.Reason), "step", string(d.SignIn.Step))
+			r.out, r.reason, r.signIn = nil, JobFailSignIn, d.SignIn
+		case d.Partial == JobFailTimeout, d.Partial == JobFailSession:
+			// The only failures that keep their findings.
 			r.reason = d.Partial
 		case d.Partial != "":
 			r.out, r.reason = nil, d.Partial
 		}
 	}
 	s.end(ctx, log, job, r)
+}
+
+// blockedByNetworks says whether the gateway let nothing through because it
+// does not know yet which networks are whisker's.
+func blockedByNetworks(st gateway.State) bool {
+	return slices.ContainsFunc(st.Problems, func(p gateway.Problem) bool { return p.Reason == gateway.ReasonGateway })
+}
+
+// hidden is what the gateway recorded without the credentials that the target
+// put in its addresses.
+func hidden(st gateway.State, hide *signin.Hider) gateway.State {
+	st.Blocked = slices.Clone(st.Blocked)
+	for i := range st.Blocked {
+		st.Blocked[i].Method, st.Blocked[i].URL = hide.Hide(st.Blocked[i].Method), hide.Hide(st.Blocked[i].URL)
+	}
+	return st
+}
+
+// usedCodes are the numbers of the one-time codes that a run used.
+func (s *Scheduler) usedCodes(t Tool, job ToolJob, run targetRun) []int64 {
+	totp := job.Target.account.Settings.TOTP
+	if totp == nil {
+		return nil
+	}
+	used := slices.Clone(run.codes)
+	if c, ok := t.(SignsIn); ok {
+		used = append(used, c.Codes(run.res.Stdout)...)
+	}
+	if run.err != nil {
+		// Its last lines are lost: it may have just used the code of now.
+		used = append(used, totp.Counter(s.now()))
+	}
+	return job.Target.account.Codes(used, job.StartedAt, s.now())
+}
+
+func (s *Scheduler) saveCodes(ctx context.Context, log *slog.Logger, job ToolJob, used []int64) {
+	octx, cancel := outcomeCtx(ctx)
+	defer cancel()
+	if err := job.Target.account.SaveCodes(octx, sqlc.New(s.pool), used); err != nil {
+		log.ErrorContext(ctx, "store the number of a one-time code", "error", err)
+	}
 }
 
 // end records the outcome of a job of a target, or only what its access did
@@ -298,6 +422,8 @@ type targetRun struct {
 	voided, lost bool
 	// state is the last one that the gateway gave while the job ran.
 	state *gateway.State
+	// codes are the numbers of the one-time codes that were saved meanwhile.
+	codes []int64
 }
 
 // runTarget runs the job while it says that the job goes on, keeps the access
@@ -309,11 +435,26 @@ func (s *Scheduler) runTarget(ctx context.Context, log *slog.Logger, t Tool, job
 		return targetRun{err: err}
 	}
 	var progress atomic.Pointer[Progress]
+	var session atomic.Pointer[engine.Session]
+	var codes []int64
 	if w, ok := t.(Watched); ok {
 		spec.WatchEvery = s.watchEvery
 		spec.Watch = func(stdout []byte) {
 			if p, ok := w.Progress(stdout); ok {
 				progress.Store(&p)
+				if p.Session != nil {
+					session.Store(p.Session)
+				}
+			}
+			c, ok := t.(SignsIn)
+			if !ok || job.Target.SignIn == nil {
+				return
+			}
+			// Before the job ends: the worker may not get that far.
+			used := slices.DeleteFunc(job.Target.account.Codes(c.Codes(stdout), job.StartedAt, s.now()), func(n int64) bool { return slices.Contains(codes, n) })
+			if len(used) > 0 {
+				s.saveCodes(ctx, log, job, used)
+				codes = append(codes, used...)
 			}
 		}
 	}
@@ -362,6 +503,9 @@ func (s *Scheduler) runTarget(ctx context.Context, log *slog.Logger, t Tool, job
 			if p := progress.Load(); p != nil {
 				params.Phase, params.Urls = &p.Phase, new(int32(p.URLs)) //nolint:gosec // bounded by the adapter
 			}
+			if params.Session, err = stored(session.Load()); err != nil {
+				log.DebugContext(ctx, "save the session of a scan", "error", err)
+			}
 			if err := q.SetScanJobProgress(ctx, params); err != nil {
 				log.DebugContext(ctx, "save the progress of a scan", "error", err)
 			}
@@ -375,7 +519,7 @@ func (s *Scheduler) runTarget(ctx context.Context, log *slog.Logger, t Tool, job
 	}
 	cancel()
 	wg.Wait()
-	return targetRun{res: res, err: err, voided: voided.Load(), lost: lost.Load(), state: state.Load()}
+	return targetRun{res: res, err: err, voided: voided.Load(), lost: lost.Load(), state: state.Load(), codes: codes}
 }
 
 // every calls do now and every watchEvery, each time with a limit, until the
@@ -480,6 +624,16 @@ func (s *Scheduler) keepFigures(ctx context.Context, log *slog.Logger, job ToolJ
 	}
 }
 
+// release says that a job does nothing more, if it was cancelled. Until then
+// its test user is in use, and the next scan of the target waits.
+func (s *Scheduler) release(ctx context.Context, log *slog.Logger, job ToolJob) {
+	octx, cancel := outcomeCtx(ctx)
+	defer cancel()
+	if err := sqlc.New(s.pool).ReleaseScanJob(octx, job.ID); err != nil {
+		log.ErrorContext(ctx, "say that a cancelled scan has stopped", "error", err)
+	}
+}
+
 // storeAccess stores what the access of a job did, once the job has ended.
 func storeAccess(ctx context.Context, q *sqlc.Queries, job ToolJob, st gateway.State) error {
 	figures := sqlc.SetScanJobFiguresParams{ID: job.ID, RequestsSent: st.Sent, RequestsBlocked: st.BlockedTotal}
@@ -519,7 +673,12 @@ func (job ToolJob) grouped(r result) *vulns.Target {
 	if job.Target == nil {
 		return nil
 	}
-	return &vulns.Target{
+	out := &vulns.Target{
 		ID: job.Target.ID, TestUser: job.Target.TestUser, Rules: r.out.Dynamic.Rules, Answered: r.access.Pages, Partial: r.reason != "",
 	}
+	if job.Target.TestUser != nil && (r.session == nil || r.session.LostSeconds > 0) {
+		// The pages that it did not see as the test user may have answered well.
+		out.Partial = true
+	}
+	return out
 }

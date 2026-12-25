@@ -78,6 +78,7 @@ func (r iteratorForInsertFindingEvidence) Values() ([]interface{}, error) {
 		r.rows[0].ResponseBinarySize,
 		r.rows[0].Urls,
 		r.rows[0].UrlsTotal,
+		r.rows[0].SessionLost,
 	}, nil
 }
 
@@ -87,7 +88,7 @@ func (r iteratorForInsertFindingEvidence) Err() error {
 
 // What shows the findings of a target, with them.
 func (q *Queries) InsertFindingEvidence(ctx context.Context, arg []InsertFindingEvidenceParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"finding_evidence"}, []string{"finding_id", "evidence", "request", "request_cut", "request_binary_type", "request_binary_size", "response", "response_cut", "response_binary_type", "response_binary_size", "urls", "urls_total"}, &iteratorForInsertFindingEvidence{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"finding_evidence"}, []string{"finding_id", "evidence", "request", "request_cut", "request_binary_type", "request_binary_size", "response", "response_cut", "response_binary_type", "response_binary_size", "urls", "urls_total", "session_lost"}, &iteratorForInsertFindingEvidence{rows: arg})
 }
 
 // iteratorForInsertFindings implements pgx.CopyFromSource.

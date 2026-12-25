@@ -36,7 +36,8 @@ type Target struct {
 	// Answered are the pages (scope.Location.PageID) that could be seen, of
 	// those with vulnerabilities that the scan could fix.
 	Answered []string
-	// Partial: the job ran out of time, so it fixes nothing.
+	// Partial: the job did not see all that it should have, so it fixes
+	// nothing.
 	Partial bool
 }
 

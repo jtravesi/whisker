@@ -161,6 +161,9 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 		if e.Text != "" {
 			out.Evidence.Text = &e.Text
 		}
+		if e.SessionLost {
+			out.Evidence.SessionLost = &e.SessionLost
+		}
 	}
 	out.Adjustments.V31, out.Adjustments.V40 = toAdjustment(d.CVSS31), toAdjustment(d.CVSS40)
 	for _, id := range d.CWE {

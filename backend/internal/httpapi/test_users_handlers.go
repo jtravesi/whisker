@@ -77,6 +77,7 @@ func testUserError(err error) (testUserErrorResponse, bool) {
 		{testusers.ErrNameTaken, http.StatusConflict, "name_taken"},
 		{testusers.ErrLimit, http.StatusConflict, "test_user_limit"},
 		{testusers.ErrChanged, http.StatusConflict, "test_user_changed"},
+		{testusers.ErrInUse, http.StatusConflict, "test_user_in_use"},
 		{signin.ErrBusy, http.StatusServiceUnavailable, "busy"},
 	} {
 		if errors.Is(err, c.err) {
@@ -162,7 +163,7 @@ func testUserInput(name string, method SignInMethod, s SignInSettings, c *SignIn
 		out.Certificate = &signin.Certificate{Hosts: fromTargetHosts(v.Hosts)}
 	}
 	if v := s.Check; v != nil {
-		out.Check = &signin.Check{URL: v.Url, Text: v.Text, SignedOut: v.Shown == SignedOut}
+		out.Check = &signin.Check{URL: v.Url, Text: v.Text, SignedOut: v.Shown == SignInCheckShownSignedOut}
 	}
 	if c == nil {
 		return in, nil
@@ -257,9 +258,9 @@ func toSignInSettings(s signin.Settings) SignInSettings {
 		out.Certificate = &SignInCertificate{Hosts: toTargetHosts(v.Hosts), Subject: &v.Subject, Issuer: &v.Issuer, ExpiresAt: &v.NotAfter}
 	}
 	if v := s.Check; v != nil {
-		out.Check = &SignInCheck{Url: v.URL, Text: v.Text, Shown: SignedIn}
+		out.Check = &SignInCheck{Url: v.URL, Text: v.Text, Shown: SignInCheckShownSignedIn}
 		if v.SignedOut {
-			out.Check.Shown = SignedOut
+			out.Check.Shown = SignInCheckShownSignedOut
 		}
 	}
 	return out
@@ -293,7 +294,7 @@ func (s *Server) ListTestUsers(ctx context.Context, req ListTestUsersRequestObje
 	}
 	out := make([]TestUserSummary, 0, len(us))
 	for _, u := range us {
-		s := TestUserSummary{Id: u.ID, Name: u.Name, Method: SignInMethod(u.Method), CredentialsReadable: u.Readable}
+		s := TestUserSummary{Id: u.ID, Name: u.Name, Method: SignInMethod(u.Method), CredentialsReadable: u.Readable, InUse: u.InUse}
 		if l := u.LastTest; l != nil {
 			s.LastLoginTest = &struct {
 				At     time.Time       `json:"at"`

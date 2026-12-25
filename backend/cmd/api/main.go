@@ -145,16 +145,16 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	defer func() { _ = uploadSvc.Close() }()
-	// The tools the worker runs (cmd/worker registers the same ones).
-	scanSvc := scans.NewService(pool, scans.Config{
-		Available: []string{opengrep.Name, trivy.SCA, trivy.Secrets}, NeedDatabase: []string{trivy.SCA},
-		OnTargets: []string{zap.Name},
-	})
-	findingSvc := findings.NewService(pool)
 	box, err := newBox(cfg)
 	if err != nil {
 		return err
 	}
+	// The tools the worker runs (cmd/worker registers the same ones).
+	scanSvc := scans.NewService(pool, scans.Config{
+		Available: []string{opengrep.Name, trivy.SCA, trivy.Secrets}, NeedDatabase: []string{trivy.SCA},
+		OnTargets: []string{zap.Name}, Box: box,
+	})
+	findingSvc := findings.NewService(pool)
 	self, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("find this program: %w", err)

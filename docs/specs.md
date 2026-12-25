@@ -421,7 +421,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - Credentials are write-only (SEC-40, SEC-41): passwords, TOTP seeds, client secrets, the values of headers and cookies, those that the steps of a login page type, private keys of certificates, and recorded scripts. They are stored encrypted, and nobody can read them again: the screen only says which ones are set, by whom and when. Replacing one means typing it again.
 - Any value written in the body of a login request, besides the marks, is not a credential: Managers and admins can read it. The mark of the password is required, so that nobody writes the password there.
 - Changing the method, an address or host that receives the credentials, the steps, the body or a recorded script asks for the credentials again, so that saved ones cannot be sent somewhere new. Removing one of the hosts that receive a certificate or a token does not. Except in a login page or a recorded script, they are also asked for again when the target's start URL is no longer HTTPS.
-- A test user that a queued or running scan uses cannot be edited or deleted. Deleting it deletes its credentials at once; its scans keep its name.
+- A test user that a queued or running scan uses cannot be edited, deleted or tested: a login test could end the session of the scan, or use its one-time code. A cancelled scan uses it for a few seconds more, until it stops. Deleting it deletes its credentials at once; its scans keep its name.
 
 **Sign-in methods**
 
@@ -453,7 +453,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - Scans talk to them only to sign in. They are never crawled or attacked, and results about them are dropped.
 - They are part of the scope that is authorised: adding one ends the authorisation (SEC-03), unless it was an allowed host until then. Private addresses need an admin's approval, as for any host (SEC-02).
 - An approval to sign in is not one to test: a sign-in host that becomes an allowed one needs a new approval, and a scan launched while the host was allowed cannot use it.
-- Black box scans do not use them. One that waits for approval does not stop these scans, and revoking its approval only cancels the scans launched while it was an allowed host.
+- Black box scans do not use them. One that waits for approval does not stop these scans. Revoking its approval cancels the gray box scans, which need it, and those launched while it was an allowed host.
 - The gateway caps the requests to them: 300 in any 5 minutes, enough to sign in again during a long scan but not to crawl them. Over the cap they are blocked, and recorded like the others.
 - The screen says that some providers refuse automated browsers, and that Token or cookie is then the way in.
 
@@ -476,13 +476,15 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 
 **Launching**
 - A Manager or Analyst launches a gray box scan on one target, with one of its test users and the intensity, Passive unless they change it. To cover both users, they launch two scans.
-- It is refused, with the reason, in the same cases as a black box scan, and when the last login test of that user is not "passed".
+- It is refused, with the reason, in the same cases as a black box scan, and when the last login test of that user is not "passed", its certificate has expired, its credentials cannot be read with the current key, or they would go somewhere other than where they were typed for.
+- The scan keeps the requests that the login test needed, as they were when it was launched. A login test cannot start while a scan uses its test user, so a scan never has to wait for one.
 - **Passive** sends no attacks. It only sends `GET`, `HEAD` and `OPTIONS` requests, plus those the login test recorded, compared like the paths in F-007, and never one whose headers or address ask the server for another method.
 - **Full** needs a confirmation that says that it acts as the test user: it can change or delete whatever that account can, and even the account itself. It suggests excluding the pages that change the password or delete the account.
 - Requests used to sign in are not attacked, so that the account is not locked. Black box scans cover them.
 
 **During the scan**
 - It signs in before crawling. If that fails, the job fails with "could not sign in" and why, and keeps no findings. It never goes on without a session.
+- If the certificate expired or the key changed while the scan waited, it fails in the same way without sending any request.
 - It does not follow links to sign out. The usual ones are recognised, and a request that ends the session each time is not sent again. Others go in the excluded paths.
 - **It keeps the session alive in every phase**, crawling with the browser included:
   - When it knows when the session or its token expires, it renews it before that.
@@ -499,7 +501,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 **Findings**
 - A finding is the same vulnerability whichever user finds it, or none (F-011). Its page says who found it, in any scan: without signing in, or the names of the test users.
 - A test user has there the name it has now. Once deleted, it keeps the one of its last scan.
-- It becomes `fixed` only when nobody finds it any more: for each access that found it (no session, or one test user), the newest scan with that access that could tell no longer does. The rest of the rule is in F-007. If one of those test users was deleted, a person has to mark it.
+- It becomes `fixed` only when nobody finds it any more: for each access that found it (no session, or one test user), the newest scan with that access that could tell no longer does. The rest of the rule is in F-007. A scan that was some time without a session cannot tell, so it fixes nothing. If one of those test users was deleted, a person has to mark it.
 - "New" compares each scan with the earlier ones of the same target and access. Nothing is new in the first. So a vulnerability that only test users found is new when a scan without signing in finds it. The scans of a deleted test user make nothing new.
 - Besides the headers that F-007 masks, whisker hides what it knows of the test user in everything it stores of a scan or a login test: requests, responses, evidence, parameters and URLs, blocked ones included.
   - It hides the credentials, the codes it generated and the session's cookies and tokens, wherever they are, also when they are encoded for a URL, JSON, HTML or Base64. The user name is not hidden.

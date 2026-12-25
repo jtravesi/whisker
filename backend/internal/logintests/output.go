@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jtravesi/whisker/backend/internal/gateway"
-	"github.com/jtravesi/whisker/backend/internal/scope"
 	"github.com/jtravesi/whisker/backend/internal/signin"
 	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 )
@@ -68,22 +67,15 @@ func index(steps []Step, s engine.Step) int {
 	return slices.IndexFunc(steps, func(st Step) bool { return st.Step == s })
 }
 
-// codes are the numbers of the one-time codes that were used. One that is not
-// about now is not real, and would only stop the next logins.
-func codes(t *signin.TOTP, out []byte, now time.Time) []int64 {
-	if t == nil {
-		return nil
-	}
-	var used []int64
-	n := t.Counter(now)
-	// The codes of the whole test, and one more for its last moments.
-	oldest := n - int64(TimeLimit/time.Second)/int64(t.Period) - 1
+// codes are the numbers of the one-time codes that were used.
+func (j job) codes(out []byte, now time.Time) []int64 {
+	var said []int64
 	lines(out, func(l engine.Line) {
-		if l.Code >= oldest && l.Code <= n+1 && !slices.Contains(used, l.Code) {
-			used = append(used, l.Code)
+		if l.Code != 0 {
+			said = append(said, l.Code)
 		}
 	})
-	return used
+	return j.account.Codes(said, now.Add(-TimeLimit), now)
 }
 
 // end leaves the steps as they are once the test ends in one of them.
@@ -146,20 +138,12 @@ func result(out []byte, steps []Step, hide *signin.Hider, final gateway.State) (
 		return Outcome{}, nil, err
 	}
 	// A person may add it to the scope, so the gateway has to say it too.
-	if r.Host != nil && !blocked(final, *r.Host) {
+	if r.Host != nil && !final.HostBlocked(*r.Host) {
 		r.Host = nil
 	}
 	picture := redraw(r.Picture)
 	r.Picture = nil
 	return Outcome{Result: *r, Needed: needed(hide, final)}, picture, nil
-}
-
-// blocked says whether the gateway blocked a host for being out of the scope.
-func blocked(final gateway.State, h scope.Host) bool {
-	return slices.ContainsFunc(final.Blocked, func(b gateway.Blocked) bool {
-		l, ok := scope.Locate(b.URL)
-		return ok && b.Reason == gateway.ReasonHost && l.Host == h
-	})
 }
 
 func needed(hide *signin.Hider, final gateway.State) []gateway.Request {

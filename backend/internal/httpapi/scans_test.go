@@ -18,7 +18,9 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scans"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/targets"
+	"github.com/jtravesi/whisker/backend/internal/testusers"
 )
 
 // fakeScans implements ScanService for HTTP tests and records the last
@@ -157,6 +159,11 @@ func TestScanErrors(t *testing.T) {
 		{targets.ErrChanged, 409, "target_changed"},
 		{targets.ErrNotChecked, 409, "target_not_checked"},
 		{targets.ErrNotApproved, 409, "address_not_approved"},
+		{scans.ErrLoginTest, 409, "login_test_not_passed"},
+		{testusers.ErrNotFound, 404, "not found"},
+		{testusers.ErrOutdated, 409, "test_user_outdated"},
+		{testusers.ErrUnreadable, 409, "credentials_unreadable"},
+		{testusers.ErrExpired, 409, "certificate_expired"},
 		{errors.New("db on fire"), 500, "internal error"},
 	}
 	for _, c := range cases {
@@ -312,6 +319,12 @@ func TestLaunchScanOnTarget(t *testing.T) {
 	if got := launch(`,"intensity":"full"`); !reflect.DeepEqual(got, want) {
 		t.Errorf("not confirmed %+v", got)
 	}
+	user := uuid.New()
+	want = scans.Launch{Mode: "gray_box", TargetID: &target, TestUserID: &user, Intensity: "passive", Tools: []string{"zap"}}
+	body := `{"mode":"gray_box","target_id":"` + target.String() + `","test_user_id":"` + user.String() + `","tools":["zap"]}`
+	if rec := serve(w.h, http.MethodPost, w.scansPath(), body, w.as("analyst")...); rec.Code != http.StatusCreated || !reflect.DeepEqual(w.fs.last, want) {
+		t.Errorf("gray box: %d %+v", rec.Code, w.fs.last)
+	}
 	if rec := serve(w.h, http.MethodPost, w.scansPath(), `{"mode":"black_box","target_id":"x","tools":["zap"]}`, w.as("analyst")...); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad target: %d", rec.Code)
 	}
@@ -347,6 +360,45 @@ func TestScanOfTargetShape(t *testing.T) {
 	}
 	if j := s.Jobs[0]; !*j.Partial || *j.Findings != 3 || *j.Phase != ScanJobPhaseActive || *j.Urls != 40 || j.Requests.Sent != 900 || j.Requests.Blocked != 12 || *j.StartError != 403 {
 		t.Errorf("job = %+v", j)
+	}
+}
+
+func TestGrayBoxScanShape(t *testing.T) {
+	w := newProjectWorld(t)
+	at := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	user := scans.TestUser{ID: uuid.New(), Name: "Customer", Method: "login_page"}
+	w.fs.scan = &scans.Scan{
+		ID: uuid.New(), ProjectID: w.project, Number: 2, Mode: "gray_box", Status: scans.StatusFailed, Intensity: "passive", Tools: []string{"zap"},
+		Target: &scans.TargetCopy{ID: uuid.New(), Name: "shop"}, TestUser: &user,
+		Jobs: []scans.Job{
+			{Tool: "zap", Phase: new("signing_in"), Session: &engine.Session{
+				State: engine.SessionSigningIn, Attempt: 2, Checked: at, Ends: at.Add(time.Hour), Renewals: 3, LostSeconds: 40, Reason: engine.ReasonCredentials,
+			}},
+			{Tool: "zap", Session: &engine.Session{State: engine.SessionSignedIn}, FailReason: new(scans.JobFailSignIn), SignIn: &engine.Result{
+				Status: engine.Failed, Step: engine.StepCheck, Index: new(1), Reason: engine.ReasonHost, Detail: "no", URL: "https://a.example/", Gateway: "unreachable", Host: &scope.Host{Name: "sso.example.com", Port: 443},
+			}},
+			{Tool: "zap", SignIn: &engine.Result{Status: engine.Failed, Reason: scans.ReasonExpired}},
+		},
+	}
+	rec := serve(w.h, http.MethodGet, w.scansPath()+"/"+uuid.NewString(), "", w.as("viewer")...)
+	var got struct {
+		TestUser map[string]any               `json:"test_user"`
+		Jobs     []map[string]json.RawMessage `json:"jobs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil || len(got.Jobs) != 3 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if u := got.TestUser; u["id"] != user.ID.String() || u["name"] != "Customer" || u["method"] != "login_page" {
+		t.Errorf("test user = %v", u)
+	}
+	for i, want := range []struct{ session, problem string }{
+		{`{"attempt":2,"checked_at":"2026-12-24T08:00:00Z","ends_at":"2026-12-24T09:00:00Z","lost_seconds":40,"reason":"credentials_refused","renewals":3,"state":"signing_in"}`, ""},
+		{`{"renewals":0,"state":"signed_in"}`, `{"connection_problem":"unreachable","detail":"no","host":{"host":"sso.example.com","port":443},"position":1,"reason":"host_out_of_scope","step":"check_session","url":"https://a.example/"}`},
+		{"", `{"reason":"certificate_expired"}`},
+	} {
+		if s, p := string(got.Jobs[i]["session"]), string(got.Jobs[i]["sign_in_problem"]); s != want.session || p != want.problem {
+			t.Errorf("job %d: %s %s", i, s, p)
+		}
 	}
 }
 

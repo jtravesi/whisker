@@ -218,3 +218,12 @@ type State struct {
 	// send. Only in the answer to closing a scan.
 	Needed []Request `json:"needed,omitempty"`
 }
+
+// HostBlocked says whether a host was blocked for being out of the scope. It
+// needs State.Blocked.
+func (s State) HostBlocked(h scope.Host) bool {
+	return slices.ContainsFunc(s.Blocked, func(b Blocked) bool {
+		l, ok := scope.Locate(b.URL)
+		return ok && b.Reason == ReasonHost && l.Host == h
+	})
+}

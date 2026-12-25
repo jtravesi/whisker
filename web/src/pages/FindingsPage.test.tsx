@@ -458,14 +458,18 @@ describe("FindingsPage", () => {
     expect(await screen.findByText("Trivy found nothing.")).toBeTruthy();
   });
 
-  it("says that the results of a scan of a target are partial", async () => {
-    const zap = job({ tool: "zap", status: "failed", fail_reason: "timeout", partial: true });
-    setup(project(), [targetScan({ status: "failed", fail_reason: "tool_failed", jobs: [zap] })]);
-    expect(
-      await screen.findByText(/ZAP reached the time limit. The findings until then are kept/),
-    ).toBeTruthy();
-    expect(screen.queryByText(/tools that/)).toBeNull();
-  });
+  it.each([
+    ["timeout", /ZAP reached the time limit. The findings until then are kept/],
+    ["session_lost", /ZAP lost its session. The findings until then are kept/],
+  ] as const)(
+    "says that the results of a scan of a target are partial: %s",
+    async (reason, text) => {
+      const zap = job({ tool: "zap", status: "failed", fail_reason: reason, partial: true });
+      setup(project(), [targetScan({ status: "failed", fail_reason: "tool_failed", jobs: [zap] })]);
+      expect(await screen.findByText(text)).toBeTruthy();
+      expect(screen.queryByText(/tools that/)).toBeNull();
+    },
+  );
 
   it("explains a failed scan's partial findings", async () => {
     const failed = scan({

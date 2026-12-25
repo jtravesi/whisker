@@ -18,7 +18,8 @@ UPDATE scans SET status = 'cancelled', cancelled_by = $1, finished_at = $2::time
 WHERE id IN (
     SELECT s.id FROM scans s
     WHERE s.target_id = $3::uuid AND s.status IN ('queued', 'running')
-      AND ($4::text IS NULL OR s.target->'scope'->'hosts' @>
+      AND ($4::text IS NULL OR
+           (s.target->'scope'->'hosts') || COALESCE(s.target->'scope'->'sign_in_hosts', '[]') @>
            jsonb_build_array(jsonb_build_object('host', $4::text, 'port', $5::int)))
     ORDER BY s.number
     FOR UPDATE)
@@ -39,8 +40,8 @@ type CancelTargetScansRow struct {
 }
 
 // Cancels those scans, in the order that locks them like the rest. With
-// only_host, those that attack it: a scan keeps the scope it started with, so
-// a host that is now only for signing in may still be in it.
+// only_host, those that attack it or use it to sign in: a scan keeps the scope
+// it started with, so a host that is now only for signing in may still be in it.
 func (q *Queries) CancelTargetScans(ctx context.Context, arg CancelTargetScansParams) ([]CancelTargetScansRow, error) {
 	rows, err := q.db.Query(ctx, cancelTargetScans,
 		arg.CancelledBy,

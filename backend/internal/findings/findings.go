@@ -145,6 +145,8 @@ type Evidence struct {
 	// URLs affected, of URLTotal.
 	URLs     []string
 	URLTotal int32
+	// SessionLost: the request was sent while the scan had lost its session.
+	SessionLost bool
 }
 
 // Message is a request or a response, with its secrets masked.
@@ -615,7 +617,7 @@ func evidence(ctx context.Context, q *sqlc.Queries, finding uuid.UUID) (*Evidenc
 		Text:     e.Evidence,
 		Request:  Message{Text: e.Request, Cut: e.RequestCut, BinaryType: e.RequestBinaryType, BinarySize: e.RequestBinarySize},
 		Response: Message{Text: e.Response, Cut: e.ResponseCut, BinaryType: e.ResponseBinaryType, BinarySize: e.ResponseBinarySize},
-		URLs:     e.Urls, URLTotal: e.UrlsTotal,
+		URLs:     e.Urls, URLTotal: e.UrlsTotal, SessionLost: e.SessionLost,
 	}, nil
 }
 

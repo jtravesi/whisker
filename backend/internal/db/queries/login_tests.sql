@@ -42,7 +42,7 @@ FOR UPDATE OF l SKIP LOCKED;
 
 -- The next one, if none is running.
 -- name: FindLoginTest :one
-SELECT sqlc.embed(l), t.name AS test_user_name, t.method, t.last_code, g.id AS target_id, g.name AS target_name, p.id AS project_id, p.name AS project_name
+SELECT sqlc.embed(l), t.name AS test_user_name, t.method, g.id AS target_id, g.name AS target_name, p.id AS project_id, p.name AS project_name
 FROM login_tests l
 JOIN target_test_users t ON t.id = l.test_user_id
 JOIN targets g ON g.id = t.target_id
@@ -71,8 +71,13 @@ WHERE id = @id AND status = 'running';
 -- name: PutLoginTestPicture :exec
 INSERT INTO login_test_pictures (test_user_id, png) VALUES (@test_user_id, @png);
 
+-- How the last login test of a test user ended, if it did.
+-- name: GetLoginTestResult :one
+SELECT result FROM login_tests WHERE test_user_id = @test_user_id AND result IS NOT NULL;
+
+-- It never goes back: a code of before would be used again.
 -- name: SetLastCode :exec
-UPDATE target_test_users SET last_code = @last_code WHERE id = @id;
+UPDATE target_test_users SET last_code = GREATEST(last_code, @last_code) WHERE id = @id;
 
 -- The approved private addresses of a target for signing in. One that was
 -- approved only to sign in is not for a host that is tested.

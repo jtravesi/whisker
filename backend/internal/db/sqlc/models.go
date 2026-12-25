@@ -104,6 +104,7 @@ type FindingEvidence struct {
 	ResponseBinarySize int64
 	Urls               []string
 	UrlsTotal          int32
+	SessionLost        bool
 }
 
 type LoginTest struct {
@@ -198,6 +199,8 @@ type ScanJob struct {
 	RequestsBlocked   *int64
 	Partial           bool
 	StartError        *int32
+	Session           []byte
+	SignIn            []byte
 }
 
 type Session struct {

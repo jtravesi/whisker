@@ -58,19 +58,17 @@ func loginTestError(err error) (loginTestErrorResponse, bool) {
 		status int
 		code   string
 	}{
-		{testusers.ErrNotFound, http.StatusNotFound, "not found"},
+		{testusers.ErrInUse, http.StatusConflict, "test_user_in_use"},
 		{logintests.ErrNotTested, http.StatusNotFound, "not found"},
 		{logintests.ErrActive, http.StatusConflict, "login_test_active"},
 		{logintests.ErrFinished, http.StatusConflict, "login_test_finished"},
-		{logintests.ErrOutdated, http.StatusConflict, "test_user_outdated"},
-		{logintests.ErrUnreadable, http.StatusConflict, "credentials_unreadable"},
-		{logintests.ErrExpired, http.StatusConflict, "certificate_expired"},
 	} {
 		if errors.Is(err, c.err) {
 			return loginTestErrorResponse{c.status, c.code}, true
 		}
 	}
-	// Those of its target, as when a scan is launched, and of its project.
+	// Those of its target and its test user, as when a scan is launched, and of
+	// its project.
 	if r, ok := scanError(err); ok {
 		return loginTestErrorResponse(r), true
 	}
@@ -90,7 +88,7 @@ func toLoginTest(t logintests.Test) LoginTestResponseJSONResponse {
 		out.Ahead = &t.Ahead
 	}
 	for _, s := range t.Steps {
-		st := LoginTestStep{Step: LoginTestStepStep(s.Step), State: LoginTestStepState(s.State)}
+		st := LoginTestStep{Step: LoginStep(s.Step), State: LoginTestStepState(s.State)}
 		if s.State == engine.Done {
 			st.Milliseconds = &s.Millis
 		}

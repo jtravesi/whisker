@@ -23,9 +23,13 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/audit"
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
+	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scope"
+	"github.com/jtravesi/whisker/backend/internal/secrets"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/targets"
+	"github.com/jtravesi/whisker/backend/internal/testusers"
 )
 
 // Status of a scan.
@@ -42,7 +46,7 @@ const (
 
 // Scan modes. ModeSAST analyses the code of an upload, ModeBlackBox a target
 // without credentials, and ModeGrayBox a target as one of its test users
-// (F-008), which cannot be launched yet.
+// (F-008).
 const (
 	ModeSAST     = "sast"
 	ModeBlackBox = "black_box"
@@ -79,6 +83,13 @@ const (
 	JobFailSession = "session_lost"
 )
 
+// Reasons why a gray box scan could not sign in that are not the engine's:
+// something that happened since it was launched.
+const (
+	ReasonExpired    engine.Reason = "certificate_expired"
+	ReasonUnreadable engine.Reason = "credentials_unreadable"
+)
+
 var (
 	// ErrNotFound: no such scan in this project.
 	ErrNotFound = errors.New("scan not found")
@@ -95,6 +106,9 @@ var (
 	// ErrNotConfirmed: a full scan can change data in the target, and the
 	// person did not accept it.
 	ErrNotConfirmed = errors.New("a full scan needs a confirmation")
+	// ErrLoginTest: the last login test of the test user did not pass, or there
+	// is none.
+	ErrLoginTest = errors.New("the login test of the test user has not passed")
 	// ErrScanFinished: the scan already ended; it cannot be cancelled.
 	ErrScanFinished = errors.New("scan already finished")
 )
@@ -112,10 +126,11 @@ type Scan struct {
 	Mode        string
 	Status      Status
 	FailReason  *string
-	// Target and Intensity are set for ModeBlackBox, and the upload for
-	// ModeSAST.
+	// Target and Intensity are set for scans of a target, and the upload for
+	// ModeSAST. TestUser is only for ModeGrayBox.
 	Target         *TargetCopy
 	Intensity      string
+	TestUser       *TestUser
 	UploadID       uuid.UUID
 	UploadFileName string
 	// CodeDeletedAt is set once the upload's code was deleted (F-003: "a
@@ -132,6 +147,12 @@ type Scan struct {
 	Jobs                []Job
 }
 
+// TestUser is who a scan signs in as, as it was at launch.
+type TestUser struct {
+	ID           uuid.UUID
+	Name, Method string
+}
+
 // TargetCopy is the target of a scan as it was at launch: later changes to it
 // do not affect the scan.
 type TargetCopy struct {
@@ -142,6 +163,9 @@ type TargetCopy struct {
 	MaxRequestsPerSec  int           `json:"max_requests_per_second"`
 	AcceptInvalidCerts bool          `json:"accept_invalid_certificates"`
 	Authorisation      Authorisation `json:"authorisation"`
+	// SignInRequests are those that the login test recorded, for a passive
+	// gray box scan: a change to the target deletes the test.
+	SignInRequests []gateway.Request `json:"sign_in_requests,omitempty"`
 }
 
 // Authorisation is the one that a scan used (SEC-03). It is also a copy: the
@@ -167,7 +191,8 @@ type Job struct {
 	// Manifests and DatabaseUpdatedAt are set by done dependency scans.
 	Manifests         *int32
 	DatabaseUpdatedAt *time.Time
-	// Partial: it ran out of time, and Findings are what it had until then.
+	// Partial: it ran out of time or lost its session, and Findings are what it
+	// had until then.
 	Partial bool
 	// Of scans of a target: the phase is the last one, and the figures are
 	// those so far.
@@ -176,6 +201,10 @@ type Job struct {
 	Requests *Requests
 	// StartError is the status code of the start URL, if it only gave errors.
 	StartError *int32
+	// Session is how the one of a gray box scan goes, or how it ended, and
+	// SignIn why it could not sign in.
+	Session    *engine.Session
+	SignIn     *engine.Result
 	StartedAt  *time.Time
 	FinishedAt *time.Time
 }
@@ -183,9 +212,11 @@ type Job struct {
 // Launch is a request to launch a scan.
 type Launch struct {
 	Mode string
-	// UploadID is for ModeSAST. The rest, but Tools, is for ModeBlackBox.
-	UploadID *uuid.UUID
-	TargetID *uuid.UUID
+	// UploadID is for ModeSAST. The rest, but Tools, is for scans of targets,
+	// and TestUserID only for ModeGrayBox.
+	UploadID   *uuid.UUID
+	TargetID   *uuid.UUID
+	TestUserID *uuid.UUID
 	// TargetVersion is the one the person saw; nil accepts any.
 	TargetVersion *int32
 	Intensity     string
@@ -202,6 +233,9 @@ type Config struct {
 	// NeedDatabase lists the tools that need the vulnerability database:
 	// refused until there is one (F-005).
 	NeedDatabase []string
+	// Box only checks that the credentials of a test user can be read. Without
+	// it there are no gray box scans.
+	Box *secrets.Box
 }
 
 // ToolInfo is a tool the server knows, and whether a scan can use it now.
@@ -238,10 +272,13 @@ func (s *Service) validate(l Launch) error {
 	available := s.cfg.Available
 	switch l.Mode {
 	case ModeSAST:
-		if l.UploadID == nil || l.TargetID != nil || l.TargetVersion != nil || l.Intensity != "" || l.AcceptChanges {
+		if l.UploadID == nil || l.TargetID != nil || l.TestUserID != nil || l.TargetVersion != nil || l.Intensity != "" || l.AcceptChanges {
 			return ErrInvalid
 		}
-	case ModeBlackBox:
+	case ModeBlackBox, ModeGrayBox:
+		if (l.TestUserID != nil) != (l.Mode == ModeGrayBox) || l.Mode == ModeGrayBox && s.cfg.Box == nil {
+			return ErrInvalid
+		}
 		if l.TargetID == nil || l.UploadID != nil || (l.Intensity != IntensityPassive && l.Intensity != IntensityFull) {
 			return ErrInvalid
 		}
@@ -291,8 +328,10 @@ func (s *Service) tools(ctx context.Context, q *sqlc.Queries) ([]ToolInfo, error
 		}
 		out = append(out, t)
 	}
-	for _, name := range s.cfg.OnTargets {
-		out = append(out, ToolInfo{Name: name, Mode: ModeBlackBox})
+	for _, mode := range []string{ModeBlackBox, ModeGrayBox} {
+		for _, name := range s.cfg.OnTargets {
+			out = append(out, ToolInfo{Name: name, Mode: mode})
+		}
 	}
 	return out, nil
 }
@@ -318,7 +357,8 @@ func (s *Service) checkReady(ctx context.Context, q *sqlc.Queries, wanted []stri
 // An upload is marked as used in the same transaction: one upload, one scan
 // (F-003). One still being extracted is accepted; its jobs wait for it. A
 // target must be authorised and its private addresses approved, and the scan
-// keeps a copy of it (F-007).
+// keeps a copy of it (F-007). A gray box scan also needs a test user that can
+// sign in and whose login test passed (F-008).
 func (s *Service) Launch(ctx context.Context, p auth.Principal, projectID uuid.UUID, l Launch, meta auth.RequestMeta) (Scan, error) {
 	var id uuid.UUID
 	err := s.inTx(ctx, func(q *sqlc.Queries) error {
@@ -338,10 +378,10 @@ func (s *Service) Launch(ctx context.Context, p auth.Principal, projectID uuid.U
 		now := s.now()
 		params := sqlc.CreateScanParams{ID: uuid.New(), ProjectID: projectID, Mode: l.Mode, Tools: l.Tools, LaunchedBy: p.UserID, Now: now}
 		var details map[string]any
-		if l.Mode == ModeBlackBox {
-			details, err = useTarget(ctx, q, &params, l)
-		} else {
+		if l.Mode == ModeSAST {
 			details, err = useUpload(ctx, q, &params, l)
+		} else {
+			details, err = s.useTarget(ctx, q, &params, l)
 		}
 		if err != nil {
 			return err
@@ -383,7 +423,7 @@ func useUpload(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams
 }
 
 // useTarget is useUpload for a target, which it copies.
-func useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams, l Launch) (map[string]any, error) {
+func (s *Service) useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams, l Launch) (map[string]any, error) {
 	t, err := targets.Load(ctx, q, scan.ProjectID, *l.TargetID)
 	if err != nil {
 		return nil, err
@@ -394,18 +434,53 @@ func useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams
 	if err := t.Scannable(); err != nil {
 		return nil, err
 	}
-	auth, sc := t.Authorisation, t.Scope
-	sc.SignIn = nil // a black box scan does not sign in
-	scan.Target, err = json.Marshal(TargetCopy{
-		Name: t.Name, StartURL: t.StartURL, Scope: sc, MaxRequestsPerSec: t.MaxRequestsPerSec, AcceptInvalidCerts: t.AcceptInvalidCerts,
+	auth := t.Authorisation
+	target := TargetCopy{
+		Name: t.Name, StartURL: t.StartURL, Scope: t.Scope, MaxRequestsPerSec: t.MaxRequestsPerSec, AcceptInvalidCerts: t.AcceptInvalidCerts,
 		Authorisation: Authorisation{
 			ID: auth.ID, Reference: auth.Reference, RecordedBy: User(auth.RecordedBy), RecordedAt: auth.RecordedAt,
 		},
-	})
-	scan.TargetID, scan.Intensity = &t.ID, &l.Intensity
-	return map[string]any{
+	}
+	details := map[string]any{
 		"target_id": t.ID.String(), "target_name": t.Name, "intensity": l.Intensity, "authorisation_id": auth.ID.String(),
-	}, err
+	}
+	if l.Mode == ModeGrayBox {
+		u, err := s.useTestUser(ctx, q, t, *l.TestUserID, scan.Now)
+		if err != nil {
+			return nil, err
+		}
+		if l.Intensity == IntensityPassive {
+			if target.SignInRequests, err = testusers.SignInRequests(ctx, q, u.ID); err != nil {
+				return nil, err
+			}
+		}
+		scan.TestUserID, scan.TestUserName, scan.TestUserMethod = &u.ID, &u.Name, new(string(u.Method))
+		details["test_user_id"], details["test_user_name"], details["method"] = u.ID.String(), u.Name, string(u.Method)
+	} else {
+		target.Scope.SignIn = nil // it does not sign in
+	}
+	scan.Target, err = json.Marshal(target)
+	scan.TargetID, scan.Intensity = &t.ID, &l.Intensity
+	return details, err
+}
+
+// useTestUser returns a test user that a scan can sign in as now. While the
+// scan waits or runs, nobody can change it or test it.
+func (s *Service) useTestUser(ctx context.Context, q *sqlc.Queries, t targets.Target, id uuid.UUID, now time.Time) (testusers.TestUser, error) {
+	u, err := testusers.Load(ctx, q, s.cfg.Box, t.ID, id, now)
+	if err != nil {
+		return testusers.TestUser{}, err
+	}
+	if err := t.SignInReady(); err != nil {
+		return testusers.TestUser{}, err
+	}
+	if err := u.Ready(t.StartURL, t.Scope, now); err != nil {
+		return testusers.TestUser{}, err
+	}
+	if u.LastTest == nil || u.LastTest.Status != string(engine.Passed) {
+		return testusers.TestUser{}, ErrLoginTest
+	}
+	return u, nil
 }
 
 // uploadUnusable says why an upload cannot be scanned.
@@ -618,6 +693,9 @@ func fromRow(r sqlc.Scan, launchedBy string, cancelledBy, fileName *string) (Sca
 		}
 		s.Target, s.Intensity = &t, *r.Intensity
 	}
+	if r.TestUserID != nil && r.TestUserName != nil && r.TestUserMethod != nil {
+		s.TestUser = &TestUser{ID: *r.TestUserID, Name: *r.TestUserName, Method: *r.TestUserMethod}
+	}
 	return s, nil
 }
 
@@ -644,6 +722,16 @@ func attachJobs(ctx context.Context, q *sqlc.Queries, scans []Scan, ids []uuid.U
 			StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 			Manifests: j.Manifests, DatabaseUpdatedAt: j.DatabaseUpdatedAt,
 			Partial: j.Partial, Phase: j.Phase, URLs: j.Urls, StartError: j.StartError,
+		}
+		if j.Session != nil {
+			if err := json.Unmarshal(j.Session, &job.Session); err != nil {
+				return fmt.Errorf("session of a scan: %w", err)
+			}
+		}
+		if j.SignIn != nil {
+			if err := json.Unmarshal(j.SignIn, &job.SignIn); err != nil {
+				return fmt.Errorf("sign-in problem of a scan: %w", err)
+			}
 		}
 		if j.RequestsSent != nil && j.RequestsBlocked != nil {
 			job.Requests = &Requests{Sent: *j.RequestsSent, Blocked: *j.RequestsBlocked}

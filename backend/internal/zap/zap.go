@@ -105,6 +105,11 @@ func (t *tool) Spec(job scans.ToolJob) (jobs.Spec, error) {
 	b, err := json.Marshal(cfg)
 	if err == nil && inRequest(b) > maxSettings {
 		cfg.Allowed, cfg.Excluded = nil, nil
+		if cfg.SignIn != nil {
+			s := *cfg.SignIn
+			s.Scope.Allowed, s.Scope.Excluded = nil, nil
+			cfg.SignIn = &s
+		}
 		b, err = json.Marshal(cfg)
 	}
 	if err != nil {
@@ -318,6 +323,9 @@ func message(m report.Message, hide func(string) string) (scans.HTTPMessage, []s
 	}
 	return out, secrets
 }
+
+// Codes implements scans.SignsIn.
+func (t *tool) Codes(output []byte) []int64 { return report.Codes(output) }
 
 // Progress implements scans.Watched.
 func (t *tool) Progress(output []byte) (scans.Progress, bool) {

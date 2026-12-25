@@ -12,7 +12,9 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/projects"
 	"github.com/jtravesi/whisker/backend/internal/scans"
+	"github.com/jtravesi/whisker/backend/internal/signin/engine"
 	"github.com/jtravesi/whisker/backend/internal/targets"
+	"github.com/jtravesi/whisker/backend/internal/testusers"
 )
 
 // ScanService is the part of *scans.Service the handlers use. Every method
@@ -71,6 +73,11 @@ func scanError(err error) (scanErrorResponse, bool) {
 		{targets.ErrChanged, http.StatusConflict, "target_changed"},
 		{targets.ErrNotChecked, http.StatusConflict, "target_not_checked"},
 		{targets.ErrNotApproved, http.StatusConflict, "address_not_approved"},
+		{scans.ErrLoginTest, http.StatusConflict, "login_test_not_passed"},
+		{testusers.ErrNotFound, http.StatusNotFound, "not found"},
+		{testusers.ErrOutdated, http.StatusConflict, "test_user_outdated"},
+		{testusers.ErrUnreadable, http.StatusConflict, "credentials_unreadable"},
+		{testusers.ErrExpired, http.StatusConflict, "certificate_expired"},
 		{scans.ErrScanFinished, http.StatusConflict, "scan_finished"},
 	}
 	for _, c := range cases {
@@ -111,6 +118,9 @@ func toScan(s scans.Scan) Scan {
 	} else {
 		out.Upload = &scanUpload{Id: s.UploadID, FileName: s.UploadFileName, FilesDeletedAt: s.CodeDeletedAt}
 	}
+	if u := s.TestUser; u != nil {
+		out.TestUser = &ScanTestUser{Id: u.ID, Name: u.Name, Method: SignInMethod(u.Method)}
+	}
 	if s.FailReason != nil {
 		out.FailReason = new(ScanFailReason(*s.FailReason))
 	}
@@ -137,6 +147,7 @@ func toScan(s scans.Scan) Scan {
 		if j.StartError != nil {
 			job.StartError = new(int(*j.StartError))
 		}
+		job.Session, job.SignInProblem = toScanSession(j.Session), toSignInProblem(j.SignIn)
 		if j.Partial {
 			job.Partial = &j.Partial
 		}
@@ -156,6 +167,47 @@ func toScan(s scans.Scan) Scan {
 		out.Jobs = append(out.Jobs, job)
 	}
 	return out
+}
+
+func optTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func toScanSession(s *engine.Session) *ScanSession {
+	if s == nil {
+		return nil
+	}
+	out := ScanSession{State: ScanSessionState(s.State), Renewals: s.Renewals, CheckedAt: optTime(s.Checked), EndsAt: optTime(s.Ends)}
+	if s.Attempt > 0 {
+		out.Attempt = &s.Attempt
+	}
+	if s.LostSeconds > 0 {
+		out.LostSeconds = &s.LostSeconds
+	}
+	if s.Reason != "" {
+		out.Reason = new(LoginTestReason(s.Reason))
+	}
+	return &out
+}
+
+func toSignInProblem(r *engine.Result) *ScanSignInProblem {
+	if r == nil {
+		return nil
+	}
+	out := ScanSignInProblem{Reason: LoginTestReason(r.Reason), Position: r.Index, Detail: optional(r.Detail), Url: optional(r.URL)}
+	if r.Step != "" {
+		out.Step = new(LoginStep(r.Step))
+	}
+	if r.Gateway != "" {
+		out.ConnectionProblem = new(LoginTestConnectionProblem(r.Gateway))
+	}
+	if r.Host != nil {
+		out.Host = &TargetHost{Host: r.Host.Name, Port: r.Host.Port}
+	}
+	return &out
 }
 
 // ListScanTools returns the tools a scan can run on this server.
@@ -185,13 +237,13 @@ func (s *Server) LaunchScan(ctx context.Context, req LaunchScanRequestObject) (L
 		return scanErrorResponse{status: http.StatusBadRequest, code: "invalid request"}, nil
 	}
 	l := scans.Launch{
-		Mode: string(req.Body.Mode), UploadID: req.Body.UploadId, TargetID: req.Body.TargetId, TargetVersion: req.Body.TargetVersion, Tools: make([]string, 0, len(req.Body.Tools)),
+		Mode: string(req.Body.Mode), UploadID: req.Body.UploadId, TargetID: req.Body.TargetId, TestUserID: req.Body.TestUserId, TargetVersion: req.Body.TargetVersion, Tools: make([]string, 0, len(req.Body.Tools)),
 		AcceptChanges: req.Body.AcceptDataChanges != nil && *req.Body.AcceptDataChanges,
 	}
 	switch {
 	case req.Body.Intensity != nil:
 		l.Intensity = string(*req.Body.Intensity)
-	case l.Mode == scans.ModeBlackBox:
+	case l.Mode != scans.ModeSAST:
 		l.Intensity = scans.IntensityPassive
 	}
 	for _, t := range req.Body.Tools {
@@ -257,7 +309,7 @@ func toProjectScan(sc scans.Scan) ProjectScan {
 	s := toScan(sc)
 	out := ProjectScan{
 		Id: s.Id, ProjectId: s.ProjectId, Number: s.Number, Mode: s.Mode, Status: s.Status, FailReason: s.FailReason,
-		Upload: s.Upload, Target: s.Target, Intensity: s.Intensity, Tools: s.Tools, LaunchedBy: s.LaunchedBy, CancelledBy: s.CancelledBy,
+		Upload: s.Upload, Target: s.Target, Intensity: s.Intensity, TestUser: s.TestUser, Tools: s.Tools, LaunchedBy: s.LaunchedBy, CancelledBy: s.CancelledBy,
 		CreatedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt, Jobs: s.Jobs,
 	}
 	out.Project.Id, out.Project.Name = sc.ProjectID, sc.ProjectName
