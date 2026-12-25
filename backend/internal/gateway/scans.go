@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/time/rate"
 )
 
 const (
@@ -54,6 +55,8 @@ type Scans struct {
 
 	mu   sync.Mutex
 	open map[uuid.UUID]*session
+	// paces has the limiter of each target with something open.
+	paces map[uuid.UUID]*rate.Limiter
 }
 
 type session struct {
@@ -80,7 +83,41 @@ func NewScans(dir string, network Network, logger *slog.Logger) (*Scans, error) 
 			return nil, err
 		}
 	}
-	return &Scans{dir: dir, root: root, network: network, logger: logger, now: time.Now, open: map[uuid.UUID]*session{}}, nil
+	return &Scans{dir: dir, root: root, network: network, logger: logger, now: time.Now, open: map[uuid.UUID]*session{}, paces: map[uuid.UUID]*rate.Limiter{}}, nil
+}
+
+// pace returns the limiter of a scan: that of its target, if something else
+// is open for it, such as a login test during a scan.
+func (s *Scans) pace(scan Scan) *rate.Limiter {
+	if l, ok := s.paces[scan.Target]; ok {
+		return l
+	}
+	// No bursts: a target asked for one request per second gets that.
+	l := rate.NewLimiter(rate.Limit(scan.RequestsPerSecond), 1)
+	if scan.Target != uuid.Nil {
+		s.paces[scan.Target] = l
+	}
+	return l
+}
+
+// setPace gives a target the lowest limit of what is open for it: they can
+// differ if it was edited in the middle.
+func (s *Scans) setPace(target uuid.UUID) {
+	l, ok := s.paces[target]
+	if !ok {
+		return
+	}
+	lowest := 0
+	for _, o := range s.open {
+		if o.proxy != nil && o.proxy.scan.Target == target && (lowest == 0 || o.proxy.scan.RequestsPerSecond < lowest) {
+			lowest = o.proxy.scan.RequestsPerSecond
+		}
+	}
+	if lowest == 0 {
+		delete(s.paces, target)
+		return
+	}
+	l.SetLimit(rate.Limit(lowest))
 }
 
 // Open starts the proxy of a scan in its own folder, and returns the
@@ -120,8 +157,9 @@ func (s *Scans) Open(ctx context.Context, id uuid.UUID, scan Scan) ([]byte, erro
 	}
 	secret := scan.Handover
 	scan.Handover = nil
-	p, err := newProxy(scan, s.network, l, s.logger.With("scan", id))
+	p, err := newProxy(scan, s.pace(scan), s.network, l, s.logger.With("scan", id))
 	if err != nil {
+		s.setPace(scan.Target)
 		if handover != nil {
 			err = errors.Join(err, handover.Close())
 		}
@@ -132,6 +170,7 @@ func (s *Scans) Open(ctx context.Context, id uuid.UUID, scan Scan) ([]byte, erro
 		go handOver(handover, secret)
 	}
 	s.open[id] = &session{proxy: p, seen: s.now()}
+	s.setPace(scan.Target)
 	s.logger.Info("scan opened", "scan", id, "mode", string(scan.Mode), "hosts", len(scan.Scope.Hosts), "sign_in_hosts", len(scan.Scope.SignIn))
 	return p.authority.pem, nil
 }
@@ -169,8 +208,9 @@ func (s *Scans) end(id uuid.UUID, o *session) {
 	if err := s.root.RemoveAll(id.String()); err != nil {
 		s.logger.Error("remove the socket of a scan", "scan", id, "error", err)
 	}
-	final := o.proxy.record.state(o.proxy.scan.hosts(), true)
+	final, target := o.proxy.record.state(o.proxy.scan.hosts(), true), o.proxy.scan.Target
 	o.proxy, o.final, o.seen = nil, &final, s.now()
+	s.setPace(target)
 	s.logger.Info("scan closed", "scan", id, "sent", final.Sent, "blocked", final.BlockedTotal)
 }
 

@@ -61,7 +61,18 @@ type TestUser struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 
+	// LastTest is nil when it is not tested.
+	LastTest *LastTest
+
 	kinds map[signin.Kind]bool
+}
+
+// LastTest is how the last login test goes, or ended.
+type LastTest struct {
+	Status string
+	By     string
+	// At is when it ended, or when somebody asked for it.
+	At time.Time
 }
 
 // Credential says that one is set.
@@ -178,6 +189,29 @@ func (s *Service) get(ctx context.Context, q *sqlc.Queries, targetID, id uuid.UU
 	return us[0], nil
 }
 
+// Load returns a test user of a target that the caller may see.
+func Load(ctx context.Context, q *sqlc.Queries, box *secrets.Box, targetID, id uuid.UUID) (TestUser, error) {
+	return (&Service{box: box}).get(ctx, q, targetID, id)
+}
+
+// Reveal returns the credentials of a test user, for what signs in.
+func Reveal(ctx context.Context, q *sqlc.Queries, box *secrets.Box, id uuid.UUID) (map[signin.Kind]signin.Secret, error) {
+	rows, err := q.ListTestUserCredentials(ctx, []uuid.UUID{id})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[signin.Kind]signin.Secret, len(rows))
+	for _, r := range rows {
+		k := signin.Kind(r.TargetTestUserCredential.Kind)
+		v, err := box.Open(r.TargetTestUserCredential.Value, boundTo(id, k))
+		if err != nil {
+			return nil, err
+		}
+		out[k] = signin.Secret(v)
+	}
+	return out, nil
+}
+
 func (s *Service) load(ctx context.Context, q *sqlc.Queries, targetID uuid.UUID, id *uuid.UUID) ([]TestUser, error) {
 	rows, err := q.ListTestUsers(ctx, sqlc.ListTestUsersParams{TargetID: targetID, ID: id})
 	if err != nil {
@@ -193,6 +227,12 @@ func (s *Service) load(ctx context.Context, q *sqlc.Queries, targetID uuid.UUID,
 		}
 		if err := json.Unmarshal(t.Settings, &out[i].Settings); err != nil {
 			return nil, fmt.Errorf("settings of a test user: %w", err)
+		}
+		if r.LoginTestStatus != nil && r.LoginTestBy != nil && r.LoginTestAskedAt != nil {
+			out[i].LastTest = &LastTest{Status: *r.LoginTestStatus, By: *r.LoginTestBy, At: *r.LoginTestAskedAt}
+			if r.LoginTestEndedAt != nil {
+				out[i].LastTest.At = *r.LoginTestEndedAt
+			}
 		}
 		ids[i] = t.ID
 	}
@@ -248,7 +288,8 @@ func (s *Service) open(ctx context.Context, p auth.Principal, projectID, targetI
 	return &c, nil
 }
 
-func signInTarget(t targets.Target) (signin.Target, error) {
+// SignInTarget is what signing in has to know about a target.
+func SignInTarget(t targets.Target) (signin.Target, error) {
 	start, err := scope.ParseURL(t.StartURL)
 	if err != nil {
 		return signin.Target{}, fmt.Errorf("start URL of the target: %w", err)
@@ -275,7 +316,7 @@ func (s *Service) Add(ctx context.Context, p auth.Principal, projectID, targetID
 	}
 	var out TestUser
 	err = s.change(ctx, p, projectID, targetID, func(q *sqlc.Queries, a projects.Access, t targets.Target) error {
-		st, err := signInTarget(t)
+		st, err := SignInTarget(t)
 		if err != nil {
 			return err
 		}
@@ -340,7 +381,7 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, targe
 	}
 	var out TestUser
 	err = s.change(ctx, p, projectID, targetID, func(q *sqlc.Queries, a projects.Access, t targets.Target) error {
-		st, err := signInTarget(t)
+		st, err := SignInTarget(t)
 		if err != nil {
 			return err
 		}
@@ -368,6 +409,10 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, targe
 			return err
 		}
 		now := s.now()
+		// What its login test tried is not there any more.
+		if _, err := targets.DropLoginTests(ctx, q, p, a, targets.LoginTests{Target: targetID, TestUser: &id}, now, meta); err != nil {
+			return err
+		}
 		if err := q.UpdateTestUser(ctx, sqlc.UpdateTestUserParams{ID: id, Name: r.Name, Method: string(r.Method), Settings: settings, Now: now}); err != nil {
 			return err
 		}
@@ -439,6 +484,9 @@ func (s *Service) Delete(ctx context.Context, p auth.Principal, projectID, targe
 	return s.change(ctx, p, projectID, targetID, func(q *sqlc.Queries, a projects.Access, t targets.Target) error {
 		u, err := s.get(ctx, q, targetID, id)
 		if err != nil {
+			return err
+		}
+		if _, err := targets.DropLoginTests(ctx, q, p, a, targets.LoginTests{Target: targetID, TestUser: &id}, s.now(), meta); err != nil {
 			return err
 		}
 		if err := q.DeleteTestUser(ctx, id); err != nil {

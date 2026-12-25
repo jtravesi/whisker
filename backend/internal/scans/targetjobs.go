@@ -103,7 +103,7 @@ func (s *Scheduler) findTargetJob(ctx context.Context, q *sqlc.Queries, now time
 func (s *Scheduler) permission(ctx context.Context, job ToolJob) (gateway.Scan, error) {
 	q, t := sqlc.New(s.pool), job.Target
 	out := gateway.Scan{
-		Mode: gateway.Passive, Scope: t.Scope, RequestsPerSecond: t.RequestsPerSecond,
+		Target: t.ID, Mode: gateway.Passive, Scope: t.Scope, RequestsPerSecond: t.RequestsPerSecond,
 		AcceptInvalidCertificates: t.AcceptInvalidCerts, Approved: []gateway.Approval{}, Start: t.StartURL,
 	}
 	if t.Full {

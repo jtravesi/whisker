@@ -575,6 +575,17 @@ func TestCodeIsNeverUsedTwice(t *testing.T) {
 	}
 }
 
+// The worker hides them too, in what the job did not write.
+func TestHidesWhatAScriptTypes(t *testing.T) {
+	script := `{"zestVersion":"0.8","title":"t","type":"StandAlone","parameters":{"tokenStart":"{{","tokenEnd":"}}","tokens":{"other":"Other-Secret-2"},"elementType":"ZestVariables"},
+		"statements":[{"value":"{{username}}Literal-Secret-1","windowHandle":"w1","type":"id","element":"a","elementType":"ZestClientElementSendKeys"}],"elementType":"ZestScript"}`
+	var h signin.Hider
+	Credentials{signin.KindScript: script}.HideIn(&h)
+	if got := h.Hide("/a/Literal-Secret-1/Other-Secret-2"); got != "/a/[hidden]/[hidden]" {
+		t.Errorf("= %q", got)
+	}
+}
+
 func TestStepsAndTokens(t *testing.T) {
 	h := header{hosts: []scope.Host{{Name: "a.example.com", Port: 443}}, secure: true}
 	for raw, want := range map[string]bool{"https://a.example.com/x": true, "https://b.example.com/": false, "http://a.example.com:443/": false} {

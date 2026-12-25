@@ -67,7 +67,7 @@ func Run(ctx context.Context, cfg Config, creds Credentials, socket string, out 
 	if e.start, err = parse(cfg.StartURL); err != nil {
 		return err
 	}
-	e.know()
+	e.creds.HideIn(&e.hide)
 	limited, cancel := context.WithTimeout(ctx, max(time.Duration(cfg.Seconds)*time.Second-reserve, time.Second))
 	defer cancel()
 	defer func() {
@@ -104,18 +104,32 @@ func Run(ctx context.Context, cfg Config, creds Credentials, socket string, out 
 	return e.write(Line{Result: e.hidden(result)})
 }
 
-// know tells what to hide.
-func (e *engine) know() {
-	for k, v := range e.creds {
+// HideIn tells what to hide.
+func (c Credentials) HideIn(h *signin.Hider) {
+	for k, v := range c {
 		switch k {
 		case signin.KindStepValues:
-			e.hide.Add(decodeList(v)...)
-		case signin.KindScript, signin.KindCertificate:
+			h.Add(decodeList(v)...)
+		case signin.KindScript:
+			// What it types may be a credential that is not in a mark.
+			script, err := signin.ReadScript(signin.Secret(v))
+			if err != nil {
+				continue // it is not run either
+			}
+			for _, st := range script.Statements {
+				if st.ElementType == "ZestClientElementSendKeys" && st.Value != nil {
+					h.Add(signin.Literals(*st.Value)...)
+				}
+			}
+			for _, value := range script.Values {
+				h.Add(signin.Literals(value)...)
+			}
+		case signin.KindCertificate:
 		default:
-			e.hide.Add(v)
+			h.Add(v)
 			// "Bearer …": also the token alone.
 			if _, token, ok := strings.Cut(v, " "); ok && len(token) >= 16 {
-				e.hide.Add(token)
+				h.Add(token)
 			}
 		}
 	}

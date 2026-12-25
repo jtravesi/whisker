@@ -72,16 +72,16 @@ type proxy struct {
 	cancel context.CancelFunc
 }
 
-// newProxy starts the proxy of a scan on a listener, which it closes.
-func newProxy(scan Scan, network Network, l net.Listener, logger *slog.Logger) (*proxy, error) {
+// newProxy starts the proxy of a scan on a listener, which it closes. limiter
+// is the pace of its requests.
+func newProxy(scan Scan, limiter *rate.Limiter, network Network, l net.Listener, logger *slog.Logger) (*proxy, error) {
 	ca, err := NewAuthority()
 	if err != nil {
 		return nil, err
 	}
 	p := &proxy{
 		scan: scan, network: network, logger: logger, authority: ca, record: newRecord(scan.Pages, scan.Start),
-		// No bursts: a target asked for one request per second gets that.
-		limiter: rate.NewLimiter(rate.Limit(scan.RequestsPerSecond), 1),
+		limiter: limiter,
 	}
 	if scan.ClientCertificate != nil {
 		if p.certificate, err = scan.ClientCertificate.pair(); err != nil {
@@ -439,8 +439,11 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, c *conn, u url.U
 	if _, ok := out.Header["User-Agent"]; !ok {
 		out.Header["User-Agent"] = []string{""} // or Go sends its own
 	}
-	if p.scan.Mode == LoginTest && !harmless(r) {
-		p.record.need(r.Method, u)
+	if p.scan.Mode == LoginTest {
+		p.record.carries(r.Header, nil)
+		if !harmless(r) {
+			p.record.need(r.Method, u)
+		}
 	}
 	resp, err := p.transportOf(c, h, r.Header.Get(Header) == WithoutCertificate).RoundTrip(out)
 	if err != nil && over {
@@ -461,6 +464,9 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, c *conn, u url.U
 		return
 	}
 	p.record.answer(h, u, r.Method, resp)
+	if p.scan.Mode == LoginTest {
+		p.record.carries(nil, resp.Cookies())
+	}
 	header := w.Header()
 	for name, values := range passOn(resp.Header) {
 		header[name] = values

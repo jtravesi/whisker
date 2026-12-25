@@ -108,9 +108,12 @@ func (q *Queries) ListTestUserCredentials(ctx context.Context, testUserIds []uui
 
 const listTestUsers = `-- name: ListTestUsers :many
 
-SELECT t.id, t.target_id, t.slot, t.name, t.method, t.settings, t.version, t.created_by, t.created_at, t.updated_at, u.username AS created_by_username
+SELECT t.id, t.target_id, t.slot, t.name, t.method, t.settings, t.version, t.created_by, t.created_at, t.updated_at, t.last_code, u.username AS created_by_username,
+       l.status AS login_test_status, s.username AS login_test_by, l.created_at AS login_test_asked_at, l.finished_at AS login_test_ended_at
 FROM target_test_users t
 JOIN users u ON u.id = t.created_by
+LEFT JOIN login_tests l ON l.test_user_id = t.id
+LEFT JOIN users s ON s.id = l.started_by
 WHERE t.target_id = $1
   AND ($2::uuid IS NULL OR t.id = $2::uuid)
 ORDER BY t.slot
@@ -124,6 +127,10 @@ type ListTestUsersParams struct {
 type ListTestUsersRow struct {
 	TargetTestUser    TargetTestUser
 	CreatedByUsername string
+	LoginTestStatus   *string
+	LoginTestBy       *string
+	LoginTestAskedAt  *time.Time
+	LoginTestEndedAt  *time.Time
 }
 
 // F-008 (0.4). The caller has checked access to the project and that the
@@ -149,7 +156,12 @@ func (q *Queries) ListTestUsers(ctx context.Context, arg ListTestUsersParams) ([
 			&i.TargetTestUser.CreatedBy,
 			&i.TargetTestUser.CreatedAt,
 			&i.TargetTestUser.UpdatedAt,
+			&i.TargetTestUser.LastCode,
 			&i.CreatedByUsername,
+			&i.LoginTestStatus,
+			&i.LoginTestBy,
+			&i.LoginTestAskedAt,
+			&i.LoginTestEndedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -397,6 +397,14 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, id uu
 				return err
 			}
 		}
+		// What a login test tried is not there any more. One that goes on ends
+		// with the authorisation too.
+		moved := slices.ContainsFunc(fields, func(f string) bool { return f == "start_url" || f == "hosts" || f == "sign_in_hosts" })
+		if moved || ends {
+			if _, err := DropLoginTests(ctx, q, p, a, LoginTests{Target: id, OnlyActive: !moved}, now, meta); err != nil {
+				return err
+			}
+		}
 		out, err = get(ctx, q, projectID, id)
 		return err
 	})
@@ -420,6 +428,9 @@ func (s *Service) Delete(ctx context.Context, p auth.Principal, projectID, id uu
 		}
 		if used {
 			return ErrInUse
+		}
+		if _, err := DropLoginTests(ctx, q, p, a, LoginTests{Target: id}, s.now(), meta); err != nil {
+			return err
 		}
 		if err := q.DeleteTarget(ctx, sqlc.DeleteTargetParams{ProjectID: projectID, ID: id}); err != nil {
 			return err

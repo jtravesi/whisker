@@ -6,7 +6,11 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ### Added
 - **Sign-in hosts** of a target, for applications whose login is on another host, such as a company's single sign-on. They are part of the scope that a Manager authorises, and whisker never crawls or attacks them. Nothing uses them yet: scans that sign in come later in 0.4.
-- **Test users** of a target, on its page: up to two accounts made for testing, with seven ways to sign in (login page, login request, OAuth 2.0, HTTP authentication, token or cookie, client certificate and recorded script) and one-time codes. Their credentials are stored encrypted with `SECRETS_ENCRYPTION_KEY`, and nobody can read them again. If you change that key, they have to be typed again. Nothing signs in with them yet: the login test and the scans that use them come later in 0.4.
+- **Test users** of a target, on its page: up to two accounts made for testing, with seven ways to sign in (login page, login request, OAuth 2.0, HTTP authentication, token or cookie, client certificate and recorded script) and one-time codes. Their credentials are stored encrypted with `SECRETS_ENCRYPTION_KEY`, and nobody can read them again. If you change that key, they have to be typed again. The scans that use them come later in 0.4.
+- **Login test**: whisker signs in once as a test user, in up to 3 minutes, and says if it worked, or at which step it failed and why, with a picture of the last page. For now only through the API; its screens come later in 0.4. It needs 1.5 GB of memory while it runs.
+
+### Changed
+- The worker needs `SECRETS_ENCRYPTION_KEY` too, and does not start without it. `docker-compose.yml` already passes it: only a deployment with its own Compose file has to add it.
 
 ### Fixed
 - A black box scan could fail with a tool error on a busy computer, because whisker thought that ZAP's browser had finished when it had not started yet.

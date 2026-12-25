@@ -175,7 +175,7 @@ func toTargetAuthorisation(a targets.Authorisation) TargetAuthorisation {
 func toHostStates(hosts []scope.Host, checks []targets.HostCheck) []TargetHostState {
 	out := make([]TargetHostState, 0, len(hosts))
 	for i, h := range hosts {
-		st := TargetHostState{Host: h.Name, Port: h.Port, ThisComputer: scope.ThisComputer(h.Name), Status: Unchecked}
+		st := TargetHostState{Host: h.Name, Port: h.Port, ThisComputer: scope.ThisComputer(h.Name), Status: TargetHostStateStatusUnchecked}
 		if i < len(checks) {
 			c := checks[i]
 			st.Status = TargetHostStateStatus(c.Status)

@@ -107,6 +107,7 @@ services:
     tmpfs: ["/tmp:size=16m"]
     environment:
       <<: *backend-env
+      SECRETS_ENCRYPTION_KEY: ${E2E_SECRETS_KEY:?run through make e2e}
       DOCKER_PROXY_URL: http://docker-proxy:2375
       UPLOADS_VOLUME: *uploads-volume
       EXTRACT_IMAGE: whisker-backend:local

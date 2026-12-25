@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/jtravesi/whisker/backend/internal/scope"
 )
 
@@ -30,6 +32,9 @@ const MaxRequestsPerSecond = 50
 type Scan struct {
 	Mode  Mode        `json:"mode"`
 	Scope scope.Scope `json:"scope"`
+	// Target is the target that is scanned. All that is open for one at the
+	// same time shares its requests per second.
+	Target uuid.UUID `json:"target_id"`
 	// RequestsPerSecond counts every request of the scan together.
 	RequestsPerSecond int `json:"requests_per_second"`
 	// AcceptInvalidCertificates is the option of the target.

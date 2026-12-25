@@ -229,8 +229,10 @@ func around(text string, re *regexp.Regexp) string {
 	return strings.TrimSpace(text[start:end])
 }
 
-// cut makes a text of the target fit to show.
-func cut(s string) string {
+func cut(s string) string { return Cut(s, maxDetail) }
+
+// Cut makes a text fit to show, in one line of most characters at most.
+func Cut(s string, most int) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return ' '
@@ -238,8 +240,8 @@ func cut(s string) string {
 		return r
 	}, strings.ToValidUTF8(s, ""))
 	s = squeeze(s)
-	if r := []rune(s); len(r) > maxDetail {
-		s = string(r[:maxDetail-1]) + "…"
+	if r := []rune(s); len(r) > most {
+		s = string(r[:most-1]) + "…"
 	}
 	return s
 }

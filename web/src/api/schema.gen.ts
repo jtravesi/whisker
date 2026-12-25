@@ -590,12 +590,65 @@ export interface paths {
         get: operations["getTestUser"];
         /**
          * Edit a test user
-         * @description A credential that is left out stays as it was. If the method, an address or host that receives it, or the steps change, it is refused with `required_again` until it is sent again. Its body can have up to 2 MB, for a recorded script.
+         * @description A change leaves it as not tested, and cancels its login test if it waits or runs. A credential that is left out stays as it was. If the method, an address or host that receives it, or the steps change, it is refused with `required_again` until it is sent again. Its body can have up to 2 MB, for a recorded script.
          */
         put: operations["updateTestUser"];
         post?: never;
         /** Delete a test user with its credentials */
         delete: operations["deleteTestUser"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/targets/{targetId}/test-users/{testUserId}/login-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+                testUserId: components["parameters"]["TestUserId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the last login test of a test user
+         * @description 404 when it was never tested, the last test was cancelled, or something that it tried changed since then: the test user, or the start URL or the hosts of the target.
+         */
+        get: operations["getLoginTest"];
+        put?: never;
+        /**
+         * Sign in once as a test user, to see if it works
+         * @description One test runs at a time in whisker, for 3 minutes at most, and the others wait. It replaces the last one of this test user.
+         */
+        post: operations["startLoginTest"];
+        /**
+         * Cancel a login test that waits or runs
+         * @description The test user is left as not tested.
+         */
+        delete: operations["cancelLoginTest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/targets/{targetId}/test-users/{testUserId}/login-test/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+                testUserId: components["parameters"]["TestUserId"];
+            };
+            cookie?: never;
+        };
+        /** Get the last page of a login test that did not pass */
+        get: operations["getLoginTestPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1530,6 +1583,17 @@ export interface components {
             method: components["schemas"]["SignInMethod"];
             /** @description False when they were encrypted with another key, and have to be typed again */
             credentials_readable: boolean;
+            /** @description Not there when it is not tested */
+            last_login_test?: {
+                status: components["schemas"]["LoginTestStatus"];
+                /** @description User name */
+                by: string;
+                /**
+                 * Format: date-time
+                 * @description When it ended, or when somebody asked for it if it has not
+                 */
+                at: string;
+            };
         };
         TestUserList: {
             test_users: components["schemas"]["TestUserSummary"][];
@@ -1749,6 +1813,102 @@ export interface components {
             error: string;
             /** @description With `invalid_test_user`, everything that is wrong */
             fields?: components["schemas"]["TestUserFieldError"][];
+        };
+        /**
+         * @description `queued` while another test runs, and `running`. `passed`: it signed in, and a page says so. `not_confirmed`: it did what was asked, but no page tells whether it is signed in. `failed`: see its reason.
+         * @enum {string}
+         */
+        LoginTestStatus: "queued" | "running" | "passed" | "not_confirmed" | "failed";
+        LoginTestStep: {
+            /**
+             * @description `send_request` is the login request, the one to the token URL, or the first one with HTTP authentication, a token or a certificate. `steps` are those of a person in a login page.
+             * @enum {string}
+             */
+            step: "open_page" | "username" | "password" | "code" | "send_request" | "steps" | "script" | "check_session";
+            /**
+             * @description `skipped`: it was not needed
+             * @enum {string}
+             */
+            state: "pending" | "running" | "done" | "skipped" | "not_confirmed" | "failed";
+            /**
+             * Format: int64
+             * @description How long it took, once it is done
+             */
+            milliseconds?: number;
+        };
+        /**
+         * @description Why it failed or was not confirmed. `person_needed`: a CAPTCHA, a code by SMS or something else that needs a person. `nothing_changes`: no page changes with the session. `check_always_same`: the check that a person set says the same with and without it. `address_not_approved`: a host has a new private address, which the admins were asked for. `tool_error`: whisker could not run the test, or stopped in the middle.
+         * @enum {string}
+         */
+        LoginTestReason: "page_not_reached" | "field_not_found" | "credentials_refused" | "code_refused" | "certificate_refused" | "person_needed" | "host_out_of_scope" | "no_session" | "timeout" | "nothing_changes" | "check_always_same" | "address_not_approved" | "tool_error";
+        /** @description Texts and addresses that come from the target have `[hidden]` in the place of the credentials and the session. */
+        LoginTest: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["LoginTestStatus"];
+            /** @description User name */
+            started_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            time_limit_seconds: number;
+            /** @description While it waits, how many tests go before, of any project */
+            ahead?: number;
+            /** @description Those of its sign-in method, in order, and `code` if the page asked for one that the test user has no seed for */
+            steps: components["schemas"]["LoginTestStep"][];
+            reason?: components["schemas"]["LoginTestReason"];
+            /** @description The step of the person, or the statement of the script, where it failed. The first is 0 */
+            position?: number;
+            /** @description What the target said, or what was not found */
+            detail?: string;
+            /**
+             * @description Why a request did not reach the target
+             * @enum {string}
+             */
+            connection_problem?: "path_not_allowed" | "path_ambiguous" | "host_mismatch" | "protocol_not_allowed" | "malformed" | "too_large" | "address_not_allowed" | "address_not_approved" | "sign_in_limit" | "unresolved" | "unreachable" | "invalid_certificate" | "no_response" | "client_certificate_refused" | "gateway_not_ready";
+            /** @description The page that failed, or the last one */
+            url?: string;
+            /** @description With `host_out_of_scope`, the one to add as a sign-in host */
+            host?: components["schemas"]["TargetHost"];
+            proof?: components["schemas"]["LoginTestProof"];
+            /**
+             * Format: date-time
+             * @description When the session or its token ends, if it says so
+             */
+            session_ends_at?: string;
+            /** @description Requests other than `GET`, `HEAD` and `OPTIONS` that signing in sent, at most 100. A passive scan has to allow them. */
+            needed_requests: components["schemas"]["LoginTestRequest"][];
+            has_picture: boolean;
+        };
+        LoginTestRequest: {
+            method: string;
+            /** @description Without its query or its path parameters */
+            url: string;
+        };
+        /** @description A page that changes with the session */
+        LoginTestProof: {
+            url: string;
+            /** @description A text that is only there with the session */
+            shows?: string;
+            /** @description A text that is only there without it */
+            lacks?: string;
+            /** @description There is a form to sign in only without the session */
+            sign_in_form: boolean;
+            with: components["schemas"]["LoginTestAnswer"];
+            without: components["schemas"]["LoginTestAnswer"];
+            /** @description Names of the new cookies */
+            cookies: string[];
+            /** @description Names of the headers that carry the session */
+            headers: string[];
+        };
+        LoginTestAnswer: {
+            /** @description 0 when the target refused the connection, for lack of the client certificate */
+            status: number;
+            /** @description Where it redirects to, without the query */
+            location?: string;
         };
         /**
          * @description `uploaded` until the worker extracts the archive in a sandboxed job, `extracting` meanwhile, then `ready` (scans can use it) or `rejected` (with a reason; its files are deleted).
@@ -2564,6 +2724,24 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["TargetError"];
+            };
+        };
+        /** @description The login test */
+        LoginTestResponse: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["LoginTest"];
+            };
+        };
+        /** @description Codes: `archived`, `login_test_active` (this test user has one that waits or runs), `target_not_authorised`, `target_not_checked`, `address_not_approved` (also of a sign-in host), `test_user_outdated` (the target changed, and the credentials would go somewhere else: they have to be typed again), `credentials_unreadable` (the key of whisker changed), `certificate_expired` and, when cancelling, `login_test_finished`. */
+        LoginTestConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
             };
         };
         /** @description Invalid request. Code `invalid_test_user` when it says which fields are wrong. */
@@ -3755,6 +3933,98 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["TestUserConflict"];
+        };
+    };
+    getLoginTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+                testUserId: components["parameters"]["TestUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["LoginTestResponse"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startLoginTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+                testUserId: components["parameters"]["TestUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["LoginTestResponse"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["LoginTestConflict"];
+        };
+    };
+    cancelLoginTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+                testUserId: components["parameters"]["TestUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Login test cancelled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["LoginTestConflict"];
+        };
+    };
+    getLoginTestPicture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                targetId: components["parameters"]["TargetId"];
+                testUserId: components["parameters"]["TestUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listPrivateAddresses: {

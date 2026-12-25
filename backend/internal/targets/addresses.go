@@ -322,6 +322,9 @@ func (s *Service) decide(ctx context.Context, p auth.Principal, id uuid.UUID, fr
 			if err := cancelScans(ctx, q, p, a, cur.TargetID, only, now, meta); err != nil {
 				return err
 			}
+			if _, err := DropLoginTests(ctx, q, p, a, LoginTests{Target: cur.TargetID, OnlyActive: true}, now, meta); err != nil {
+				return err
+			}
 		}
 		out, err = read()
 		return err
@@ -357,11 +360,13 @@ func cancelScans(ctx context.Context, q *sqlc.Queries, p auth.Principal, a proje
 	return nil
 }
 
-// Found is what a scan found out about a host of its target: it has private
-// addresses that nobody approved.
+// Found is what a scan or a login test found out about a host of its target:
+// it has private addresses that nobody approved.
 type Found struct {
-	ProjectID, TargetID, ScanID uuid.UUID
-	// LaunchedBy launched the scan.
+	ProjectID, TargetID uuid.UUID
+	// ScanID or LoginTestID is what found it.
+	ScanID, LoginTestID uuid.UUID
+	// LaunchedBy launched it.
 	LaunchedBy uuid.UUID
 	Host       scope.Host
 	Addresses  []netip.Addr
@@ -396,11 +401,15 @@ func AskForFound(ctx context.Context, pool *pgxpool.Pool, f Found, now time.Time
 			return err
 		}
 		for _, addr := range rows {
+			by, id := "scan_id", f.ScanID
+			if f.LoginTestID != uuid.Nil {
+				by, id = "login_test_id", f.LoginTestID
+			}
 			// Without an actor: no person did it.
 			if err := audit.Record(ctx, q, now, audit.Event{
 				Action: audit.ActionPrivateAddressRequested, Project: &f.ProjectID, Success: true,
 				Details: map[string]any{
-					"project_name": project, "target_id": f.TargetID.String(), "target_name": t.Name, "scan_id": f.ScanID.String(),
+					"project_name": project, "target_id": f.TargetID.String(), "target_name": t.Name, by: id.String(),
 					"host": f.Host.Name, "port": f.Host.Port, "address": addr.String(),
 				},
 			}); err != nil {
