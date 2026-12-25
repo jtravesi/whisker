@@ -305,3 +305,21 @@ const ERRORS: Record<string, string> = {
 export function scanErrorText(code: string, fallback: string): string {
   return ERRORS[code] ?? fallback;
 }
+
+/**
+ * The status code of the start URL of a target that only gave errors, if the
+ * scan kept what it found: it may have missed flaws.
+ */
+export function startError(scan: Scan): number | null {
+  const job = scan.jobs.find((j) => j.status === "done" || j.partial);
+  return job?.start_error ?? null;
+}
+
+/** What to do about it. */
+export function startErrorAdvice(status: number): string {
+  if ([401, 403, 406, 407, 408, 429, 451].includes(status))
+    return "The application may be refusing whisker, so this scan may have missed its flaws. Check that it lets whisker in, and scan again.";
+  if (status >= 500)
+    return "The application failed, so this scan may have missed its flaws. Check that it works, and scan again.";
+  return "This scan may have missed flaws. Check the start URL of the target, and scan again.";
+}

@@ -74,7 +74,7 @@ func newProxy(scan Scan, network Network, l net.Listener, logger *slog.Logger) (
 		return nil, err
 	}
 	p := &proxy{
-		scan: scan, network: network, logger: logger, authority: ca, record: newRecord(scan.Pages),
+		scan: scan, network: network, logger: logger, authority: ca, record: newRecord(scan.Pages, scan.Start),
 		// No bursts: a target asked for one request per second gets that.
 		limiter: rate.NewLimiter(rate.Limit(scan.RequestsPerSecond), 1),
 	}
@@ -411,7 +411,7 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, u url.URL, h sco
 		answer(w, http.StatusBadGateway, ReasonNoResponse)
 		return
 	}
-	p.record.answer(h, u.Path)
+	p.record.answer(h, u, r.Method, resp)
 	header := w.Header()
 	for name, values := range passOn(resp.Header) {
 		header[name] = values

@@ -35,8 +35,10 @@ type Scan struct {
 	// Approved are the private addresses that an admin approved.
 	Approved []Approval `json:"approved"`
 	// Pages, as scope.Location.PageID names them, are those that the worker
-	// wants to know about: whether each one gives a response (F-011).
+	// wants to know about: whether each one can be seen (F-011).
 	Pages []string `json:"pages,omitempty"`
+	// Start is the start URL, to know whether it only gives errors.
+	Start string `json:"start,omitempty"`
 }
 
 // MaxPages bounds Scan.Pages.
@@ -79,6 +81,9 @@ func (s Scan) validate() error {
 	}
 	if len(s.Pages) > MaxPages || slices.ContainsFunc(s.Pages, func(p string) bool { return !pageID.MatchString(p) }) {
 		return errors.New("invalid pages")
+	}
+	if _, ok := scope.Locate(s.Start); !ok && s.Start != "" {
+		return errors.New("invalid start URL")
 	}
 	for _, a := range s.Approved {
 		if !slices.Contains(s.Scope.Hosts, a.Host) || !a.Address.IsValid() || a.Address != a.Address.Unmap() {
@@ -152,7 +157,11 @@ type State struct {
 	Problems []Problem `json:"problems"`
 	// Answered are the hosts that gave at least one response.
 	Answered []scope.Host `json:"answered"`
-	// Pages are those of Scan.Pages that gave a response. Only in the answer
-	// to closing a scan.
+	// Pages are those of Scan.Pages that gave a response, without counting
+	// those that say nothing about the page (refused). Only in the answer to
+	// closing a scan.
 	Pages []string `json:"pages,omitempty"`
+	// StartError is the first status code of 400 or more that the start URL,
+	// or where it redirects, answered a GET with. 0 if one was answered well.
+	StartError int `json:"start_error,omitempty"`
 }

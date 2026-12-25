@@ -165,7 +165,7 @@ func TestNewScansCleansItsFolder(t *testing.T) {
 
 // What a scan records is bounded, and the total stays exact.
 func TestRecordLimits(t *testing.T) {
-	r := newRecord(nil)
+	r := newRecord(nil, "")
 	for i := range maxGroups + 10 {
 		r.block("GET", fmt.Sprintf("http://b.example/%d", i), ReasonHost)
 	}
@@ -187,7 +187,7 @@ func TestRecordLimits(t *testing.T) {
 	if kept := cut(long, maxRecordedURL); unsafe.StringData(kept) == unsafe.StringData(long) {
 		t.Error("the record holds the whole URL")
 	}
-	r = newRecord(nil)
+	r = newRecord(nil, "")
 	r.block(strings.Repeat("X", 100), strings.Repeat("u", 5000), ReasonHost)
 	if b := r.state(nil, true).Blocked[0]; len(b.Method) != maxMethod || len(b.URL) != maxRecordedURL {
 		t.Errorf("method of %d bytes and URL of %d", len(b.Method), len(b.URL))

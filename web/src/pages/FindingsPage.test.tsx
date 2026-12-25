@@ -542,6 +542,18 @@ describe("FindingsPage", () => {
     expect(await screen.findByText("No open findings")).toBeTruthy();
   });
 
+  it("warns when the start URL of the target only gave errors", async () => {
+    const zap = scan({
+      mode: "black_box",
+      jobs: [job({ tool: "zap", findings: 0, files: undefined, start_error: 403 })],
+    });
+    setup(project(), [zap], { "": [] });
+    expect(await outcome(/may have missed flaws/)).toBe(
+      "Scan #13 may have missed flaws. The start URL answered 403. Scan details",
+    );
+    expect(await screen.findByText("No findings in scan #13")).toBeTruthy();
+  });
+
   it("explains a rejected upload", async () => {
     const rejected = scan({
       status: "failed",

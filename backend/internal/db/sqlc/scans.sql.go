@@ -609,7 +609,7 @@ func (q *Queries) ListBlockedRequests(ctx context.Context, arg ListBlockedReques
 }
 
 const listScanJobs = `-- name: ListScanJobs :many
-SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored, j.manifests, j.database_updated_at, j.seen_at, j.phase, j.urls, j.requests_sent, j.requests_blocked, j.partial FROM scan_jobs j
+SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored, j.manifests, j.database_updated_at, j.seen_at, j.phase, j.urls, j.requests_sent, j.requests_blocked, j.partial, j.start_error FROM scan_jobs j
 JOIN scans s ON s.id = j.scan_id
 WHERE j.scan_id = ANY($1::uuid[])
 ORDER BY j.scan_id, array_position(s.tools, j.tool)
@@ -647,6 +647,7 @@ func (q *Queries) ListScanJobs(ctx context.Context, scanIds []uuid.UUID) ([]Scan
 			&i.RequestsSent,
 			&i.RequestsBlocked,
 			&i.Partial,
+			&i.StartError,
 		); err != nil {
 			return nil, err
 		}
@@ -913,19 +914,26 @@ func (q *Queries) ScanJobClaimed(ctx context.Context, arg ScanJobClaimedParams) 
 }
 
 const setScanJobFigures = `-- name: SetScanJobFigures :execrows
-UPDATE scan_jobs SET requests_sent = $1::bigint, requests_blocked = $2::bigint
-WHERE id = $3 AND status IN ('done', 'failed', 'cancelled')
+UPDATE scan_jobs SET requests_sent = $1::bigint, requests_blocked = $2::bigint,
+    start_error = $3
+WHERE id = $4 AND status IN ('done', 'failed', 'cancelled')
 `
 
 type SetScanJobFiguresParams struct {
 	RequestsSent    int64
 	RequestsBlocked int64
+	StartError      *int32
 	ID              uuid.UUID
 }
 
 // The last figures of a job of a target, when it ended or was cancelled.
 func (q *Queries) SetScanJobFigures(ctx context.Context, arg SetScanJobFiguresParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setScanJobFigures, arg.RequestsSent, arg.RequestsBlocked, arg.ID)
+	result, err := q.db.Exec(ctx, setScanJobFigures,
+		arg.RequestsSent,
+		arg.RequestsBlocked,
+		arg.StartError,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

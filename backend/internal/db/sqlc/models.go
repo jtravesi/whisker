@@ -176,6 +176,7 @@ type ScanJob struct {
 	RequestsSent      *int64
 	RequestsBlocked   *int64
 	Partial           bool
+	StartError        *int32
 }
 
 type Session struct {

@@ -203,7 +203,8 @@ WHERE id = @id AND status = 'running' AND started_at = sqlc.arg(started_at)::tim
 
 -- The last figures of a job of a target, when it ended or was cancelled.
 -- name: SetScanJobFigures :execrows
-UPDATE scan_jobs SET requests_sent = sqlc.arg(requests_sent)::bigint, requests_blocked = sqlc.arg(requests_blocked)::bigint
+UPDATE scan_jobs SET requests_sent = sqlc.arg(requests_sent)::bigint, requests_blocked = sqlc.arg(requests_blocked)::bigint,
+    start_error = sqlc.narg(start_error)
 WHERE id = @id AND status IN ('done', 'failed', 'cancelled');
 
 -- name: InsertBlockedRequests :copyfrom

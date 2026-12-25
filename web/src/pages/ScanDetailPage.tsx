@@ -20,6 +20,8 @@ import {
   TOOLS,
   type CodeUpload,
   type Scan,
+  startError,
+  startErrorAdvice,
 } from "../features/scans/format.ts";
 import { JobCard, Person, StatusChip } from "../features/scans/parts.tsx";
 import { CancelScanDialog } from "../features/scans/ScanDialogs.tsx";
@@ -182,9 +184,15 @@ function ScanNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null })
       The code of this scan was deleted on {formatDate(deletedAt)}. Findings are kept.
     </Notice>
   );
+  const status = startError(scan);
   return (
     <>
       <StateNotice scan={scan} upload={upload} />
+      {status !== null && (
+        <Notice tone="warning" icon="alert">
+          <strong>The start URL answered {status}.</strong> {startErrorAdvice(status)}
+        </Notice>
+      )}
       {codeDeleted}
     </>
   );

@@ -432,6 +432,28 @@ describe("ScanDetailPage of a black box scan", () => {
     expect(screen.queryByText(/found nothing/)).toBeNull();
   });
 
+  it.each([
+    [
+      403,
+      /^The start URL answered 403\. The application may be refusing whisker, .* lets whisker in/,
+    ],
+    [406, /^The start URL answered 406\. The application may be refusing whisker/],
+    [404, /^The start URL answered 404\. This scan may have missed flaws\. Check the start URL/],
+    [503, /^The start URL answered 503\. The application failed, .* Check that it works/],
+  ])("warns when the start URL answers %i", async (start_error, text) => {
+    open(targetScan({ jobs: [zap({ start_error })] }));
+    const notice = (await screen.findByText(`The start URL answered ${start_error}.`))
+      .parentElement;
+    expect(notice?.textContent).toMatch(text);
+  });
+
+  it("does not add that warning to a scan that kept nothing", async () => {
+    const failed = zap({ status: "failed", fail_reason: "tool_error", start_error: 403 });
+    open(targetScan({ status: "failed", fail_reason: "tool_failed", jobs: [failed] }));
+    expect(await screen.findByText(/ZAP found nothing/)).toBeTruthy();
+    expect(screen.queryByText(/The start URL/)).toBeNull();
+  });
+
   it("lists the blocked requests, by reason and page, as plain text", async () => {
     const hostile = "https://evil.example.net/<img src=x onerror=alert(1)>";
     const all: BlockedRequest[] = [
