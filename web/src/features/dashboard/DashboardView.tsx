@@ -10,7 +10,7 @@ import { useProjects, type Watch } from "../projects/api.ts";
 import type { Project } from "../projects/format.ts";
 import { ProjectTable } from "../projects/ProjectTable.tsx";
 import p from "../projects/projects.module.css";
-import { formatCount, TOOLS } from "../scans/format.ts";
+import { formatCount, MODE_LABELS, TOOLS, type ScanMode } from "../scans/format.ts";
 import { ScanTable, type ListedScan } from "../scans/ScanTable.tsx";
 import { recentProjects, useDashboard, useRecentScans, watchScans, type Dashboard } from "./api.ts";
 import { BarChart } from "./BarChart.tsx";
@@ -63,6 +63,12 @@ const STATUS_FILL: Record<VulnerabilityStatus, string | undefined> = {
   "accepted-risk": s.fillAcceptedRisk,
   "false-positive": s.fillFalsePositive,
   fixed: s.fillFixed,
+};
+
+/** The categories of what the scans of each mode find. */
+const MODE_CATEGORIES: Record<ScanMode, Filters["category"]> = {
+  sast: ["sast", "sca", "secrets"],
+  black_box: ["dast"],
 };
 
 /** Each count links to the list of what it counts. */
@@ -132,6 +138,20 @@ function Counts({
                 label: TOOLS[x.tool].label,
                 count: x.count,
                 to: link({ tool: [x.tool] }),
+              }))}
+            />
+          ) : (
+            <p className={s.nothing}>Nothing open</p>
+          )}
+        </Panel>
+        <Panel title="Open by scan mode">
+          {data.modes.length ? (
+            <BarChart
+              bars={data.modes.map((x) => ({
+                key: x.mode,
+                label: MODE_LABELS[x.mode],
+                count: x.count,
+                to: link({ category: MODE_CATEGORIES[x.mode] }),
               }))}
             />
           ) : (

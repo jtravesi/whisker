@@ -16,9 +16,10 @@ import {
   type Vulnerability,
   type VulnerabilityDetail,
 } from "../features/findings/format.ts";
+import { AffectedUrls, HttpPanel } from "../features/findings/http.tsx";
 import {
   CodePanel,
-  CopyPathButton,
+  CopyButton,
   DependencyPanel,
   SecretPanel,
   SeverityChip,
@@ -114,6 +115,9 @@ export function FindingDetailPage() {
         <CapecCard key={`capec-${f.id}`} patterns={f.attack_patterns} />
       </div>
       <LocationSection vulnerability={f} project={project} />
+      {f.evidence && f.evidence.urls_total > 1 && (
+        <AffectedUrls key={`urls-${f.id}`} evidence={f.evidence} />
+      )}
       <div className={s.columns}>
         <div className={s.column}>
           <Occurrences vulnerability={f} base={base} />
@@ -144,12 +148,7 @@ function LocationSection({
         Location · {http ? "HTTP" : dependency ? "dependency" : secret ? "secret" : "code"}
       </h3>
       {http ? (
-        // A URL of the target is text, never a link (SEC-16).
-        <div className={s.pathRow}>
-          <span className={s.path}>
-            <bdi>{locationText(f)}</bdi>
-          </span>
-        </div>
+        <HttpPanel key={f.id} http={http} evidence={f.evidence} />
       ) : dependency ? (
         <DependencyPanel
           file={file}
@@ -166,7 +165,7 @@ function LocationSection({
               <bdi>{file}</bdi>
             </span>
             <span className={s.lines}>{linesText(f.location)}</span>
-            <CopyPathButton path={file} />
+            <CopyButton label="Copy path" text={file} />
           </div>
           <CodePanel location={f.location} />
         </>

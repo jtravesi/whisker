@@ -25,7 +25,10 @@ const COUNTS: Dashboard = {
     { code: "A05", name: "Injection", count: 8 },
     { code: "A03", name: "Software Supply Chain Failures", count: 2 },
   ],
-  modes: [{ mode: "sast", count: 12 }],
+  modes: [
+    { mode: "sast", count: 12 },
+    { mode: "black_box", count: 3 },
+  ],
   tools: [
     { tool: "opengrep", count: 9 },
     { tool: "trivy-sca", count: 3 },
@@ -114,6 +117,10 @@ describe.each([
       ["Fixed 4", `${list}?status=fixed`],
     ]);
     expect(links(await region("Open by tool"))[0]).toEqual(["Opengrep 9", `${list}?tool=opengrep`]);
+    expect(links(await region("Open by scan mode"))).toEqual([
+      ["SAST only 12", `${list}?category=sast&category=sca&category=secrets`],
+      ["Black box 3", `${list}?category=dast`],
+    ]);
     const cards = within(screen.getByLabelText("Open vulnerabilities by severity"));
     expect(cards.getByRole("link", { name: "Critical: 1,200" }).getAttribute("href")).toBe(
       `${list}?severity=critical`,
@@ -192,6 +199,7 @@ describe.each([
     setup(path, { counts: () => ({ ...NOTHING, has_finished_scan: true }) });
     expect((await region(OWASP)).getByText("Nothing open")).toBeTruthy();
     expect((await region("Open by tool")).getByText("Nothing open")).toBeTruthy();
+    expect((await region("Open by scan mode")).getByText("Nothing open")).toBeTruthy();
     expect((await region(STATUS)).getAllByText("0")).toHaveLength(5);
     expect(screen.getByRole("link", { name: "None: 0" })).toBeTruthy();
   });

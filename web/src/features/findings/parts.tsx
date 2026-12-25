@@ -296,8 +296,16 @@ export function SecretPanel({ place, type }: { place: string; type: string }) {
 
 const COPIED_MS = 2000;
 
-/** Copies the file path (design: FindingDetail, Location · code). */
-export function CopyPathButton({ path }: { path: string }) {
+/** Copies a text (designs: FindingDetail, Copy path, and FindingHttp, Copy list). */
+export function CopyButton({
+  label,
+  text,
+  disabled = false,
+}: {
+  label: string;
+  text: string;
+  disabled?: boolean;
+}) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (state === "idle") return;
@@ -310,16 +318,16 @@ export function CopyPathButton({ path }: { path: string }) {
       setState("failed");
       return;
     }
-    navigator.clipboard.writeText(path).then(
+    navigator.clipboard.writeText(text).then(
       () => setState("copied"),
       () => setState("failed"),
     );
   };
   return (
-    <button type="button" className={s.copy} onClick={copy}>
+    <button type="button" className={s.copy} disabled={disabled} onClick={copy}>
       <Icon name={state === "copied" ? "check" : "copy"} size={14} />
       <span aria-live="polite">
-        {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy path"}
+        {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : label}
       </span>
     </button>
   );

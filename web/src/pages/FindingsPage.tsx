@@ -76,6 +76,9 @@ export function FindingsPage() {
   }
   const finished = list.filter((x) => !isActive(x.status));
   const latest = finished[0] ?? null;
+  // What is open now comes from the newest of each mode: a scan of a target
+  // says nothing about the code, nor the other way round.
+  const newest = finished.filter((x, i) => finished.findIndex((y) => y.mode === x.mode) === i);
   // Null: any scan, that is, what is open now.
   const selected = known;
   // Active scans are listed newest first.
@@ -88,7 +91,6 @@ export function FindingsPage() {
 
   const options =
     !selected || finished.some((x) => x.id === selected.id) ? finished : [selected, ...finished];
-  const shown = selected ?? latest;
   // An older scan can finish last: what is open now depends on it too.
   const pending =
     newestActive && (!selected || newestActive.number > selected.number) ? newestActive : null;
@@ -123,7 +125,13 @@ export function FindingsPage() {
       ) : (
         <>
           {pending && <ActiveNotice scan={pending} base={base} showing={selected} />}
-          {shown && <OutcomeNotice scan={shown} selected={selected !== null} />}
+          {selected ? (
+            <OutcomeNotice scan={selected} />
+          ) : (
+            newest.map((x) => (
+              <OutcomeNotice key={x.id} scan={x} earlier={finished.some((y) => precedes(y, x))} />
+            ))
+          )}
           {findings.isError && !findings.data ? (
             <Notice tone="error" icon="alert">
               The findings could not be loaded. Reload the page to try again.
@@ -134,7 +142,7 @@ export function FindingsPage() {
                 project={project}
                 filters={filters}
                 scan={selected}
-                latest={latest}
+                newest={newest}
                 data={findings.data}
                 loading={findings.isPlaceholderData}
                 onChange={change}
@@ -148,12 +156,17 @@ export function FindingsPage() {
   );
 }
 
-/** The project's page of vulnerabilities. latest is the newest finished scan. */
+/** Whether a scan is an earlier one of the same: the code, or the same target. */
+function precedes(a: Scan, b: Scan): boolean {
+  return a.number < b.number && a.mode === b.mode && a.target?.id === b.target?.id;
+}
+
+/** The project's page of vulnerabilities. newest is the newest finished scan of each mode. */
 function ProjectVulnerabilities({
   project,
   filters,
   scan,
-  latest,
+  newest,
   data,
   loading,
   onChange,
@@ -162,19 +175,20 @@ function ProjectVulnerabilities({
   project: Project;
   filters: Filters;
   scan: Scan | null;
-  latest: Scan | null;
+  newest: Scan[];
   data: VulnerabilityList;
   /** data is still that of the previous filters or page. */
   loading: boolean;
   onChange: (change: Partial<Filters>) => void;
   onClear: () => void;
 }) {
-  const empty = scan ?? latest;
+  const empty = scan ?? newest[0];
   if (data.total === 0 && empty) {
     if (loading) return null;
     if (isFiltered(filters)) return <NoMatch onClear={onClear} />;
-    // The newest finished scan did find some: a later job has fixed them.
-    if (!scan && empty.jobs.some((j) => (j.findings ?? 0) > 0)) return <NothingOpen />;
+    // The newest finished scans did find some: a later job has fixed them.
+    if (!scan && newest.some((x) => x.jobs.some((j) => (j.findings ?? 0) > 0)))
+      return <NothingOpen />;
     return <NoFindings scan={empty} base={`/projects/${project.name}`} />;
   }
   return (

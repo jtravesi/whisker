@@ -259,7 +259,7 @@ Implementation notes for the 0.2 scans screens: the global Scans page and the fi
 
 Implementation notes for the 0.2 Dashboard and Overview (F-011):
 - **Approved difference from the design**: every count is a link to the list of what it counts, which is not drawn. They look as designed, underlined on hover and with the usual focus ring; a whole severity card or bar can be clicked.
-- "Open by scan mode", tagged 0.3, waits for that version: its place is empty. So is Generate report (0.8).
+- "Open by scan mode", tagged 0.3, came in that version. The place of Generate report (0.8) is empty.
 - "Open by tool" has a bar for each part of Trivy, dependencies and secrets, because each opens its own list; the design has one. Its column of names is 150px wide to fit them.
 - Bars are scaled to the highest count of their chart. Statuses use the text colour of their chip, the others the accent.
 - Recent scans has less room than the Scans page, so its cells have less padding in windows up to 1400px. Under 1100px the charts are in one column.
@@ -327,6 +327,13 @@ Built in the scans part of 0.3, from the drawn patterns:
 - Blocked requests show their total while the scan runs, and the list once it ends, because it is stored then. "Host not in scope" and "Port not in scope" are one reason, "Host or port not in scope"; excluded and not allowed paths are "Path not in scope".
 - In the lists of scans, the target's name is under the mode, and Input has its host.
 - Recent scans has the 5 newest of the target, and Never scanned when it has none.
+
+Built in the findings part of 0.3, from the drawn patterns:
+- **Approved difference from the design**: the parameter is highlighted in the request and the evidence in the response, with the colours of a matched line of code. The panels say so next to their title.
+- The request opens by itself when it has the parameter, and the response always. A long one scrolls inside its panel, to what is highlighted.
+- Parameter says "None" without a reason, and Evidence is left out when the tool gives none. Path template belongs to 0.5, with the correlation of code and HTTP.
+- The affected URLs have no method: only the URL is kept. The list is left out when the only URL is that of the location. With more than 500, it says how many are kept.
+- The note of a cut text gives what whisker keeps, 16 KB, not how long it was.
 
 The user in the sidebar is always an admin in these boards; the role that matters is the one in the project header. The light sources use the off-palette values of iteration 1b; the existing tokens are kept.
 

@@ -40,7 +40,7 @@ Work is organised by versions, from 0.1 to the 1.0 release. Each version lists t
 ### 0.3 · DAST black box
 - [x] Claude Design iteration 1e: targets, scope and authorisation screens
 - [x] scope-gateway, scope configuration, authorisation record (SEC-01..03)
-- [ ] ZAP crawl, passive and active scan (F-007)
+- [x] ZAP crawl, passive and active scan (F-007)
 
 ### 0.4 · DAST gray box
 - [ ] Claude Design iteration: authentication setup and login test
