@@ -323,6 +323,9 @@ WHERE j.tool = ANY($1::text[])
   -- What this worker is running, even if it could not say so for a while.
   AND NOT j.id = ANY($4::uuid[])
   AND NOT EXISTS (
+    SELECT 1 FROM scan_jobs w
+    WHERE w.scan_id = j.scan_id AND w.tool = ANY($5::text[]) AND w.status IN ('queued', 'running'))
+  AND NOT EXISTS (
     SELECT 1 FROM scans os
     JOIN scan_jobs oj ON oj.scan_id = os.id
     WHERE os.target_id = s.target_id AND oj.tool = j.tool
@@ -340,6 +343,7 @@ type FindTargetScanJobParams struct {
 	Now         time.Time
 	UnseenSince time.Time
 	Own         []uuid.UUID
+	After       []string
 }
 
 type FindTargetScanJobRow struct {
@@ -356,13 +360,15 @@ type FindTargetScanJobRow struct {
 
 // FindScanJob for the scans of targets. A job counts as abandoned when its
 // worker has not said for a while that it goes on, and the scans of a target
-// take turns.
+// take turns. In a white box scan it waits for the tools of the code named in
+// after, whose results it uses (F-009).
 func (q *Queries) FindTargetScanJob(ctx context.Context, arg FindTargetScanJobParams) (FindTargetScanJobRow, error) {
 	row := q.db.QueryRow(ctx, findTargetScanJob,
 		arg.Tools,
 		arg.Now,
 		arg.UnseenSince,
 		arg.Own,
+		arg.After,
 	)
 	var i FindTargetScanJobRow
 	err := row.Scan(

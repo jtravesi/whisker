@@ -11,17 +11,17 @@ import {
   MODE_LABELS,
   MODE_SHORT,
   scanErrorText,
-  toolLine,
-  TOOLS,
+  STILL_EXTRACTING,
   type ScanMode,
   type ScanTool,
 } from "../features/scans/format.ts";
 import s from "../features/scans/scans.module.css";
 import { Choice, TargetForm } from "../features/scans/TargetForm.tsx";
+import { ToolBox } from "../features/scans/ToolBox.tsx";
 import { UploadPanel, useUploadFlow } from "../features/scans/UploadPanel.tsx";
 
 /**
- * New scan (designs: ScanNew, 0.1 frame, ScanNew03 and 04): the mode, what it
+ * New scan (designs: ScanNew, 0.1 frame, ScanNew03 to 05): the mode, what it
  * scans, its tools and the launch bar. Analysts and above, on active projects.
  */
 export function ScanNewPage() {
@@ -69,13 +69,23 @@ function NewScanForm({
   const maxBytes = code.data?.max_archive_bytes;
   const flow = useUploadFlow(projectId, maxBytes);
   const offered = useScanTools();
-  // The tools for a target have their own mode.
-  const codeTools = offered.data?.filter((t) => t.mode === "sast");
-  // Every available tool runs unless it is unchecked (F-005).
+  const modeTools = offered.data?.filter((t) => t.mode === mode);
+  // Every available tool runs unless it is unchecked (F-005). Those that the
+  // mode needs go first.
   const [unchecked, setUnchecked] = useState<ScanTool[]>([]);
-  const tools = (codeTools ?? [])
-    .filter((t) => t.available && !unchecked.includes(t.tool))
-    .map((t) => t.tool);
+  const optional = modeTools?.filter((t) => !t.required);
+  const tools = [
+    ...(modeTools ?? []).filter((t) => t.required),
+    ...(optional ?? []).filter((t) => t.available && !unchecked.includes(t.tool)),
+  ].map((t) => t.tool);
+  const boxes = optional?.map((info) => (
+    <ToolBox
+      key={info.tool}
+      info={info}
+      checked={tools.includes(info.tool)}
+      onToggle={(on) => toggle(info.tool, on)}
+    />
+  ));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -113,15 +123,13 @@ function NewScanForm({
   const summary = [
     MODE_SHORT.sast,
     `${tools.length} tool${tools.length === 1 ? "" : "s"}`,
-    ...(upload
-      ? [upload.file_name + (extracting ? " (still extracting, the scan waits)" : "")]
-      : []),
+    ...(upload ? [upload.file_name + (extracting ? STILL_EXTRACTING : "")] : []),
   ].join(" · ");
 
   const modes = (
     <fieldset className={s.choices}>
       <legend>Mode</legend>
-      <div className={cx(s.choiceGrid, s.three)}>
+      <div className={cx(s.choiceGrid, s.four)}>
         <Choice
           name="mode"
           icon="code"
@@ -149,6 +157,15 @@ function NewScanForm({
         >
           A target and a test user. ZAP signs in first.
         </Choice>
+        <Choice
+          name="mode"
+          icon="link"
+          title={MODE_LABELS.white_box}
+          checked={mode === "white_box"}
+          onChoose={() => setMode("white_box")}
+        >
+          Source code and a target. SAST and DAST, correlated.
+        </Choice>
       </div>
     </fieldset>
   );
@@ -156,8 +173,16 @@ function NewScanForm({
     return (
       <>
         {modes}
+        {mode === "white_box" && (
+          <UploadPanel flow={flow} maxBytes={maxBytes}>
+            <Notice tone="info" icon="info">
+              Upload the version that runs in the target. whisker cannot check that they match.
+            </Notice>
+          </UploadPanel>
+        )}
         <TargetForm
           mode={mode}
+          code={{ upload: ready ? upload : null, extracting, tools, boxes }}
           projectId={projectId}
           projectName={projectName}
           manager={manager}
@@ -184,26 +209,7 @@ function NewScanForm({
                 The tools could not be loaded. Reload the page to try again.
               </Notice>
             )}
-            {codeTools?.map((info) => {
-              const t = info.tool;
-              return (
-                <label key={t} className={cx(s.toolOption, !info.available && s.toolOff)}>
-                  <input
-                    type="checkbox"
-                    checked={tools.includes(t)}
-                    disabled={!info.available}
-                    onChange={(e) => toggle(t, e.target.checked)}
-                  />
-                  <span className={s.toolText}>
-                    <span className={s.toolName}>
-                      {TOOLS[t].name}{" "}
-                      <span className={s.toolKind}>· {TOOLS[t].kind.toLowerCase()}</span>
-                    </span>
-                    <span className={s.toolLine}>{toolLine(info)}</span>
-                  </span>
-                </label>
-              );
-            })}
+            {boxes}
           </div>
         </section>
       </div>

@@ -20,6 +20,7 @@ import {
   TOOL_LIST,
   upload,
   UPLOAD_ID,
+  whiteScan,
 } from "../test/scans.ts";
 import { authorisation, host, privateHost, target, TARGET_ID } from "../test/targets.ts";
 import { loginTest, TEST_USER_ID, testUserSummary } from "../test/testusers.ts";
@@ -642,8 +643,8 @@ describe("New gray box scan", () => {
     [
       "not tested",
       { last_login_test: undefined } as object,
-      "Not tested since the last change. Run the login test; gray box scans need a passed test.",
-      "Not tested since the last change. Run the login test; gray box scans need a passed test.",
+      "Not tested since the last change. Run the login test; scans that sign in need a passed test.",
+      "Not tested since the last change. Run the login test; scans that sign in need a passed test.",
     ],
     [
       "not confirmed",
@@ -846,5 +847,134 @@ describe("New gray box scan", () => {
     ).toBeTruthy();
     await user.click(screen.getByRole("radio", { name: "Black box" }));
     expect(screen.queryByText(/The last login test of this test user/)).toBeNull();
+  });
+});
+
+describe("New white box scan", () => {
+  const authorised = { authorisation_state: "authorised", authorisation: authorisation() } as const;
+  const users = `${base}/targets/${TARGET_ID}/test-users`;
+  function open(list: TestUserSummary[] = [testUserSummary()], t = target(authorised), extra = {}) {
+    const view = setup(project(), {
+      search: `?target=${TARGET_ID}`,
+      extra: {
+        [`GET ${base}/targets`]: () => ({ status: 200, body: { targets: [t] } }),
+        [`GET ${users}`]: () => ({ status: 200, body: { test_users: list } }),
+        [`POST ${base}/scans`]: () => ({ status: 201, body: whiteScan({ status: "queued" }) }),
+        ...extra,
+      },
+    });
+    const launched = () =>
+      view.api.calls.filter((c) => c.method === "POST" && c.path === `${base}/scans`);
+    return { ...view, launched };
+  }
+  const radio = (name: string) => screen.findByRole("radio", { name });
+  const white = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await radio("White box"));
+    return within(await screen.findByRole("region", { name: "Test user · optional" }));
+  };
+  const send = async () => {
+    await choose(archive());
+    FakeXHR.last().respond(201, upload());
+    await screen.findByText(/^White box · .* · acme-webshop-src\.zip/);
+  };
+
+  it("needs the source code, and launches without signing in by default", async () => {
+    const { user, launched } = open();
+    const s = await white(user);
+    expect(
+      screen.getByText(
+        "White box · Passive · no source code · staging.example.com · without signing in",
+      ),
+    ).toBeTruthy();
+    expect(launchButton().disabled).toBe(true);
+    expect(screen.getByText(/whisker cannot check that they match/)).toBeTruthy();
+    expect(screen.getByText(/ZAP can find almost none of the flaws/)).toBeTruthy();
+    expect(s.getByText(/^ZAP tests the target without signing in/)).toBeTruthy();
+    expect(s.queryByRole("button", { name: "Test login" })).toBeNull();
+    // What correlation needs cannot be left out.
+    expect(screen.getAllByText("· always on")).toHaveLength(2);
+    expect(screen.queryByRole("checkbox", { name: /Opengrep|ZAP/ })).toBeNull();
+    await user.click(await screen.findByRole("checkbox", { name: /Trivy · dependencies/ }));
+    await send();
+    await user.click(launchButton());
+    await waitFor(() => expect(launched()).toHaveLength(1));
+    expect(launched()[0]?.body).toEqual({
+      mode: "white_box",
+      upload_id: UPLOAD_ID,
+      target_id: TARGET_ID,
+      target_version: 1,
+      intensity: "passive",
+      tools: ["opengrep", "zap", "trivy-secrets"],
+    });
+  });
+
+  it("signs in as the test user that is chosen, and confirms Full for it", async () => {
+    const { user, launched } = open();
+    const s = await white(user);
+    await send();
+    await user.click(await radio("Full"));
+    expect(screen.queryByText(/ZAP can find almost none of the flaws/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Full sends real attacks.");
+    const box = () => screen.getByRole("checkbox", { name: /I understand/ }) as HTMLInputElement;
+    await user.click(box());
+    expect(launchButton().disabled).toBe(false);
+
+    await user.selectOptions(s.getByRole("combobox", { name: "Sign in as" }), TEST_USER_ID);
+    expect(box().checked).toBe(false);
+    expect(screen.getByRole("alert").textContent).toContain("Full acts as Customer.");
+    expect(s.getByText(/^ZAP does not attack the sign-in of this user/)).toBeTruthy();
+    expect(s.getByText("Login test passed")).toBeTruthy();
+    expect(
+      screen.getByText(/^Signs in as Customer, then crawl, passive and active scan/),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/staging\.example\.com · as Customer · check the box above to launch$/),
+    ).toBeTruthy();
+    await user.click(box());
+    await user.click(launchButton());
+    await waitFor(() => expect(launched()).toHaveLength(1));
+    expect(launched()[0]?.body).toMatchObject({
+      test_user_id: TEST_USER_ID,
+      test_user_version: 3,
+      intensity: "full",
+      accept_data_changes: true,
+    });
+  });
+
+  it("does not launch as a user that cannot sign in, but can without one", async () => {
+    const t = target({ ...authorised, sign_in_hosts: [privateHost("pending")] });
+    const { user } = open([testUserSummary({ last_login_test: undefined } as object)], t);
+    const s = await white(user);
+    await send();
+    expect(launchButton().disabled).toBe(false);
+    const select = s.getByRole("combobox", { name: "Sign in as" });
+    await user.selectOptions(select, TEST_USER_ID);
+    expect(s.getByText(/scans that sign in need a passed test/)).toBeTruthy();
+    expect(screen.getByText(/Waiting for an admin/)).toBeTruthy();
+    expect(launchButton().disabled).toBe(true);
+    await user.selectOptions(select, "Without signing in");
+    expect(launchButton().disabled).toBe(false);
+  });
+
+  it("needs no test users, and keeps the choices of each mode", async () => {
+    const { user } = open([]);
+    const s = await white(user);
+    expect(s.getByText(/This target has no test users\./)).toBeTruthy();
+    await send();
+    expect(launchButton().disabled).toBe(false);
+    await user.click(await radio("Gray box"));
+    expect(await screen.findByText("No test users on this target")).toBeTruthy();
+    await user.click(await radio("SAST only"));
+    expect(screen.getByText("SAST · 3 tools · acme-webshop-src.zip")).toBeTruthy();
+  });
+
+  it("says why the API refused it", async () => {
+    const { user } = open(undefined, undefined, {
+      [`POST ${base}/scans`]: () => ({ status: 409, body: { error: "upload_used" } }),
+    });
+    await white(user);
+    await send();
+    await user.click(launchButton());
+    expect(await screen.findByText(/already used by another scan/)).toBeTruthy();
   });
 });

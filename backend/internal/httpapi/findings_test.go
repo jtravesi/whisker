@@ -213,12 +213,12 @@ func TestListVulnerabilities(t *testing.T) {
 	if rec.Code != http.StatusOK || !reflect.DeepEqual(w.ff.filter, findings.Filter{Limit: 50}) {
 		t.Errorf("defaults: %d, %+v", rec.Code, w.ff.filter)
 	}
-	rec = serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"?q=a%25%20b&severity=none&cvss=7.0-8.9&status=open&status=fixed&category=sca&category=sast&category=dast&tool=trivy-sca&tool=opengrep&tool=zap&cwe=79&cwe=89&owasp=A05&owasp=A10&new=true&mode=gray_box&mode=sast&found_as=nobody&found_as=user%3AAna+%26+Co", "", w.as("viewer")...)
+	rec = serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"?q=a%25%20b&severity=none&cvss=7.0-8.9&status=open&status=fixed&category=sca&category=sast&category=dast&tool=trivy-sca&tool=opengrep&tool=zap&cwe=79&cwe=89&owasp=A05&owasp=A10&new=true&mode=gray_box&mode=sast&mode=white_box&found_as=nobody&found_as=user%3AAna+%26+Co", "", w.as("viewer")...)
 	want := findings.Filter{
 		Query: "a% b", Severities: []findings.Severity{"none"}, CVSS: &findings.Range{Min: 7, Max: 8.9}, Statuses: []string{"open", "fixed"},
 		Categories: []string{"sca", "sast", "dast"},
 		Tools:      []string{"trivy-sca", "opengrep", "zap"}, CWEs: []int32{79, 89}, OWASP: []string{"A05:2025", "A10:2025"}, New: true, Limit: 50,
-		Modes: []string{"gray_box", "sast"}, FoundAs: []string{findings.NotSignedIn, "Ana & Co"},
+		Modes: []string{"gray_box", "sast", "white_box"}, FoundAs: []string{findings.NotSignedIn, "Ana & Co"},
 	}
 	if rec.Code != http.StatusOK || !reflect.DeepEqual(w.ff.filter, want) {
 		t.Errorf("filters: %d, %+v", rec.Code, w.ff.filter)
@@ -230,7 +230,7 @@ func TestListVulnerabilities(t *testing.T) {
 		"?severity=high" + strings.Repeat("&severity=high", 5), "?status=open" + strings.Repeat("&status=open", 5),
 		"?category=sca" + strings.Repeat("&category=sca", 4), "?tool=opengrep" + strings.Repeat("&tool=opengrep", 4),
 		"?owasp=A01" + strings.Repeat("&owasp=A01", 10), "?cwe=79" + strings.Repeat("&cwe=79", 50),
-		"?mode=white_box", "?mode=sast" + strings.Repeat("&mode=sast", 3), "?found_as=Ana", "?found_as=user:", "?found_as=user:" + strings.Repeat("a", 65),
+		"?mode=dast", "?mode=sast" + strings.Repeat("&mode=sast", 4), "?found_as=Ana", "?found_as=user:", "?found_as=user:" + strings.Repeat("a", 65),
 		"?found_as=nobody" + strings.Repeat("&found_as=nobody", 50),
 	} {
 		if rec := serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {

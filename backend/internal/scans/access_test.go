@@ -160,9 +160,9 @@ func TestAccessMigrationDownAndUp(t *testing.T) {
 	// A worker of the earlier version cannot leave out who found something.
 	for _, sql := range []string{
 		`UPDATE vulnerabilities SET last_scan_id = (SELECT id FROM scans WHERE number = 1) WHERE last_scan_id = (SELECT id FROM scans WHERE number = 2)`,
-		`INSERT INTO vulnerabilities (project_id, fingerprint, fingerprint_version, category, tool, target_id, status, first_scan_id, last_scan_id,
+		`INSERT INTO vulnerabilities (project_id, fingerprint, fingerprint_version, category, tool, target_id, modes, status, first_scan_id, last_scan_id,
 			cvss31_score, cvss31_finding_id, cvss40_score, cvss40_finding_id, created_at, updated_at)
-		SELECT project_id, sha256('x'), 1, category, tool, target_id, status, first_scan_id, last_scan_id,
+		SELECT project_id, sha256('x'), 1, category, tool, target_id, modes, status, first_scan_id, last_scan_id,
 			cvss31_score, cvss31_finding_id, cvss40_score, cvss40_finding_id, now(), now() FROM vulnerabilities LIMIT 1`,
 	} {
 		if _, err := f.pool.Exec(f.ctx, sql); err == nil || !strings.Contains(err.Error(), "does not say who found it") {

@@ -2,6 +2,8 @@
 // throwaway stack (make e2e), so the bootstrap admin's current password and
 // authenticator live here: self-service.spec.ts sets them up and
 // users-admin.spec.ts reuses them.
+import { gzipSync } from "node:zlib";
+
 import { expect, test, type Browser, type Cookie, type Page, type Locator } from "@playwright/test";
 
 import { firstStep, stepAt, totp } from "./totp.ts";
@@ -163,4 +165,35 @@ export async function firstSignIn(page: Page, username: string, temporary: strin
   await page.getByLabel("Confirm new password").fill(password);
   await page.getByRole("button", { name: "Change password and continue" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
+}
+
+/**
+ * A minimal ustar archive, gzipped: regular files only. Built here so no
+ * binary fixture is committed.
+ */
+export function tarGz(files: Record<string, string>): Buffer {
+  const blocks: Buffer[] = [];
+  for (const [name, text] of Object.entries(files)) {
+    const data = Buffer.from(text, "utf8");
+    const h = Buffer.alloc(512);
+    const field = (value: string, offset: number, length: number) =>
+      h.write(value, offset, length, "ascii");
+    const octal = (n: number, length: number) => n.toString(8).padStart(length - 1, "0") + "\0";
+    field(name, 0, 100);
+    field(octal(0o644, 8), 100, 8);
+    field(octal(0, 8), 108, 8);
+    field(octal(0, 8), 116, 8);
+    field(octal(data.length, 12), 124, 12);
+    field(octal(Math.floor(Date.now() / 1000), 12), 136, 12);
+    field("        ", 148, 8); // checksum placeholder: spaces
+    field("0", 156, 1); // regular file
+    field("ustar\0", 257, 6);
+    field("00", 263, 2);
+    let sum = 0;
+    for (const b of h) sum += b;
+    field(sum.toString(8).padStart(6, "0") + "\0 ", 148, 8);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
 }

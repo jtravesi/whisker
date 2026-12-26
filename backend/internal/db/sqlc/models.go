@@ -367,6 +367,7 @@ type Vulnerability struct {
 	UpdatedAt          time.Time
 	TextsVersion       int32
 	TargetID           *uuid.UUID
+	Modes              []string
 }
 
 type VulnerabilityAccess struct {

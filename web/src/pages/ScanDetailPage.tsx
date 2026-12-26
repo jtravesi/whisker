@@ -12,7 +12,6 @@ import {
   formatDateTime,
   formatDuration,
   formatSeconds,
-  inputName,
   INTENSITY_LABELS,
   isActive,
   listNames,
@@ -22,6 +21,7 @@ import {
   TOOLS,
   type CodeUpload,
   type Scan,
+  type ScanTool,
   startError,
   startErrorAdvice,
 } from "../features/scans/format.ts";
@@ -33,7 +33,10 @@ import { BlockedRequests, ScopeUsed, TargetLink, ZapCard } from "../features/sca
 import { SignInHosts } from "../features/targets/parts.tsx";
 import { METHODS } from "../features/testusers/format.ts";
 
-/** Scan detail and progress (designs: ScanDetail, 0.1 frame and states, ScanDetail03 and 04). */
+/** The tools of the code whose results ZAP waits for in a white box scan (F-009). */
+const BEFORE_ZAP: ScanTool[] = ["opengrep", "trivy-secrets"];
+
+/** Scan detail and progress (designs: ScanDetail, 0.1 frame and states, ScanDetail03 to 05). */
 export function ScanDetailPage() {
   const { project, me } = useProjectContext();
   const { scanId = "" } = useParams();
@@ -66,6 +69,28 @@ export function ScanDetailPage() {
   // undefined while the upload loads, so no job claims a reason too early.
   const uploadData = needsUpload ? upload.data : null;
   const routes = data.jobs.find((j) => j.routes)?.routes;
+  const white = data.mode === "white_box";
+  const onTarget = data.jobs.filter((j) => j.tool === "zap");
+  const onCode = data.jobs.filter((j) => j.tool !== "zap");
+  const zapCards = onTarget.map((job) => (
+    <ZapCard
+      key={job.tool}
+      job={job}
+      waitsFor={onCode
+        .filter((j) => BEFORE_ZAP.includes(j.tool) && isActive(j.status))
+        .map((j) => j.tool)}
+      intensity={data.intensity ?? "passive"}
+      user={data.test_user}
+      loginTest={
+        data.target && data.test_user && canAnalyse(project, me) && !isArchived(project)
+          ? loginTestPage(project.name, {
+              targetId: data.target.id,
+              testUserId: data.test_user.id,
+            })
+          : null
+      }
+    />
+  ));
 
   return (
     <>
@@ -92,25 +117,25 @@ export function ScanDetailPage() {
         <Facts scan={data} projectName={project.name} />
       </div>
       <ScanNotice scan={data} upload={uploadData ?? null} />
-      {data.target ? (
+      {data.upload && (
         <>
-          <div className={s.targetColumns}>
-            {data.jobs.map((job) => (
-              <ZapCard
+          <h2 className={s.toolsTitle}>Tools</h2>
+          <div className={s.jobs}>
+            {onCode.map((job) => (
+              <JobCard
                 key={job.tool}
                 job={job}
-                intensity={data.intensity ?? "passive"}
-                user={data.test_user}
-                loginTest={
-                  data.target && data.test_user && canAnalyse(project, me) && !isArchived(project)
-                    ? loginTestPage(project.name, {
-                        targetId: data.target.id,
-                        testUserId: data.test_user.id,
-                      })
-                    : null
-                }
+                upload={uploadData}
+                onRoutes={() => setShowRoutes(true)}
               />
             ))}
+          </div>
+        </>
+      )}
+      {data.target && (
+        <>
+          <div className={white ? s.whiteColumns : s.targetColumns}>
+            {zapCards}
             <div className={s.targetColumn}>
               <ScopeUsed
                 projectId={project.id}
@@ -123,20 +148,6 @@ export function ScanDetailPage() {
             </div>
           </div>
           {data.jobs.some((job) => job.requests) && <BlockedRequests key={data.id} scan={data} />}
-        </>
-      ) : (
-        <>
-          <h2 className={s.toolsTitle}>Tools</h2>
-          <div className={s.jobs}>
-            {data.jobs.map((job) => (
-              <JobCard
-                key={job.tool}
-                job={job}
-                upload={uploadData}
-                onRoutes={() => setShowRoutes(true)}
-              />
-            ))}
-          </div>
         </>
       )}
       {showRoutes && routes && (
@@ -157,17 +168,31 @@ function Facts({ scan, projectName }: { scan: Scan; projectName: string }) {
     duration = `${formatDuration(scan.started_at, new Date().toISOString())} so far`;
   }
   return (
-    <dl className={cx(s.facts, scan.target && s.factsTarget, scan.test_user && s.factsSignedIn)}>
+    <dl
+      className={cx(
+        s.facts,
+        scan.target && s.factsTarget,
+        (scan.test_user ?? scan.mode === "white_box") && s.factsSignedIn,
+      )}
+    >
       <div className={s.fact}>
         <dt>Mode</dt>
         <dd>{MODE_LABELS[scan.mode]}</dd>
       </div>
-      {scan.target ? (
+      {scan.target && (
+        <div className={s.fact}>
+          <dt>Intensity</dt>
+          <dd>{scan.intensity ? INTENSITY_LABELS[scan.intensity] : "—"}</dd>
+        </div>
+      )}
+      {scan.upload && (
+        <div className={s.fact}>
+          <dt>{scan.target ? "Source code" : "Input"}</dt>
+          <dd className={s.factMono}>{scan.upload.file_name}</dd>
+        </div>
+      )}
+      {scan.target && (
         <>
-          <div className={s.fact}>
-            <dt>Intensity</dt>
-            <dd>{scan.intensity ? INTENSITY_LABELS[scan.intensity] : "—"}</dd>
-          </div>
           <div className={s.fact}>
             <dt>Target</dt>
             <dd className={s.factMono}>
@@ -178,6 +203,12 @@ function Facts({ scan, projectName }: { scan: Scan; projectName: string }) {
               />
             </dd>
           </div>
+          {!scan.test_user && scan.mode === "white_box" && (
+            <div className={s.fact}>
+              <dt>Test user</dt>
+              <dd>Without signing in</dd>
+            </div>
+          )}
           {scan.test_user && (
             <>
               <div className={s.fact}>
@@ -191,11 +222,6 @@ function Facts({ scan, projectName }: { scan: Scan; projectName: string }) {
             </>
           )}
         </>
-      ) : (
-        <div className={s.fact}>
-          <dt>Input</dt>
-          <dd className={s.factMono}>{inputName(scan)}</dd>
-        </div>
       )}
       <div className={s.fact}>
         <dt>Launched by</dt>
@@ -252,6 +278,9 @@ function ScanNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null })
   );
 }
 
+const unfinished = (tools: string[]) =>
+  `${listNames(tools)} found nothing because ${tools.length === 1 ? "it" : "they"} did not finish.`;
+
 function StateNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }) {
   if (scan.status === "failed" && scan.fail_reason === "upload_rejected") {
     const reason = upload?.reject_reason;
@@ -271,6 +300,7 @@ function StateNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }
     if (partial) {
       const found = partial.findings ?? 0;
       const tool = TOOLS[partial.tool].label;
+      const others = failed.filter((t) => t !== tool);
       return (
         <Notice tone="warning" icon="alert">
           {partial.fail_reason === "session_lost" ? (
@@ -287,6 +317,7 @@ function StateNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }
           {found === 0
             ? "It had found nothing until then."
             : `The ${formatCount(found)} ${found === 1 ? "finding" : "findings"} found so far ${found === 1 ? "is" : "are"} kept.`}
+          {others.length > 0 && ` ${unfinished(others)}`}
         </Notice>
       );
     }
@@ -296,7 +327,7 @@ function StateNotice({ scan, upload }: { scan: Scan; upload: CodeUpload | null }
           {failed.length} of {total} {total === 1 ? "tool" : "tools"} failed.
         </strong>{" "}
         {done.length > 0 && `Findings from ${listNames(done)} are kept. `}
-        {`${listNames(failed)} found nothing because ${failed.length === 1 ? "it" : "they"} did not finish.`}
+        {unfinished(failed)}
       </Notice>
     );
   }

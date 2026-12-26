@@ -1,6 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-import { blackBox, grayBox, newPage, openAsAdmin, sender, shots, watchCsp } from "./helpers.ts";
+import {
+  blackBox,
+  grayBox,
+  newPage,
+  openAsAdmin,
+  sender,
+  shots,
+  tarGz,
+  watchCsp,
+} from "./helpers.ts";
 
 // Signs in for real to the test application (tests/targets/shop), next to the
 // scan that users-black-box.spec.ts started. Its password is no secret. Then a
@@ -104,6 +113,36 @@ test("a login test says why it fails, and passes with the right password", async
   expect(await send("DELETE", `${users}/${list[0]?.id ?? ""}`, 409)).toEqual({
     error: "test_user_in_use",
   });
+
+  // The code and the target together. ZAP waits for its turn, and nothing else
+  // needs its results, so it is cancelled.
+  await page.goto(`/projects/shop/scans/new?target=${found[0]?.id ?? ""}`);
+  await page.getByRole("radio", { name: "White box" }).check();
+  await expect(page.getByLabel("Sign in as")).toHaveValue("");
+  await expect(launch).toBeDisabled();
+  await shots(page, "scan-new-white-empty");
+  await page.getByLabel("Source archive").setInputFiles({
+    name: "shop.tar.gz",
+    mimeType: "application/gzip",
+    buffer: tarGz({ "shop/app.js": "module.exports = (a) => eval(a);\n" }),
+  });
+  await expect(launch).toBeEnabled({ timeout: 30_000 });
+  await page.getByRole("radio", { name: "Full" }).check();
+  await page.getByRole("checkbox", { name: /change data in localhost/ }).check();
+  await shots(page, "scan-new-white-full");
+  await page.getByRole("radio", { name: "Passive" }).check();
+  await launch.click();
+  await expect(page.getByRole("heading", { name: "Scan #3" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Opengrep" })).toBeVisible();
+  const zap = page.getByRole("region", { name: "ZAP" });
+  await expect(zap).toContainText("Queued");
+  await shots(page, "scan-white-box");
+  await page.getByRole("button", { name: "Cancel scan" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel scan" }).click();
+  await expect(zap).toContainText("Cancelled");
+  await page.goto("/projects/shop/scans?mode=white_box");
+  await expect(page.getByRole("row").filter({ hasText: "#3" })).toContainText("shop.tar.gz");
+  await shots(page, "scans-white-box");
   expect(leaks).toEqual([]);
   await page.context().close();
 });

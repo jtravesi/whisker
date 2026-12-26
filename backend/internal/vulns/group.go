@@ -21,7 +21,7 @@ type Job struct {
 	// Unanalysed are the files, relative to the code root, that the tool
 	// skipped or failed on: not finding something in them proves nothing.
 	Unanalysed []string
-	// Target is set for the scan of a target.
+	// Target is set for the tools that scan one.
 	Target *Target
 }
 
@@ -49,11 +49,12 @@ type Changes struct {
 }
 
 // Group updates the project's vulnerabilities with a job that finished
-// well, or that ran out of time but keeps its findings. A scan of a target
-// only changes those of its target, and one of code only those of the code. It runs in the transaction that stored the job's findings. Jobs of
-// the same tool and project come in scan order; only a scan left unfinished
-// by 0.1, which ran them in parallel, may come late. A late job adds its
-// findings and changes nothing else.
+// well, or that ran out of time but keeps its findings. A job of a target only
+// changes those of its target, and one of the code only those of the code. It
+// runs in the transaction that stored the job's findings. Jobs of the same tool
+// and project come in scan order; only a scan left unfinished by 0.1, which ran
+// them in parallel, may come late. A late job adds its findings and changes
+// nothing else.
 func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Changes, error) {
 	var c Changes
 	var target *uuid.UUID
@@ -71,7 +72,7 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 		if err != nil {
 			return Changes{}, fmt.Errorf("store vulnerabilities: %w", err)
 		}
-		return c, access(ctx, q, job, false)
+		return c, found(ctx, q, job, false)
 	}
 	if err := q.LockToolVulnerabilities(ctx, sqlc.LockToolVulnerabilitiesParams{ProjectID: job.ProjectID, Tool: job.Tool, TargetID: target}); err != nil {
 		return Changes{}, fmt.Errorf("lock vulnerabilities: %w", err)
@@ -88,7 +89,7 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 	if err != nil {
 		return Changes{}, fmt.Errorf("store vulnerabilities: %w", err)
 	}
-	if err := access(ctx, q, job, true); err != nil {
+	if err := found(ctx, q, job, true); err != nil {
 		return Changes{}, err
 	}
 	c.Unadjusted, err = q.EndScoreAdjustments(ctx, sqlc.EndScoreAdjustmentsParams{
@@ -119,8 +120,12 @@ func Group(ctx context.Context, q *sqlc.Queries, job Job, now time.Time) (Change
 	return c, nil
 }
 
-// access records who found the vulnerabilities of a target that the job found.
-func access(ctx context.Context, q *sqlc.Queries, job Job, newest bool) error {
+// found records the mode of the scan that found the job's vulnerabilities and,
+// of those of a target, who did.
+func found(ctx context.Context, q *sqlc.Queries, job Job, newest bool) error {
+	if err := q.AddVulnerabilityModes(ctx, job.ID); err != nil {
+		return fmt.Errorf("record the mode that found the vulnerabilities: %w", err)
+	}
 	if job.Target == nil {
 		return nil
 	}

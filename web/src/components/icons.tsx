@@ -138,6 +138,12 @@ const paths = {
   stop: <rect x="6" y="6" width="12" height="12" rx="1.5" />,
   arrowRight: <path d="M5 12h14M13 6l6 6-6 6" />,
   code: <path d="M8 6l-6 6 6 6M16 6l6 6-6 6" />,
+  link: (
+    <>
+      <path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1" />
+      <path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1" />
+    </>
+  ),
   globe: (
     <>
       <circle cx="12" cy="12" r="9" />

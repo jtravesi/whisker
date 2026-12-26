@@ -325,6 +325,9 @@ type Sandbox interface {
 type SchedulerConfig struct {
 	// Concurrency bounds the tool jobs running at once.
 	Concurrency int
+	// After are the tools of the code whose jobs those of the target of the same
+	// scan wait for, for a scheduler of targets (F-009).
+	After []string
 }
 
 var toolName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)

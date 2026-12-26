@@ -156,7 +156,8 @@ FOR UPDATE OF j, s SKIP LOCKED;
 
 -- FindScanJob for the scans of targets. A job counts as abandoned when its
 -- worker has not said for a while that it goes on, and the scans of a target
--- take turns.
+-- take turns. In a white box scan it waits for the tools of the code named in
+-- after, whose results it uses (F-009).
 -- name: FindTargetScanJob :one
 SELECT j.id, j.scan_id, j.tool, s.project_id, s.target_id::uuid AS target_id, s.target, s.intensity::text AS intensity,
     s.test_user_id, s.launched_by
@@ -168,6 +169,9 @@ WHERE j.tool = ANY(@tools::text[])
     OR (j.status = 'running' AND COALESCE(j.seen_at, j.started_at) < sqlc.arg(unseen_since)::timestamptz))
   -- What this worker is running, even if it could not say so for a while.
   AND NOT j.id = ANY(sqlc.arg(own)::uuid[])
+  AND NOT EXISTS (
+    SELECT 1 FROM scan_jobs w
+    WHERE w.scan_id = j.scan_id AND w.tool = ANY(sqlc.arg(after)::text[]) AND w.status IN ('queued', 'running'))
   AND NOT EXISTS (
     SELECT 1 FROM scans os
     JOIN scan_jobs oj ON oj.scan_id = os.id

@@ -17,6 +17,7 @@ import (
 
 	"github.com/jtravesi/whisker/backend/internal/auth"
 	"github.com/jtravesi/whisker/backend/internal/db"
+	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/docker"
 	"github.com/jtravesi/whisker/backend/internal/gateway"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
@@ -1060,7 +1061,8 @@ func TestVulnerabilitiesOfTargets(t *testing.T) {
 	c := f.authorised("c")
 	f.scan(c, true, both, nil, header)
 	newest := f.scan(c, true, both, nil, header, xss)
-	if ids, err := f.q.NewestComparableScans(f.ctx, []uuid.UUID{f.project}); err != nil || !slices.Contains(ids, newest.ID) {
+	if ids, err := f.q.NewestComparableScans(f.ctx, []uuid.UUID{f.project}); err != nil ||
+		!slices.Contains(ids, sqlc.NewestComparableScansRow{ID: newest.ID}) {
 		t.Errorf("newest scans: %v, %v", ids, err)
 	}
 
