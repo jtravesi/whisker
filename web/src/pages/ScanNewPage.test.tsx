@@ -716,6 +716,33 @@ describe("New gray box scan", () => {
     expect(screen.queryByText(/The scan may lose the session/)).toBeNull();
   });
 
+  it("says that a method without a browser may not reach the pages behind the login", async () => {
+    const { user, router } = open(project(), [testUserSummary({ method: "login_request" })]);
+    await gray(user);
+    const s = await section();
+    expect(
+      (await s.findByText("The scan may miss the pages behind the login.")).parentElement
+        ?.textContent,
+    ).toMatch(/Login request signs in without a browser/);
+    expect(launchButton().disabled).toBe(false);
+    await user.click(s.getByRole("button", { name: "change the method to Login page" }));
+    expect(router.state.location.pathname).toContain(`/test-users/${TEST_USER_ID}/edit`);
+  });
+
+  it("tells who can change the method, and nothing when it signs in with a browser", async () => {
+    const { user, unmount } = open(analyst, [testUserSummary({ method: "oauth2" })]);
+    await gray(user);
+    const s = await section();
+    expect(
+      await s.findByText(/a Manager of this project can change the method to Login page/),
+    ).toBeTruthy();
+    unmount();
+    const other = open(project(), [testUserSummary({ method: "login_page" })]);
+    await gray(other.user);
+    await section();
+    expect(screen.queryByText("The scan may miss the pages behind the login.")).toBeNull();
+  });
+
   it("tests the login here", async () => {
     let now = testUserSummary();
     delete now.last_login_test;

@@ -404,6 +404,7 @@ Built in the gray box scans part of 0.4, from the drawn patterns:
 - "Not tested" does not say who changed the test user or when, because a change of the target also deletes the last test. Its text says "since the last change".
 - The chip of the last login test opens its result in New scan too.
 - New scan has notices that are not drawn: credentials that cannot be read, an expired certificate, a login test that has not ended, a certificate that ends before the scan does, and a test user that was deleted meanwhile.
+- **Login page is suggested for single-page apps** in the form of the test user and in New scan, with the methods that sign in without a browser (Login request, OAuth 2.0, Token or cookie). It is a notice that is not drawn: without it, a scan that never saw the pages behind the login looks complete.
 - A failed login test only leads to Edit test user when its settings can solve it. Otherwise it says what to do.
 - The session of a running scan says how long ago it was checked. With a pasted token it says when it ends instead of its next renewal.
 - A scan that lost its session says for how long, not between which times.

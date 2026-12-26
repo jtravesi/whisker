@@ -18,6 +18,7 @@ import {
   endsBefore,
   endText,
   METHODS,
+  signsInWithoutBrowser,
   type TestUserSummary,
 } from "../testusers/format.ts";
 import { formatDuration } from "./format.ts";
@@ -262,18 +263,30 @@ function UserNotice({
     : endsBefore(certificate, limit)
       ? [certificate, "client certificate", link("Replace the certificate", "certificate")]
       : [];
-  if (!ends) return null;
+  const browser = signsInWithoutBrowser(user.method) && (
+    <Notice tone="info" icon="info">
+      <strong>The scan may miss the pages behind the login.</strong> {METHODS[user.method].title}{" "}
+      signs in without a browser, and many single-page apps keep the session there. If this is one,{" "}
+      {link("change the method to Login page") ??
+        `${who.replace(/^[AW]/, (c) => c.toLowerCase())} can change the method to Login page`}
+      .
+    </Notice>
+  );
+  if (!ends) return browser;
   const hours = formatDuration(new Date(0).toISOString(), new Date(limit * 1000).toISOString());
   return (
-    <Notice tone="warning" icon="clock">
-      <strong>
-        The {what} {endText(ends)}.
-      </strong>{" "}
-      {what === "token"
-        ? `Scans stop after ${hours}, and whisker cannot renew a pasted token.`
-        : `Scans stop after ${hours}.`}{" "}
-      The scan may lose the session. {again}
-    </Notice>
+    <>
+      <Notice tone="warning" icon="clock">
+        <strong>
+          The {what} {endText(ends)}.
+        </strong>{" "}
+        {what === "token"
+          ? `Scans stop after ${hours}, and whisker cannot renew a pasted token.`
+          : `Scans stop after ${hours}.`}{" "}
+        The scan may lose the session. {again}
+      </Notice>
+      {browser}
+    </>
   );
 }
 

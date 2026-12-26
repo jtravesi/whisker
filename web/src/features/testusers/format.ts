@@ -76,6 +76,14 @@ export const METHODS: Record<Method, MethodInfo> = {
   },
 };
 
+/**
+ * Methods that sign in without a browser. The requests of a scan carry their
+ * session, but an application that keeps it in the browser shows ZAP's one
+ * what a visitor sees.
+ */
+export const signsInWithoutBrowser = (m: Method): boolean =>
+  m === "login_request" || m === "oauth2" || m === "token";
+
 export const STEP_LABELS: Record<StepAction, string> = {
   click: "Click",
   username: "Type user name",

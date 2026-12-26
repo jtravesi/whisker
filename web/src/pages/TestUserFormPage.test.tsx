@@ -221,6 +221,23 @@ describe("New test user", () => {
     });
   });
 
+  it("suggests Login page for the methods that sign in without a browser", async () => {
+    const { user } = setup(NEW);
+    const text = /For a single-page app, use Login page/;
+    for (const [name, shown] of [
+      ["Login page", false],
+      ["Login request", true],
+      ["OAuth 2.0", true],
+      ["HTTP authentication", false],
+      ["Token or cookie", true],
+      ["Recorded script", false],
+      ["Client certificate", false],
+    ] as const) {
+      await user.click(await screen.findByRole("radio", { name }));
+      expect(screen.queryByText(text) !== null, name).toBe(shown);
+    }
+  });
+
   it("sends a login request with its marks", async () => {
     const { api, user } = setup(NEW);
     await user.click(await screen.findByRole("radio", { name: "Login request" }));
