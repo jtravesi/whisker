@@ -31,7 +31,7 @@ Backend language: **Go**. Single static binary per service (`api`, `worker`), sm
 ## 4. Tool integrations
 | Category | Tool | Licence | Status |
 |---|---|---|---|
-| SAST (code) | Opengrep + project rule packs in `rules/` | LGPL-2.1 (rules: MIT) | Decided |
+| SAST (code) | Opengrep + project rule packs in `rules/` | LGPL-2.1 (rules: AGPL-3.0) | Decided |
 | SCA (dependencies) | Trivy (filesystem mode, offline DB) | Apache-2.0 | Decided |
 | Secrets | Trivy secret scanner | Apache-2.0 | Decided |
 | DAST | OWASP ZAP (driven through its local API). A program of ours signs in | Apache-2.0 | Decided |
@@ -39,7 +39,7 @@ Backend language: **Go**. Single static binary per service (`api`, `worker`), sm
 | Verification | sqlmap, Playwright headless browser, interactsh (OOB) | GPLv2 / Apache-2.0 / MIT | Decided |
 | Import | Generic SARIF | — | Proposed |
 
-Licence note: GPL tools run as separate processes in their own containers and are not linked or vendored, which is compatible with an MIT project. Check every new tool's licence. Trivy had its release pipeline compromised in March 2026 (CVE-2026-33634): its image is pinned by digest to a release outside the affected range, its signature is verified, and upgrades are reviewed manually (security.md SEC-74). Its vulnerability DB is refreshed by a separate job and mounted read-only. Opengrep has no official image: `tools/opengrep/` builds one from the release binary, pinned by version and SHA-256 per architecture with its Cosign signature verified at build time against the exact workflow identity of Opengrep's release pipeline, on a distroless static base pinned by digest, with the project rules baked in at `/rules` (`tools/README.md` explains upgrades). Its rules are the project's own (A-04).
+Licence note: whisker is AGPL-3.0-only (A-05). The tools run as separate processes in their own containers and are not linked or vendored, so each one keeps its own licence. Libraries that are linked or bundled must be compatible with AGPL-3.0: MIT, BSD, ISC, Apache-2.0, MPL-2.0, LGPL and OFL-1.1 (fonts) are, and GPL-2.0-only is not. Check the licence of every new tool and library. Trivy had its release pipeline compromised in March 2026 (CVE-2026-33634): its image is pinned by digest to a release outside the affected range, its signature is verified, and upgrades are reviewed manually (security.md SEC-74). Its vulnerability DB is refreshed by a separate job and mounted read-only. Opengrep has no official image: `tools/opengrep/` builds one from the release binary, pinned by version and SHA-256 per architecture with its Cosign signature verified at build time against the exact workflow identity of Opengrep's release pipeline, on a distroless static base pinned by digest, with the project rules baked in at `/rules` (`tools/README.md` explains upgrades). Its rules are the project's own (A-04).
 
 ### Adapter interface
 Every tool is a plugin (`scans.Tool` in Go) with:
@@ -297,7 +297,7 @@ Formats: HTML and PDF from a single HTML template (PDF rendered in a sandboxed h
 
 ## 10. Repository layout
 ```
-/                 CLAUDE.md, README.md, LICENSE (MIT), SECURITY.md, Makefile, docker-compose*.yml, .env.example
+/                 CLAUDE.md, README.md, LICENSE (AGPL-3.0), SECURITY.md, Makefile, docker-compose*.yml, .env.example
 /docs             specs.md, architecture.md, architecture.svg, security.md, roadmap.md, api/openapi.yaml, ui/
 /backend          service code and tests
 /web              frontend
@@ -314,6 +314,7 @@ Formats: HTML and PDF from a single HTML template (PDF rendered in a sandboxed h
 | A-01 | Backend in Go |
 | A-02 | Frontend in React + TypeScript + Vite |
 | A-03 | chi + oapi-codegen (spec-first) + sqlc + pgx |
-| A-04 | Opengrep rules are written by the project (MIT). Third-party rule sets under the Commons Clause (`opengrep-rules`, `semgrep-rules`) are not vendored |
+| A-04 | Opengrep rules are written by the project (AGPL-3.0). Third-party rule sets under the Commons Clause (`opengrep-rules`, `semgrep-rules`) are not vendored |
+| A-05 | whisker is AGPL-3.0-only since 0.4, rules included. Versions 0.1 to 0.3 are MIT |
 
 Security requirements are in `security.md`.

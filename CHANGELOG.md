@@ -13,6 +13,7 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 - **Who found it**: vulnerabilities of a target say if they were found without signing in or as which test user, so what only an administrator can see is easy to spot. The findings lists have a filter for it, and another one for the scan mode.
 
 ### Changed
+- **License**: whisker is now under the GNU Affero General Public License, version 3 (`AGPL-3.0-only`), instead of MIT. Running it as it is asks nothing new of you. If you distribute it, or let other people use a version that you changed over a network, you have to offer them its source code under the same license. Versions 0.1 to 0.3 stay under MIT.
 - The counts of Open by scan mode open the findings of that mode, and one found in two modes counts in both.
 - The api reads `ZAP_TIMEOUT` too, to warn about sessions that end before the scan does. `docker-compose.yml` already passes it: only a deployment with its own Compose file and another value has to add it.
 - The worker needs `SECRETS_ENCRYPTION_KEY` too, and does not start without it. `docker-compose.yml` already passes it: only a deployment with its own Compose file has to add it.
