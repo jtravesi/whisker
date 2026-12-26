@@ -33,6 +33,10 @@ const (
 	MaxEvidence     = 1024
 	MaxMessage      = 16 << 10
 	MaxURLs         = 500
+	// MaxFlowSteps is between the source and the sink of a value's path. Its
+	// code has the limit of the lines around, and its parameters MaxParam.
+	MaxFlowSteps  = 20
+	MaxFlowParams = 10
 )
 
 var (
@@ -118,6 +122,14 @@ func checkFinding(f Finding) error {
 			}
 		}
 	}
+	if f.Flow != nil {
+		if f.Category != CategorySAST {
+			return errors.New("the path of a value is for code only")
+		}
+		if err := checkFlow(*f.Flow, text); err != nil {
+			return fmt.Errorf("path of the value: %w", err)
+		}
+	}
 	// Each category has its own location and nothing of the others.
 	lines := f.StartLine >= 1 && f.EndLine >= f.StartLine && f.EndLine <= math.MaxInt32
 	noCode := f.StartCol == 0 && f.EndCol == 0 && f.Snippet == ""
@@ -149,6 +161,37 @@ func checkFinding(f Finding) error {
 		return checkHTTP(*f.HTTP, text)
 	default:
 		return errors.New("bad category")
+	}
+	return nil
+}
+
+func checkFlow(w Flow, text func(name, v string, minLen, maxLen int) error) error {
+	last := len(w.Steps) - 1
+	if last < 1 || last > MaxFlowSteps+1 || len(w.Params) > MaxFlowParams {
+		return errors.New("bad number of steps or parameters")
+	}
+	for i, s := range w.Steps {
+		kind := StepMiddle
+		switch i {
+		case 0:
+			kind = StepSource
+		case last:
+			kind = StepSink
+		}
+		if s.Kind != kind || !CleanPath(s.File) || s.Line < 1 || s.Line > math.MaxInt32 || strings.Contains(s.Code, "\n") {
+			return fmt.Errorf("bad step %d", i)
+		}
+		if err := text("code of a step", s.Code, 0, MaxContextLine); err != nil {
+			return err
+		}
+	}
+	for _, p := range w.Params {
+		if !slices.Contains(ParamPlaces, p.Place) {
+			return errors.New("bad place of a parameter")
+		}
+		if err := text("parameter", p.Name, 1, MaxParam); err != nil {
+			return err
+		}
 	}
 	return nil
 }

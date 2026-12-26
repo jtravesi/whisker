@@ -28,11 +28,12 @@ import (
 )
 
 // want is what the application has: rule, file and line, and the generic
-// rule whose vulnerability it is.
+// rule whose vulnerability it is. Then, for the rules that follow values, the
+// parameter and the lines from the source to the sink.
 var want = []string{
-	"express-open-redirect orphan.js:4 (js-open-redirect-request)",
-	"express-sqli lib/run.ts:4",
-	"express-sqli services/users.js:5 (js-sqli-string-building)",
+	"express-open-redirect orphan.js:4 (js-open-redirect-request) to@query > orphan.js:4 > orphan.js:4",
+	"express-sqli lib/run.ts:4 id@path > routes/items.ts:5 > routes/items.ts:6 > services/items.ts:4 > services/items.ts:5 > lib/run.ts:3 > lib/run.ts:4",
+	"express-sqli services/users.js:5 (js-sqli-string-building) name@query > server.js:8 > server.js:8 > services/users.js:4 > services/users.js:5",
 	"js-sqli-string-building services/users.js:10",
 }
 
@@ -110,6 +111,14 @@ func verify() error {
 		}
 		if f.Context == nil {
 			s += " without the lines around"
+		}
+		if w := f.Flow; w != nil {
+			for _, p := range w.Params {
+				s += " " + p.Name + "@" + p.Place
+			}
+			for _, x := range w.Steps {
+				s += fmt.Sprintf(" > %s:%d", x.File, x.Line)
+			}
 		}
 		got = append(got, s)
 	}

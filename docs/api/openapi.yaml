@@ -4633,6 +4633,8 @@ components:
           description: Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed.
         context:
           $ref: "#/components/schemas/CodeContext"
+        data_flow:
+          $ref: "#/components/schemas/DataFlow"
         dependency:
           type: object
           required: [package, installed_version, ecosystem]
@@ -4697,6 +4699,61 @@ components:
           items:
             type: integer
             format: int64
+
+    DataFlow:
+      type: object
+      description: >-
+        How a value gets from the request to a `sast` finding (F-004). Only for the rules that
+        follow values, and only in the `location` of a single vulnerability. Like `context`, it
+        is absent when it is not known and until its last scan ends.
+      required: [steps, parameters]
+      properties:
+        steps:
+          type: array
+          description: The source, up to 20 steps, and the sink, in this order
+          items:
+            $ref: "#/components/schemas/DataFlowStep"
+        parameters:
+          type: array
+          description: >-
+            Parameters of the request that get to the dangerous call, at most 10. Empty when
+            the code does not say which ones they are.
+          items:
+            $ref: "#/components/schemas/RequestParameter"
+
+    DataFlowStep:
+      type: object
+      required: [kind, file, line, code, hidden]
+      properties:
+        kind:
+          type: string
+          enum: [source, step, sink]
+          description: Where the value enters, a line that it goes through, or the dangerous call
+        file:
+          type: string
+          description: Path relative to the code root
+        line:
+          type: integer
+          format: int64
+        code:
+          type: string
+          description: >-
+            One line of the scanned project, cut when it is very long; for the source, only the
+            value. Plain text; escape it when displayed.
+        hidden:
+          type: boolean
+          description: The scan found a secret in this line, so `code` is empty (SEC-42)
+
+    RequestParameter:
+      type: object
+      required: [name, in]
+      properties:
+        name:
+          type: string
+          example: q
+        in:
+          type: string
+          enum: [query, body, path, header, cookie]
 
     HttpMessage:
       type: object

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import { Icon } from "../../components/icons.tsx";
@@ -186,6 +186,40 @@ export function CodePanel({ location }: { location: FindingLocation }) {
         </div>
       ))}
     </pre>
+  );
+}
+
+const stepNames = { source: "Source", step: "Step", sink: "Sink" };
+
+/**
+ * How the value gets from the request to the flaw (design: FindingDetail,
+ * Location · code). Plain text only (SEC-16).
+ */
+export function DataFlow({ flow }: { flow: NonNullable<FindingLocation["data_flow"]> }) {
+  const title = useId();
+  return (
+    <div className={s.flow}>
+      <h4 id={title} className={s.flowTitle}>
+        Data flow
+      </h4>
+      <ol aria-labelledby={title} className={s.flowSteps}>
+        {flow.steps.map((x, i) => (
+          <li key={i} className={s.flowStep}>
+            <span className={s.flowKind}>{stepNames[x.kind]}</span>
+            <span className={s.flowPlace}>
+              {x.hidden ? (
+                <span className={s.flowHidden}>Hidden: this line has a secret</span>
+              ) : (
+                <span className={s.flowCode}>{x.code}</span>
+              )}
+              <span className={s.flowFile}>
+                <bdi>{x.file}</bdi>:{x.line}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 

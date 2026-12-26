@@ -19,6 +19,7 @@ import {
 import { AffectedUrls, HttpPanel } from "../features/findings/http.tsx";
 import {
   CodePanel,
+  DataFlow,
   CopyButton,
   DependencyPanel,
   FoundAsChips,
@@ -180,6 +181,7 @@ function LocationSection({
             <CopyButton label="Copy path" text={file} />
           </div>
           <CodePanel location={f.location} />
+          {f.location.data_flow && <DataFlow flow={f.location.data_flow} />}
         </>
       )}
     </section>

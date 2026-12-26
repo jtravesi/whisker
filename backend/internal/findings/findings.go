@@ -127,6 +127,28 @@ type CodeContext struct {
 	Hidden        []int32
 }
 
+// Flow is how a value gets from a request to a flaw: plain text too.
+type Flow struct {
+	// Steps start with the source and end with the sink.
+	Steps []FlowStep
+	// Params of the request that carry it, if they are known.
+	Params []FlowParam
+}
+
+// FlowStep is a line that the value goes through.
+type FlowStep struct {
+	Kind, File string
+	Line       int32
+	Code       string
+	// Hidden: the scan found a secret in the line, so Code is empty (SEC-42).
+	Hidden bool
+}
+
+// FlowParam is a parameter of a request, and the part that it is in.
+type FlowParam struct {
+	Name, Place string
+}
+
 // HTTP is where a scan of a target found something. It comes from the scanned
 // application: plain text (SEC-16).
 type HTTP struct {
@@ -344,6 +366,9 @@ type Detail struct {
 	Vulnerability
 	// Evidence is the lead's, for findings of a target, or nil.
 	Evidence *Evidence
+	// Flow is how the value gets to the lead, for findings of code whose rule
+	// follows values, or nil.
+	Flow *Flow
 	// AttackPatterns are the CAPEC ones related to its CWE IDs, the lead's
 	// first.
 	AttackPatterns []taxonomy.AttackPattern
@@ -568,6 +593,8 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 		if !r.LastScanFinished {
 			// Its secrets may not be known yet, so nor which lines have one.
 			vs[0].Lead.Context = nil
+		} else if d.Flow, err = flow(ctx, q, r.Finding.ID); err != nil {
+			return err
 		}
 		last, err := complete(ctx, q, vs)
 		if err != nil {
@@ -606,6 +633,25 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, projectID, id uuid.
 		return Detail{}, err
 	}
 	return d, nil
+}
+
+func flow(ctx context.Context, q *sqlc.Queries, finding uuid.UUID) (*Flow, error) {
+	steps, err := q.ListFindingFlow(ctx, finding)
+	if err != nil || len(steps) == 0 {
+		return nil, err
+	}
+	params, err := q.ListFindingParams(ctx, finding)
+	if err != nil {
+		return nil, err
+	}
+	w := &Flow{}
+	for _, s := range steps {
+		w.Steps = append(w.Steps, FlowStep{Kind: s.Kind, File: s.FilePath, Line: s.Line, Code: s.Code, Hidden: s.Hidden})
+	}
+	for _, p := range params {
+		w.Params = append(w.Params, FlowParam{Name: p.Name, Place: p.Place})
+	}
+	return w, nil
 }
 
 func evidence(ctx context.Context, q *sqlc.Queries, finding uuid.UUID) (*Evidence, error) {

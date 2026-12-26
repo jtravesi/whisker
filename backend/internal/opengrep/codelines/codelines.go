@@ -97,12 +97,14 @@ func Clean(side string) []string {
 		if side == "" || len(lines) == Lines {
 			break
 		}
-		lines = append(lines, cut(line))
+		lines = append(lines, Cut(line))
 	}
 	return lines
 }
 
-func cut(line string) string {
+// Cut returns one line as valid UTF-8 without NUL characters, and at most
+// MaxLine bytes long.
+func Cut(line string) string {
 	line = strings.TrimSuffix(line, "\r")
 	long := len(line) > MaxLine
 	if long {

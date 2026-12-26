@@ -153,6 +153,16 @@ func toVulnerabilityDetail(d findings.Detail) VulnerabilityDetail {
 			out.Location.Context.HiddenLines[i] = int64(n)
 		}
 	}
+	if w := d.Flow; w != nil {
+		flow := &DataFlow{Steps: make([]DataFlowStep, len(w.Steps)), Parameters: make([]RequestParameter, len(w.Params))}
+		for i, s := range w.Steps {
+			flow.Steps[i] = DataFlowStep{Kind: DataFlowStepKind(s.Kind), File: s.File, Line: int64(s.Line), Code: s.Code, Hidden: s.Hidden}
+		}
+		for i, p := range w.Params {
+			flow.Parameters[i] = RequestParameter{Name: p.Name, In: RequestParameterIn(p.Place)}
+		}
+		out.Location.DataFlow = flow
+	}
 	if e := d.Evidence; e != nil {
 		out.Evidence = &HttpEvidence{
 			FoundAs: toFoundAs(e.FoundAs), Request: toHTTPMessage(e.Request), Response: toHTTPMessage(e.Response),

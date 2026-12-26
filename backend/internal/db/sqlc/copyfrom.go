@@ -91,6 +91,79 @@ func (q *Queries) InsertFindingEvidence(ctx context.Context, arg []InsertFinding
 	return q.db.CopyFrom(ctx, []string{"finding_evidence"}, []string{"finding_id", "evidence", "request", "request_cut", "request_binary_type", "request_binary_size", "response", "response_cut", "response_binary_type", "response_binary_size", "urls", "urls_total", "session_lost"}, &iteratorForInsertFindingEvidence{rows: arg})
 }
 
+// iteratorForInsertFindingFlow implements pgx.CopyFromSource.
+type iteratorForInsertFindingFlow struct {
+	rows                 []InsertFindingFlowParams
+	skippedFirstNextCall bool
+}
+
+func (r *iteratorForInsertFindingFlow) Next() bool {
+	if len(r.rows) == 0 {
+		return false
+	}
+	if !r.skippedFirstNextCall {
+		r.skippedFirstNextCall = true
+		return true
+	}
+	r.rows = r.rows[1:]
+	return len(r.rows) > 0
+}
+
+func (r iteratorForInsertFindingFlow) Values() ([]interface{}, error) {
+	return []interface{}{
+		r.rows[0].FindingID,
+		r.rows[0].Position,
+		r.rows[0].Kind,
+		r.rows[0].FilePath,
+		r.rows[0].Line,
+		r.rows[0].Code,
+	}, nil
+}
+
+func (r iteratorForInsertFindingFlow) Err() error {
+	return nil
+}
+
+// How the value of a code finding gets to it, with the finding.
+func (q *Queries) InsertFindingFlow(ctx context.Context, arg []InsertFindingFlowParams) (int64, error) {
+	return q.db.CopyFrom(ctx, []string{"finding_flow"}, []string{"finding_id", "position", "kind", "file_path", "line", "code"}, &iteratorForInsertFindingFlow{rows: arg})
+}
+
+// iteratorForInsertFindingParams implements pgx.CopyFromSource.
+type iteratorForInsertFindingParams struct {
+	rows                 []InsertFindingParamsParams
+	skippedFirstNextCall bool
+}
+
+func (r *iteratorForInsertFindingParams) Next() bool {
+	if len(r.rows) == 0 {
+		return false
+	}
+	if !r.skippedFirstNextCall {
+		r.skippedFirstNextCall = true
+		return true
+	}
+	r.rows = r.rows[1:]
+	return len(r.rows) > 0
+}
+
+func (r iteratorForInsertFindingParams) Values() ([]interface{}, error) {
+	return []interface{}{
+		r.rows[0].FindingID,
+		r.rows[0].Position,
+		r.rows[0].Name,
+		r.rows[0].Place,
+	}, nil
+}
+
+func (r iteratorForInsertFindingParams) Err() error {
+	return nil
+}
+
+func (q *Queries) InsertFindingParams(ctx context.Context, arg []InsertFindingParamsParams) (int64, error) {
+	return q.db.CopyFrom(ctx, []string{"finding_params"}, []string{"finding_id", "position", "name", "place"}, &iteratorForInsertFindingParams{rows: arg})
+}
+
 // iteratorForInsertFindings implements pgx.CopyFromSource.
 type iteratorForInsertFindings struct {
 	rows                 []InsertFindingsParams

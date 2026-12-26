@@ -227,12 +227,18 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 		}
 	}
 	findings := make([]scans.Finding, 0, len(out.Results))
+	badFlows := 0
 	dropped := map[string]int{}
 	for i, r := range out.Results {
 		f, reason := t.finding(r)
 		if reason != "" {
 			dropped[reason]++
 			continue
+		}
+		if r.Flow != nil {
+			if f.Flow = flow(*r.Flow); f.Flow == nil {
+				badFlows++
+			}
 		}
 		if a, ok := around[i]; ok {
 			c := scans.CodeContext{Before: codelines.Clean(a.Before), After: codelines.Clean(a.After)}
@@ -244,6 +250,9 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 	}
 	for reason, n := range dropped {
 		log.WarnContext(ctx, "opengrep results dropped", "reason", reason, "count", n)
+	}
+	if badFlows > 0 {
+		log.WarnContext(ctx, "opengrep results kept without the path of their value, which is not valid", "count", badFlows)
 	}
 	counts, unanalysed := files(out, flows.Failed)
 	incomplete := false
@@ -410,6 +419,36 @@ func (t *Tool) finding(r result) (scans.Finding, string) {
 		EndLine: int(r.End.Line), EndCol: int(r.End.Col),
 		Snippet: Snippet(r.Extra.Lines),
 	}, ""
+}
+
+// flow normalises the path of a value, or returns nil if it is not valid.
+func flow(w codelines.Flow) *scans.Flow {
+	last := len(w.Steps) - 1
+	if last < 1 || last > codelines.MaxSteps+1 {
+		return nil
+	}
+	out := &scans.Flow{}
+	for i, s := range w.Steps {
+		kind, want := scans.StepMiddle, codelines.StepMiddle
+		switch i {
+		case 0:
+			kind, want = scans.StepSource, codelines.StepSource
+		case last:
+			kind, want = scans.StepSink, codelines.StepSink
+		}
+		file, ok := relPath(s.Path)
+		if !ok || s.Kind != want || s.Line < 1 || s.Line > math.MaxInt32 {
+			return nil
+		}
+		code, _, _ := strings.Cut(s.Code, "\n")
+		out.Steps = append(out.Steps, scans.FlowStep{Kind: kind, File: file, Line: int(s.Line), Code: codelines.Cut(code)})
+	}
+	for _, p := range w.Params {
+		if len(out.Params) < codelines.MaxParams && codelines.ValidParam(p) {
+			out.Params = append(out.Params, scans.FlowParam{Name: p.Name, Place: p.In})
+		}
+	}
+	return out
 }
 
 // relPath returns p relative to the code root, if it is a clean path in it.

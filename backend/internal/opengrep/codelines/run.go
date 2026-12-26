@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -41,7 +42,7 @@ type Config struct {
 	FlowMemory int
 }
 
-// maxTime is the most time to spend on the lines.
+// maxTime is the most time to spend on reading the code of the results.
 const maxTime = 30 * time.Second
 
 // Run runs Opengrep with args and passes its output on as it comes. Then it
@@ -84,6 +85,11 @@ func Run(ctx context.Context, cfg Config, args []string, stdout, stderr io.Write
 			log.Warn("the rules that follow values did not finish", "error", err)
 		}
 		f.FirstInMemory = memErr == nil
+		if missing, err := addFlows(cfg, f.Results, soon(cfg, maxTime/2)); err != nil {
+			log.Warn("no paths of the values", "error", err)
+		} else if missing > 0 {
+			log.Warn("results without the path of the value", "count", missing)
+		}
 		n, err := writeFlows(f, left, stdout)
 		if err != nil {
 			return 1, err
@@ -100,6 +106,15 @@ func Run(ctx context.Context, cfg Config, args []string, stdout, stderr io.Write
 		log.Warn("results without the lines around them", "count", missing)
 	}
 	return 0, nil
+}
+
+// soon is when to stop reading the code, in at most some time.
+func soon(cfg Config, limit time.Duration) time.Time {
+	until := time.Now().Add(limit)
+	if cfg.Deadline.Before(until) {
+		return cfg.Deadline
+	}
+	return until
 }
 
 // keeper keeps what is written to it, up to a limit.
@@ -125,7 +140,14 @@ func writeFlows(f Flows, left int, stdout io.Writer) (int, error) {
 		return 0, err
 	}
 	if len(line)+1 > left {
-		return 0, nil
+		// The results matter more than their paths.
+		f.Results = slices.Clone(f.Results)
+		for i := range f.Results {
+			f.Results[i].Flow = nil
+		}
+		if line, err = encodeFlows(f); err != nil || len(line)+1 > left {
+			return 0, err
+		}
 	}
 	if _, err := stdout.Write(append([]byte("\n"), line...)); err != nil {
 		return 0, err
@@ -160,10 +182,7 @@ func add(cfg Config, results []Result, left int, stdout io.Writer) (int, error) 
 	_ = w.WriteByte('\n') // a bufio.Writer keeps its first error for Flush
 	_, _ = w.Write(prefix)
 	written := 0
-	until := time.Now().Add(maxTime)
-	if cfg.Deadline.Before(until) {
-		until = cfg.Deadline
-	}
+	until := soon(cfg, maxTime)
 	for _, path := range files {
 		if time.Now().After(until) {
 			break // the rest are counted as missing
@@ -239,6 +258,10 @@ func open(root *os.Root, dir, path string) (*file, error) {
 	if bytes.IndexByte(data, 0) >= 0 {
 		return nil, errors.New("not text")
 	}
+	return newFile(data), nil
+}
+
+func newFile(data []byte) *file {
 	f := &file{data: data}
 	for at := 0; at < len(data); {
 		f.starts = append(f.starts, int32(at)) //nolint:gosec // bounded by maxFile
@@ -248,7 +271,7 @@ func open(root *os.Root, dir, path string) (*file, error) {
 		}
 		at += n + 1
 	}
-	return f, nil
+	return f
 }
 
 // lines returns the lines from first to last that exist, counted from 1.
@@ -261,7 +284,7 @@ func (f *file) lines(first, last int) string {
 		}
 		line := bytes.TrimSuffix(bytes.TrimSuffix(f.data[f.starts[n-1]:end], []byte("\n")), []byte("\r"))
 		// Of a longer line, only as much as cut needs to see that it is.
-		b.WriteString(cut(string(line[:min(len(line), MaxLine+1)])))
+		b.WriteString(Cut(string(line[:min(len(line), MaxLine+1)])))
 		b.WriteByte('\n')
 	}
 	return b.String()

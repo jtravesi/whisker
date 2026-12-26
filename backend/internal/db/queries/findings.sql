@@ -48,6 +48,38 @@ SET context_before = ARRAY(
 FROM hits
 WHERE f.id = hits.id;
 
+-- The same for the steps of the path of a value.
+-- name: HideSecretSteps :execrows
+WITH secrets AS (
+    SELECT s.file_path, range_agg(int8range(s.start_line, s.end_line, '[]')) AS lines
+    FROM findings s
+    WHERE s.scan_id = @scan_id AND s.category = 'secrets'
+    GROUP BY s.file_path
+)
+UPDATE finding_flow w
+SET code = '', hidden = true
+FROM findings f, secrets
+WHERE f.scan_id = @scan_id AND f.category = 'sast' AND w.finding_id = f.id AND NOT w.hidden
+  AND secrets.file_path = w.file_path AND secrets.lines @> w.line::bigint;
+
+-- How the value of a code finding gets to it, with the finding.
+-- name: InsertFindingFlow :copyfrom
+INSERT INTO finding_flow (finding_id, position, kind, file_path, line, code)
+VALUES (@finding_id, @position, @kind, @file_path, @line, @code);
+
+-- name: InsertFindingParams :copyfrom
+INSERT INTO finding_params (finding_id, position, name, place)
+VALUES (@finding_id, @position, @name, @place);
+
+-- The caller may see the finding, whose scan has finished: until then, a
+-- secret of one of these lines may not be known.
+-- name: ListFindingFlow :many
+SELECT * FROM finding_flow WHERE finding_id = @finding_id ORDER BY position;
+
+-- The caller may see the finding.
+-- name: ListFindingParams :many
+SELECT * FROM finding_params WHERE finding_id = @finding_id ORDER BY position;
+
 -- What shows the findings of a target, with them.
 -- name: InsertFindingEvidence :copyfrom
 INSERT INTO finding_evidence (

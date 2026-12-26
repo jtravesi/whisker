@@ -465,6 +465,8 @@ Where the app will differ from the design, because of the specs:
 - Scan numbers, limits, versions, files and flaws of the sample data are illustrative.
 
 States the specs need that are not drawn, to be built from the drawn patterns:
+- A step of the data flow in a line with a secret: "Hidden: this line has a secret", as in the code. A finding of code with no known path has no "Data flow".
+- The parameter of a finding of code is only in the API until the page of a correlated finding shows it.
 - A finding with more than one possible relation: one notice, with a link to each.
 - The routes of a scan whose code was deleted: the panel says that they were deleted with it.
 - More than 5,000 routes: the panel says how many are not kept.

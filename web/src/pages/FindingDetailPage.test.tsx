@@ -180,6 +180,43 @@ describe("FindingDetailPage", () => {
     expect(document.querySelector("pre b")).toBeNull();
   });
 
+  it("shows how the value gets to the flaw, as text", async () => {
+    const { location } = vulnerability();
+    setup(
+      project(),
+      vulnerability({
+        location: {
+          ...location,
+          data_flow: {
+            steps: [
+              { kind: "source", file: "src/in.js", line: 3, code: "req.query.q", hidden: false },
+              { kind: "step", file: "src/in.js", line: 4, code: "", hidden: true },
+              { kind: "sink", file: "src/db.js", line: 9, code: "<b>query</b>(q)", hidden: false },
+            ],
+            parameters: [{ name: "q", in: "query" }],
+          },
+        },
+      }),
+    );
+    const flow = await screen.findByRole("list", { name: "Data flow" });
+    expect(
+      within(flow)
+        .getAllByRole("listitem")
+        .map((l) => l.textContent),
+    ).toEqual([
+      "Sourcereq.query.qsrc/in.js:3",
+      "StepHidden: this line has a secretsrc/in.js:4",
+      "Sink<b>query</b>(q)src/db.js:9",
+    ]);
+    expect(flow.querySelector("b")).toBeNull();
+  });
+
+  it("has no data flow when it is not known", async () => {
+    setup(project(), vulnerability());
+    await screen.findByRole("region", { name: "Location · code" });
+    expect(screen.queryByText("Data flow")).toBeNull();
+  });
+
   it("numbers the snippet from the finding's line and highlights it", async () => {
     setup(
       project(),
