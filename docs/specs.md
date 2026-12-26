@@ -248,7 +248,7 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
 - Opengrep's output is untrusted and size-capped; over the cap, the job fails with the reason "output too large". Raw output is not stored, only the normalised findings.
 
 **Generic rule pack**
-- About 20 to 30 rules written by the project (MIT), in `rules/generic/`, for JavaScript/TypeScript, Python, Java, PHP and Go. They cover high-value weaknesses: SQL injection by string building (CWE-89), OS command injection (CWE-78), code injection and `eval` (CWE-94, CWE-95), path traversal (CWE-22), unsafe deserialisation (CWE-502), XML parsers open to external entities (CWE-611), TLS certificate checks disabled (CWE-295), weak hashing of passwords and weak ciphers or ECB mode (CWE-327, CWE-328), insecure randomness for security values (CWE-338), open redirect (CWE-601), and cookies without the Secure or HttpOnly flag (CWE-614, CWE-1004).
+- About 20 to 30 rules written by the project (AGPL-3.0), in `rules/generic/`, for JavaScript/TypeScript, Python, Java, PHP and Go. They cover high-value weaknesses: SQL injection by string building (CWE-89), OS command injection (CWE-78), code injection and `eval` (CWE-94, CWE-95), path traversal (CWE-22), unsafe deserialisation (CWE-502), XML parsers open to external entities (CWE-611), TLS certificate checks disabled (CWE-295), weak hashing of passwords and weak ciphers or ECB mode (CWE-327, CWE-328), insecure randomness for security values (CWE-338), open redirect (CWE-601), and cookies without the Secure or HttpOnly flag (CWE-614, CWE-1004).
 - Every rule carries this metadata:
   - `cwe`: one or more CWE IDs;
   - `owasp`: the OWASP Top 10:2025 category, consistent with the CWE through MITRE view 1450;

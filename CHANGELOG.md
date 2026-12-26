@@ -11,6 +11,7 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 - **Gray box scans**: ZAP scans a target signed in as one of its test users, once its login test passes. whisker keeps the session during the whole scan: it renews it before it ends, signs in again when it is lost, and repeats what was answered without it. If it cannot sign in, the scan fails and says why. The credentials and the session are hidden in the results. For now only through the API: their screens come later in 0.4.
 
 ### Changed
+- **License**: whisker is now under the GNU Affero General Public License, version 3 (`AGPL-3.0-only`), instead of MIT. Running it as it is asks nothing new of you. If you distribute it, or let other people use a version that you changed over a network, you have to offer them its source code under the same license. Versions 0.1 to 0.3 stay under MIT.
 - The worker needs `SECRETS_ENCRYPTION_KEY` too, and does not start without it. `docker-compose.yml` already passes it: only a deployment with its own Compose file has to add it.
 
 ### Fixed

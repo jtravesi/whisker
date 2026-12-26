@@ -21,7 +21,8 @@ info:
     `{projectId}` declares one of them. A project the caller cannot see answers 404,
     the same as one that does not exist.
   license:
-    name: MIT
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
 paths:
   /api/v1/health:
     get:
