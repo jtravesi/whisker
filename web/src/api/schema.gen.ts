@@ -1184,6 +1184,11 @@ export interface components {
             restrictions: components["schemas"]["SessionRestriction"][];
             /** @description Send as `X-CSRF-Token` on every state-changing request */
             csrf_token: string;
+            /**
+             * Format: uri
+             * @description Where the source code of this whisker is, if whoever runs it has set an address of their own (`SOURCE_URL`). Without it, the code is that of the version in whisker's repository.
+             */
+            source_url?: string;
         };
         MfaSetup: {
             /** @description Base32 secret for manual entry */

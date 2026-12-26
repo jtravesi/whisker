@@ -62,7 +62,7 @@ func (s *Server) Login(ctx context.Context, req LoginRequestObject) (LoginRespon
 	}
 	cookie := sessionCookie(token, s.auth.SessionMaxAge())
 	return Login200JSONResponse{
-		Body:    LoginResponse{User: currentUser(p)},
+		Body:    LoginResponse{User: s.currentUser(p)},
 		Headers: Login200ResponseHeaders{SetCookie: &cookie},
 	}, nil
 }
@@ -86,13 +86,17 @@ func (s *Server) GetCurrentUser(ctx context.Context, _ GetCurrentUserRequestObje
 	if !ok {
 		return nil, errors.New("current user without principal")
 	}
-	return GetCurrentUser200JSONResponse(currentUser(p)), nil
+	return GetCurrentUser200JSONResponse(s.currentUser(p)), nil
 }
 
-func currentUser(p auth.Principal) CurrentUser {
+func (s *Server) currentUser(p auth.Principal) CurrentUser {
 	restrictions := make([]SessionRestriction, 0, len(p.Restrictions))
 	for _, r := range p.Restrictions {
 		restrictions = append(restrictions, SessionRestriction(r))
+	}
+	var source *string
+	if s.SourceURL != "" {
+		source = &s.SourceURL
 	}
 	return CurrentUser{
 		Id:           p.UserID,
@@ -102,6 +106,7 @@ func currentUser(p auth.Principal) CurrentUser {
 		MfaEnabled:   p.MFAEnabled,
 		Restrictions: restrictions,
 		CsrfToken:    p.CSRFToken,
+		SourceUrl:    source,
 	}
 }
 

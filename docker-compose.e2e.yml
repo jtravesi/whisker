@@ -58,6 +58,8 @@ services:
       # web/e2e/helpers.ts), as an operator's reverse proxy would.
       TRUSTED_PROXIES: 127.0.0.1/32
       ZAP_TIMEOUT: &zap-timeout 6m
+      # Never opened: the tests only read the link.
+      SOURCE_URL: https://git.example.com/whisker-fork
     volumes:
       - uploads:/var/lib/whisker/uploads
       - gateway-socket:/run/whisker-gateway:ro

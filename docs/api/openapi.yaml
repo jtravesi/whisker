@@ -2126,6 +2126,13 @@ components:
         csrf_token:
           type: string
           description: Send as `X-CSRF-Token` on every state-changing request
+        source_url:
+          type: string
+          format: uri
+          description: >-
+            Where the source code of this whisker is, if whoever runs it has set an address of
+            their own (`SOURCE_URL`). Without it, the code is that of the version in whisker's
+            repository.
 
     MfaSetup:
       type: object

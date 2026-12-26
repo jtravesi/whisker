@@ -69,6 +69,10 @@ test("the bootstrap admin must set up MFA, then reaches Account", async ({ page 
 test("signing out and in again asks for a code", async ({ page }) => {
   await openAsAdmin(page);
   await expect(page.getByRole("complementary")).toContainText(/whisker v\d+\.\d+\.\d+/);
+  // The address set in docker-compose.e2e.yml (F-016). It is not opened.
+  await expect(
+    page.getByRole("link", { name: "Source code (opens in a new tab)" }),
+  ).toHaveAttribute("href", "https://git.example.com/whisker-fork");
   await page.getByRole("button", { name: /Admin/ }).click();
   await shot(page, "user-menu");
   await page.getByRole("menuitem", { name: "Log out" }).click();

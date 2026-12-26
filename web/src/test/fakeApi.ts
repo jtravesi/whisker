@@ -38,4 +38,5 @@ export const adminUser = {
   mfa_enabled: true,
   restrictions: [] as ("mfa_enrollment" | "password_change")[],
   csrf_token: "csrf-1",
+  source_url: undefined as string | undefined,
 };

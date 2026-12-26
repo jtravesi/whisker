@@ -159,6 +159,12 @@ const paths = {
     </>
   ),
   running: <path d="M12 3a9 9 0 109 9" />,
+  newTab: (
+    <>
+      <path d="M14 4h6v6M20 4l-9 9" />
+      <path d="M18 14v6H4V6h6" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;
