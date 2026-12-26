@@ -3,7 +3,7 @@
 Guidance for Claude Code in this repository. Read it at the start of every session.
 
 ## Project
-**whisker**: open source tool (MIT) that **aggregates open source security tools** to analyse web applications: SAST (Opengrep, plus SCA and secrets scanning), DAST (OWASP ZAP and targeted tools) in black box, gray box and white box modes. It unifies all results in a web dashboard for triage and reporting. Every finding is mapped to **CWE (MITRE)** and **OWASP Top 10:2025** and scored with **CVSS**.
+**whisker**: open source tool (AGPL-3.0) that **aggregates open source security tools** to analyse web applications: SAST (Opengrep, plus SCA and secrets scanning), DAST (OWASP ZAP and targeted tools) in black box, gray box and white box modes. It unifies all results in a web dashboard for triage and reporting. Every finding is mapped to **CWE (MITRE)** and **OWASP Top 10:2025** and scored with **CVSS**.
 
 ## Source of truth
 | File | Contents |
