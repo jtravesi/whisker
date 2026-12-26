@@ -332,6 +332,50 @@ func TestParsePathOfTheValue(t *testing.T) {
 	}
 }
 
+// The routes are output of a tool too: a bad one is not kept, and the rest is.
+func TestParseRoutes(t *testing.T) {
+	parse := func(line string) scans.Outcome {
+		t.Helper()
+		out, err := newTestTool(t).Parse(context.Background(), testJob(), jobResult(fakeOutput(res("py-code-injection-eval", "/src/a.py", 1, 1, 1, 2, "x"))+"\n"+line))
+		if err != nil || len(out.Findings) != 1 {
+			t.Fatalf("%+v, %v", out.Findings, err)
+		}
+		if err := scans.CheckOutcome(out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const place = `{"f":"b.js","s":3,"e":4}`
+	good := `{"m":"GET","p":"/a/:id<b>\u0000","f":"a.js","l":2,"c":[` + place + `],"t":[` + place + `],` +
+		`"a":[{"n":"id","in":"path"},{"n":"","in":"query"},{"n":"x","in":"moon"},{"n":"a\u0000","in":"body"}]}`
+	list := []string{good, `{"m":"USE","p":"x + 1","f":"a.js","l":3,"r":"path"}`}
+	for from, to := range map[string]string{
+		`"m":"GET"`: `"m":"BREW"`, `"f":"a.js"`: `"f":"/etc/passwd"`, `"l":2`: `"l":0`, `"f":"b.js"`: `"f":"../b.js"`, `"s":3`: `"s":5`,
+		`"e":4`: `"e":99999999999`, `"c":[` + place + `]`: `"c":[]`, `"p":"/a`: `"p":"/` + strings.Repeat("a", 2000),
+		`"t":[`: `"t":[` + strings.Repeat(place+",", 20), `"l":2,`: `"l":2,"r":"because",`,
+	} {
+		bad := strings.Replace(good, from, to, 1)
+		if bad == good {
+			t.Fatalf("%s is not there", from)
+		}
+		list = append(list, bad)
+	}
+	got := parse(`{"routes":[` + strings.Join(list, ",") + `],"total":90,"resolved":80,"partial":true}` + "\n").Routes
+	lines := []scans.CodeLines{{File: "b.js", From: 3, To: 4}}
+	want := &scans.Routes{Total: 90, Resolved: 80, Partial: true, List: []scans.Route{
+		{Method: "GET", Path: "/a/:id<b>", File: "a.js", Line: 2, Code: lines, Texts: lines, Params: []scans.FlowParam{{Name: "id", Place: "path"}}},
+		{Method: "USE", Path: "x + 1", File: "a.js", Line: 3, Reason: "path", Code: []scans.CodeLines{}, Texts: []scans.CodeLines{}},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+	for _, line := range []string{"", `{"routes":[`, `{"routes":[],"total":-1,"resolved":-1}`} {
+		if got := parse(line).Routes; got != nil {
+			t.Errorf("%q: %+v", line, got)
+		}
+	}
+}
+
 func TestTooManyFlows(t *testing.T) {
 	hits := func(rule string, n int) string {
 		rs := make([]string, n)
@@ -540,6 +584,7 @@ func FuzzParse(f *testing.F) {
 	}
 	f.Add([]byte(fakeOutput(res("py-code-injection-eval", "/src/a.py", 1, 1, 1, 2, "x"))))
 	f.Add([]byte(fakeOutput(res("py-code-injection-eval", "/src/a.py", 2, 1, 2, 2, "x")) + "\n" + `{"context":[{"r":0,"b":"a\n","a":"b\nc\n"}]}` + "\n"))
+	f.Add([]byte(fakeOutput() + "\n" + `{"routes":[{"m":"GET","p":"/a","f":"a.js","l":1,"c":[{"f":"a.js","s":1,"e":2}],"a":[{"n":"q","in":"query"}]}],"total":1,"resolved":1,"partial":false}`))
 	f.Add([]byte(`{"version":"x","results":[{"check_id":"py-cmdi-shell","path":"/src/../x"}]}`))
 	tool, err := New(testCfg, slog.New(slog.DiscardHandler))
 	if err != nil {

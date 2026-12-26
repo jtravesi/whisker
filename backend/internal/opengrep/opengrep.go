@@ -20,6 +20,7 @@ import (
 
 	"github.com/jtravesi/whisker/backend/internal/jobs"
 	"github.com/jtravesi/whisker/backend/internal/opengrep/codelines"
+	"github.com/jtravesi/whisker/backend/internal/opengrep/routes"
 	"github.com/jtravesi/whisker/backend/internal/scans"
 )
 
@@ -189,11 +190,11 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 	if !bytes.HasPrefix(res.Stdout, header) {
 		return scans.Outcome{}, fmt.Errorf("%w: the start of the output was rotated away", scans.ErrOutputTooLarge)
 	}
-	stdout, followed, added := codelines.Split(res.Stdout)
+	parts := codelines.Split(res.Stdout)
 	// Unmarshal, not a Decoder: no second copy of up to MaxOutputBytes, and
 	// trailing data is refused.
 	var out output
-	if err := json.Unmarshal(stdout, &out); err != nil {
+	if err := json.Unmarshal(parts.Tool, &out); err != nil {
 		return scans.Outcome{}, fmt.Errorf("decode opengrep output: %w", err)
 	}
 	if out.Version == nil {
@@ -204,9 +205,9 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 		return scans.Outcome{}, fmt.Errorf("%w: %d results", scans.ErrOutputTooLarge, len(out.Results))
 	}
 	flows := codelines.Flows{}
-	if followed != nil {
+	if parts.Flows != nil {
 		var err error
-		if flows, err = codelines.ReadFlows(followed); err != nil {
+		if flows, err = codelines.ReadFlows(parts.Flows); err != nil {
 			log.WarnContext(ctx, "the results of the rules that follow values are not valid", "error", err)
 			flows = codelines.Flows{}
 		}
@@ -219,9 +220,9 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 	}
 	out.Results = append(out.Results, flows.Results...)
 	var around map[int]codelines.Around
-	if added != nil {
+	if parts.Around != nil {
 		var err error
-		if around, err = codelines.Read(added, numbered); err != nil {
+		if around, err = codelines.Read(parts.Around, numbered); err != nil {
 			log.WarnContext(ctx, "the lines around the opengrep results are not valid", "error", err)
 			around = nil
 		}
@@ -266,9 +267,57 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 			unanalysed = append(unanalysed, rel)
 		}
 	}
+	var list *scans.Routes
+	if parts.Routes != nil {
+		found, err := routes.Read(parts.Routes)
+		if err != nil {
+			log.WarnContext(ctx, "the routes of the code are not valid", "error", err)
+		} else {
+			var bad int
+			if list, bad = codeRoutes(found); bad > 0 {
+				log.WarnContext(ctx, "routes of the code dropped, as they are not valid", "count", bad)
+			}
+		}
+	}
 	return scans.Outcome{
-		Findings: t.merge(findings), Files: counts, Unanalysed: unanalysed, FlowsIncomplete: incomplete,
+		Findings: t.merge(findings), Files: counts, Unanalysed: unanalysed, FlowsIncomplete: incomplete, Routes: list,
 	}, nil
+}
+
+// codeRoutes normalises the routes of the code, without those that are not
+// valid. It also returns how many these are.
+func codeRoutes(found routes.Found) (*scans.Routes, int) {
+	out := &scans.Routes{Total: min(found.Total, math.MaxInt32), Resolved: min(found.Resolved, math.MaxInt32), Partial: found.Partial}
+	places := func(ps []routes.Place) ([]scans.CodeLines, bool) {
+		all := make([]scans.CodeLines, len(ps))
+		for i, p := range ps {
+			if !scans.CleanPath(p.File) || p.From < 1 || p.To < p.From || p.To > math.MaxInt32 {
+				return nil, false
+			}
+			all[i] = scans.CodeLines{File: p.File, From: int(p.From), To: int(p.To)}
+		}
+		return all, len(ps) <= scans.MaxRoutePlaces
+	}
+	for _, r := range found.Routes {
+		code, ok := places(r.Code)
+		texts, ok2 := places(r.Texts)
+		if !ok || !ok2 || r.Line < 1 || r.Line > math.MaxInt32 {
+			continue
+		}
+		next := scans.Route{
+			Method: r.Method, Path: strings.ReplaceAll(strings.ToValidUTF8(r.Path, "\uFFFD"), "\x00", ""),
+			File: r.File, Line: int(r.Line), Reason: r.Reason, Code: code, Texts: texts,
+		}
+		for _, p := range r.Params {
+			if len(next.Params) < scans.MaxRouteParams && codelines.ValidParam(codelines.Param(p)) {
+				next.Params = append(next.Params, scans.FlowParam{Name: p.Name, Place: p.In})
+			}
+		}
+		if scans.CheckRoute(next) == nil {
+			out.List = append(out.List, next)
+		}
+	}
+	return out, len(found.Routes) - len(out.List)
 }
 
 // OutOfMemoryOK implements scans.MemoryTolerant: the rules that follow values
@@ -277,11 +326,11 @@ func (t *Tool) OutOfMemoryOK(res jobs.Result) bool {
 	if res.ExitCode != 0 {
 		return false
 	}
-	_, followed, _ := codelines.Split(res.Stdout)
-	if followed == nil {
+	parts := codelines.Split(res.Stdout)
+	if parts.Flows == nil {
 		return false
 	}
-	f, err := codelines.ReadFlows(followed)
+	f, err := codelines.ReadFlows(parts.Flows)
 	return err == nil && f.FirstInMemory && !f.Done
 }
 

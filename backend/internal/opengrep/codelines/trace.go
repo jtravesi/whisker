@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/jtravesi/whisker/backend/internal/opengrep/js"
 )
 
 // Flow is how a value gets from the request to a flaw.
@@ -84,7 +86,7 @@ type sources struct {
 
 type sourceFile struct {
 	*file
-	code code
+	code js.Code
 }
 
 // maxSources is how much code is kept in memory, in bytes. Its tokens take
@@ -107,9 +109,9 @@ func (s *sources) get(path string) *sourceFile {
 }
 
 // tokens returns those of a file, split only once.
-func (f *sourceFile) tokens() code {
+func (f *sourceFile) tokens() js.Code {
 	if f.code == nil {
-		f.code = tokenize(f.data)
+		f.code = js.Tokenize(f.data)
 	}
 	return f.code
 }
@@ -204,16 +206,16 @@ func (s *sources) flow(r Result, trace []traceStep) *Flow {
 func (f *sourceFile) expression(s traceStep) string {
 	c := f.tokens()
 	to := s.Location.End.Offset
-	i := c.at(to)
-	if _, a := c.access(i); a == named && !c.get(i).is("!") && c.get(i).kind == mark {
+	i := c.At(to)
+	if _, a := c.Access(i); a == js.Named && !c.Get(i).Is("!") && c.Get(i).Kind == js.Mark {
 		n := i + 1 // .name
 		switch {
-		case c[i].is("["):
+		case c[i].Is("["):
 			n = i + 2
-		case c[i+1].is("["):
+		case c[i+1].Is("["):
 			n = i + 3
 		}
-		to = c[n].end
+		to = c[n].End
 	}
 	source := string(f.data[s.Location.Start.Offset:to])
 	if strings.Contains(source, "\n") {

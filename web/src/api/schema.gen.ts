@@ -890,6 +890,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/scans/{scanId}/routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the routes that the scanned code declares
+         * @description Those of an Express application (F-004), in the order in which it looks at them. At most 5,000 of each scan are stored; `routes` in its Opengrep job counts all of them. They are deleted with the code (SEC-43). They come from the scanned code: plain text, never links (SEC-16).
+         */
+        get: operations["listScanRoutes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/scans/{scanId}/blocked-requests": {
         parameters: {
             query?: never;
@@ -2181,6 +2204,18 @@ export interface components {
             };
             /** @description The rules of `opengrep` that follow values did not finish, for lack of time or memory. Some of their findings may be missing; those of the generic rules are complete. Absent when they did. */
             flows_incomplete?: boolean;
+            /** @description The routes that the code declares, once `opengrep` is done, also after they are deleted. Absent when there is no JavaScript or TypeScript, and in scans of earlier versions. */
+            routes?: {
+                /** Format: int64 */
+                total: number;
+                /**
+                 * Format: int64
+                 * @description Those with a path that is a fixed text and a handler that is in the code
+                 */
+                resolved: number;
+                /** @description Part of the code was not read, for lack of time or because there is too much */
+                partial: boolean;
+            };
             /**
              * Format: int64
              * @description Lockfiles and manifests `trivy-sca` read, once done
@@ -2281,6 +2316,53 @@ export interface components {
             /** Format: int64 */
             count: number;
         };
+        ScanRouteList: {
+            routes: components["schemas"]["ScanRoute"][];
+            /**
+             * Format: int64
+             * @description How many of the stored ones match the filter
+             */
+            total: number;
+            /**
+             * @description `pending` until the scan has looked for secrets, because one of them can be in a path (SEC-42), and `deleted` after the code is. There are no routes in both.
+             * @enum {string}
+             */
+            state: "available" | "pending" | "deleted";
+        };
+        ScanRoute: {
+            /**
+             * @description `ALL` answers every method. `USE` too, in its path and in what is below it.
+             * @enum {string}
+             */
+            method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "ALL" | "USE";
+            /**
+             * @description With the prefix of its router and its parameters. If it is not a fixed text, it is the code that makes it. Plain text; escape it when displayed.
+             * @example /users/:id
+             */
+            path: string;
+            /** @description The scan found a secret where the path is written, so `path` is empty and its parameters are left out (SEC-42) */
+            path_hidden: boolean;
+            /** @description Where it is declared, relative to the code root */
+            file: string;
+            /** Format: int64 */
+            line: number;
+            unresolved_reason?: components["schemas"]["UnresolvedRouteReason"];
+            /** @description The function that handles it, when it is resolved */
+            handler?: {
+                file: string;
+                /** Format: int64 */
+                start_line: number;
+                /** Format: int64 */
+                end_line: number;
+            };
+            /** @description Those of the path, and those that its code reads by their name; at most 50 */
+            parameters: components["schemas"]["RequestParameter"][];
+        };
+        /**
+         * @description Its path is not a fixed text, what handles it is not in the uploaded code, or nothing in the code says where its router is used, so its path may need a prefix.
+         * @enum {string}
+         */
+        UnresolvedRouteReason: "path" | "code" | "router";
         BlockedRequestList: {
             requests: components["schemas"]["BlockedRequest"][];
             /**
@@ -4512,6 +4594,38 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listScanRoutes: {
+        parameters: {
+            query?: {
+                /** @description Only those that are resolved, or only those that are not */
+                resolved?: boolean;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of routes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanRouteList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listBlockedRequests: {

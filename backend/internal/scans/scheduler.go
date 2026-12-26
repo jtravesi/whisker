@@ -261,6 +261,8 @@ type Outcome struct {
 	// FlowsIncomplete: values were not followed between files, so what needs
 	// it may be missing. The files affected are in Unanalysed.
 	FlowsIncomplete bool
+	// Routes are those of the code, or nil if it was not read.
+	Routes *Routes
 	// Manifests and DatabaseUpdatedAt are set by dependency scans.
 	Manifests         *int
 	DatabaseUpdatedAt *time.Time
@@ -740,6 +742,10 @@ func (s *Scheduler) record(ctx context.Context, log *slog.Logger, job ToolJob, r
 		}
 		if out != nil {
 			params.FlowsIncomplete = out.FlowsIncomplete
+			if r := out.Routes; r != nil {
+				params.RoutesTotal, params.RoutesResolved = new(int32(r.Total)), new(int32(r.Resolved)) //nolint:gosec // checked by CheckOutcome
+				params.RoutesPartial = r.Partial
+			}
 			if out.Manifests != nil {
 				params.Manifests = new(int32(*out.Manifests)) //nolint:gosec // checked by CheckOutcome
 			}
@@ -762,11 +768,15 @@ func (s *Scheduler) record(ctx context.Context, log *slog.Logger, job ToolJob, r
 			if err := findingRows(job, out.Findings, now).insert(octx, q); err != nil {
 				return err
 			}
-			if job.Target == nil {
-				if _, err := q.HideSecretLines(octx, job.ScanID); err != nil {
-					return err
-				}
-				if _, err := q.HideSecretSteps(octx, job.ScanID); err != nil {
+		}
+		if out != nil && out.Routes != nil {
+			if err := storeRoutes(octx, q, job.ScanID, out.Routes.List); err != nil {
+				return err
+			}
+		}
+		if out != nil && job.Target == nil {
+			for _, hide := range []func(context.Context, uuid.UUID) (int64, error){q.HideSecretLines, q.HideSecretSteps, q.HideSecretRoutes} {
+				if _, err := hide(octx, job.ScanID); err != nil {
 					return err
 				}
 			}

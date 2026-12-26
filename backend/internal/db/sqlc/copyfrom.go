@@ -234,3 +234,46 @@ func (r iteratorForInsertFindings) Err() error {
 func (q *Queries) InsertFindings(ctx context.Context, arg []InsertFindingsParams) (int64, error) {
 	return q.db.CopyFrom(ctx, []string{"findings"}, []string{"id", "project_id", "scan_id", "scan_job_id", "tool", "tool_version", "category", "rule_id", "title", "description", "cwe", "owasp", "confidence", "cvss31_vector", "cvss31_score", "cvss31_estimated", "cvss40_vector", "cvss40_score", "cvss40_estimated", "file_path", "start_line", "start_col", "end_line", "end_col", "snippet", "package", "installed_version", "fixed_version", "ecosystem", "secret_type", "http_method", "url", "param", "fingerprint", "created_at", "context_before", "context_after"}, &iteratorForInsertFindings{rows: arg})
 }
+
+// iteratorForInsertScanRoutes implements pgx.CopyFromSource.
+type iteratorForInsertScanRoutes struct {
+	rows                 []InsertScanRoutesParams
+	skippedFirstNextCall bool
+}
+
+func (r *iteratorForInsertScanRoutes) Next() bool {
+	if len(r.rows) == 0 {
+		return false
+	}
+	if !r.skippedFirstNextCall {
+		r.skippedFirstNextCall = true
+		return true
+	}
+	r.rows = r.rows[1:]
+	return len(r.rows) > 0
+}
+
+func (r iteratorForInsertScanRoutes) Values() ([]interface{}, error) {
+	return []interface{}{
+		r.rows[0].ScanID,
+		r.rows[0].Position,
+		r.rows[0].Method,
+		r.rows[0].Path,
+		r.rows[0].FilePath,
+		r.rows[0].Line,
+		r.rows[0].Reason,
+		r.rows[0].Code,
+		r.rows[0].Texts,
+		r.rows[0].Params,
+	}, nil
+}
+
+func (r iteratorForInsertScanRoutes) Err() error {
+	return nil
+}
+
+// F-004: the routes of the code of a scan. Callers have already checked the
+// caller's role in the project (SEC-30, SEC-31).
+func (q *Queries) InsertScanRoutes(ctx context.Context, arg []InsertScanRoutesParams) (int64, error) {
+	return q.db.CopyFrom(ctx, []string{"scan_routes"}, []string{"scan_id", "position", "method", "path", "file_path", "line", "reason", "code", "texts", "params"}, &iteratorForInsertScanRoutes{rows: arg})
+}

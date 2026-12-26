@@ -177,7 +177,9 @@ WITH deleted AS (
     FROM scans s
     WHERE s.upload_id = c.id AND s.finished_at < $2::timestamptz
       AND c.files_deleted_at IS NULL
-    RETURNING c.project_id
+    RETURNING c.project_id, c.id
+), routes AS (
+    DELETE FROM scan_routes r USING scans s, deleted d WHERE r.scan_id = s.id AND s.upload_id = d.id
 )
 SELECT d.project_id, p.name AS project_name, count(*) AS uploads
 FROM deleted d
@@ -197,7 +199,8 @@ type DeleteExpiredCodeRow struct {
 }
 
 // Marks the code of uploads whose scan finished before the cut-off as
-// deleted (F-003 retention, SEC-43). Counted per project for the audit log.
+// deleted (F-003 retention, SEC-43), with the routes of that code. Counted
+// per project for the audit log.
 func (q *Queries) DeleteExpiredCode(ctx context.Context, arg DeleteExpiredCodeParams) ([]DeleteExpiredCodeRow, error) {
 	rows, err := q.db.Query(ctx, deleteExpiredCode, arg.Now, arg.Before)
 	if err != nil {
@@ -218,10 +221,16 @@ func (q *Queries) DeleteExpiredCode(ctx context.Context, arg DeleteExpiredCodePa
 	return items, nil
 }
 
-const deleteProjectCode = `-- name: DeleteProjectCode :execrows
-UPDATE code_uploads c SET files_deleted_at = $1::timestamptz
-WHERE c.project_id = $2 AND c.files_deleted_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM scans s WHERE s.upload_id = c.id AND s.status IN ('queued', 'running'))
+const deleteProjectCode = `-- name: DeleteProjectCode :one
+WITH deleted AS (
+    UPDATE code_uploads c SET files_deleted_at = $1::timestamptz
+    WHERE c.project_id = $2 AND c.files_deleted_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM scans s WHERE s.upload_id = c.id AND s.status IN ('queued', 'running'))
+    RETURNING c.id
+), routes AS (
+    DELETE FROM scan_routes r USING scans s, deleted d WHERE r.scan_id = s.id AND s.upload_id = d.id
+)
+SELECT count(*) FROM deleted
 `
 
 type DeleteProjectCodeParams struct {
@@ -231,13 +240,12 @@ type DeleteProjectCodeParams struct {
 
 // Marks the project's code as deleted; the rows stay (F-003). Code that a
 // queued or running scan uses is kept. Runs under the project lock, which
-// launching a scan also takes.
+// launching a scan also takes. The routes of the code go with it.
 func (q *Queries) DeleteProjectCode(ctx context.Context, arg DeleteProjectCodeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteProjectCode, arg.Now, arg.ProjectID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := q.db.QueryRow(ctx, deleteProjectCode, arg.Now, arg.ProjectID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const deleteUnusedCode = `-- name: DeleteUnusedCode :many

@@ -32,11 +32,17 @@ SELECT count(*) FROM code_uploads WHERE project_id = @project_id;
 
 -- Marks the project's code as deleted; the rows stay (F-003). Code that a
 -- queued or running scan uses is kept. Runs under the project lock, which
--- launching a scan also takes.
--- name: DeleteProjectCode :execrows
-UPDATE code_uploads c SET files_deleted_at = sqlc.arg(now)::timestamptz
-WHERE c.project_id = @project_id AND c.files_deleted_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM scans s WHERE s.upload_id = c.id AND s.status IN ('queued', 'running'));
+-- launching a scan also takes. The routes of the code go with it.
+-- name: DeleteProjectCode :one
+WITH deleted AS (
+    UPDATE code_uploads c SET files_deleted_at = sqlc.arg(now)::timestamptz
+    WHERE c.project_id = @project_id AND c.files_deleted_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM scans s WHERE s.upload_id = c.id AND s.status IN ('queued', 'running'))
+    RETURNING c.id
+), routes AS (
+    DELETE FROM scan_routes r USING scans s, deleted d WHERE r.scan_id = s.id AND s.upload_id = d.id
+)
+SELECT count(*) FROM deleted;
 
 -- Uploads whose code DeleteProjectCode keeps because a scan uses it.
 -- name: CountCodeInUse :one
@@ -59,14 +65,17 @@ JOIN projects p ON p.id = d.project_id
 GROUP BY d.project_id, p.name;
 
 -- Marks the code of uploads whose scan finished before the cut-off as
--- deleted (F-003 retention, SEC-43). Counted per project for the audit log.
+-- deleted (F-003 retention, SEC-43), with the routes of that code. Counted
+-- per project for the audit log.
 -- name: DeleteExpiredCode :many
 WITH deleted AS (
     UPDATE code_uploads c SET files_deleted_at = sqlc.arg(now)::timestamptz
     FROM scans s
     WHERE s.upload_id = c.id AND s.finished_at < sqlc.arg(before)::timestamptz
       AND c.files_deleted_at IS NULL
-    RETURNING c.project_id
+    RETURNING c.project_id, c.id
+), routes AS (
+    DELETE FROM scan_routes r USING scans s, deleted d WHERE r.scan_id = s.id AND s.upload_id = d.id
 )
 SELECT d.project_id, p.name AS project_name, count(*) AS uploads
 FROM deleted d

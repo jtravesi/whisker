@@ -7,6 +7,9 @@ import { formatDate } from "../projects/format.ts";
 
 export type Scan = components["schemas"]["Scan"];
 export type ScanJob = components["schemas"]["ScanJob"];
+export type CodeRoutes = NonNullable<ScanJob["routes"]>;
+export type ScanRoute = components["schemas"]["ScanRoute"];
+export type UnresolvedRouteReason = components["schemas"]["UnresolvedRouteReason"];
 export type ScanTool = components["schemas"]["ScanTool"];
 export type ScanIntensity = components["schemas"]["ScanIntensity"];
 export type ScanPhase = NonNullable<ScanJob["phase"]>;
@@ -104,6 +107,13 @@ export function blockedReasonText(reason: BlockedReason, passive: boolean): stri
 export const SCAN_FAIL_LABELS: Record<NonNullable<Scan["fail_reason"]>, string> = {
   upload_rejected: "Upload rejected",
   tool_failed: "Tool failed",
+};
+
+/** Why a route of the code is not resolved (design: ScanDetail05). */
+export const UNRESOLVED_ROUTES: Record<UnresolvedRouteReason, string> = {
+  path: "The path is not a fixed text",
+  code: "Its code is not in the upload",
+  router: "The code does not say where its router is used",
 };
 
 export const JOB_FAILURES: Record<ScanJobFailReason, { label: string; hint: string }> = {

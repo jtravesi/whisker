@@ -468,8 +468,12 @@ States the specs need that are not drawn, to be built from the drawn patterns:
 - A step of the data flow in a line with a secret: "Hidden: this line has a secret", as in the code. A finding of code with no known path has no "Data flow".
 - The parameter of a finding of code is only in the API until the page of a correlated finding shows it.
 - A finding with more than one possible relation: one notice, with a link to each.
-- The routes of a scan whose code was deleted: the panel says that they were deleted with it.
+- The routes of a scan whose code was deleted: the panel says that they were deleted with it. While the scan looks for secrets, it says that they appear later.
 - More than 5,000 routes: the panel says how many are not kept.
+- A route that is not resolved can have a third reason: "The code does not say where its router is used". A router of a package has the path where it is used before "(router from ...)", and its method is `USE`.
+- A path with a secret: "Hidden: this path has a secret".
+- Part of the code was not read for its routes: a line in the small text of the Opengrep card.
+- Scans of only code have the routes too. Their empty list does not speak of ZAP, nor of the version: "whisker looks for Express routes only. The code findings are kept."
 - A cancelled scan: the Correlation card is Cancelled.
 - Joined texts or CVSS vectors when both sides had one: the one that is not used is in the history, as an entry with the Correlation pill.
 

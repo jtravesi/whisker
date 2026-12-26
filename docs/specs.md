@@ -300,7 +300,10 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
 - The Opengrep job also lists the routes that the code declares. It only reads the code: it never runs it nor installs its packages (SEC-11, SEC-13).
 - Each route has its method, its path with its parameters (`/users/:id`), the place where it is declared, the code that handles it, and the names of the parameters that this code reads.
 - It understands routes declared on the application or on a router, `route()`, several paths at once, routers mounted under a prefix in the same or another file, and handlers that are written in place, imported, returned by a function, or wrapped by another.
-- A route whose path is not a fixed text, or whose handler is not in the uploaded code, is kept as not resolved, with its place. At most 5,000 routes are kept in each scan, with the total.
+- A route whose path is not a fixed text, or whose handler is not in the uploaded code, is kept as not resolved, with its place. So is one whose router is not used anywhere in the code, because its path may need a prefix. At most 5,000 routes are kept in each scan, with the total.
+- The routes keep the order in which Express looks at them. A route that answers every method is `ALL`. A function that answers what is under a path, given to `use()`, is a route too, `USE`, and so is a router of a package under a path. Other functions given to `use()`, which only let the request go on, are not.
+- Reading the routes is an extra too: it has its own limits of time and size, and the scan page says if part of the code was not read. Code without JavaScript or TypeScript says nothing about routes.
+- The path of a route, and the parameters named in it, are hidden when the same scan found a secret in the lines where the path is written (SEC-42). The list appears once the scan has looked for secrets.
 - The routes are untrusted, like every result of a tool (SEC-15).
 
 **Out of scope for 0.5:** other frameworks for Node.js (NestJS, Fastify, Koa, Next.js), routes that a library generates while the application runs, rules for the browser's code, a separate treatment for tests and example code, and Java, PHP and Python (0.9).

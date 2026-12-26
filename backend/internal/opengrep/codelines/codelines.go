@@ -1,7 +1,7 @@
 // Package codelines runs Opengrep in a scan job and completes its output
-// (F-004). It adds what the rules that follow values find, which run apart, and
+// (F-004). It adds what the rules that follow values find, which run apart,
 // the lines of code around each result, because Opengrep only gives those that
-// matched. Run does it inside the job, the only place where
+// matched, and the routes that the code declares. Run does it inside the job, the only place where
 // uploaded code is read (SEC-13); the adapter reads what it wrote with Split,
 // ReadFlows and Read.
 //
@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jtravesi/whisker/backend/internal/opengrep/routes"
 )
 
 const (
@@ -42,12 +44,22 @@ type Around struct {
 	After  string `json:"a"`
 }
 
-// Split separates Opengrep's output from the lines that Run added: the
-// rules that follow values and the code around the results. Each is nil if it is not there.
-func Split(out []byte) (tool, flows, around []byte) {
-	tool, around = last(out, prefix)
-	tool, flows = last(tool, flowsPrefix)
-	return tool, flows, around
+// Parts are Opengrep's output and the lines that Run added to it. Each of
+// these is nil if it is not there.
+type Parts struct {
+	Tool []byte
+	// Flows are the rules that follow values, Around the code around the
+	// results, and Routes those of the code.
+	Flows, Around, Routes []byte
+}
+
+// Split separates them.
+func Split(out []byte) Parts {
+	var p Parts
+	p.Tool, p.Routes = last(out, routes.Prefix)
+	p.Tool, p.Around = last(p.Tool, prefix)
+	p.Tool, p.Flows = last(p.Tool, flowsPrefix)
+	return p
 }
 
 // last separates the last line if it starts with prefix.

@@ -16,12 +16,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jtravesi/whisker/backend/internal/archive"
@@ -578,6 +580,29 @@ func (f *fixture) finishScan(t *testing.T, id uuid.UUID) {
 	}
 }
 
+// route gives a route to a scan.
+func (f *fixture) route(t *testing.T, scan uuid.UUID) {
+	t.Helper()
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO scan_routes (scan_id, position, method, path, file_path, line, reason, code, texts, params)
+		VALUES ($1, 0, 'GET', '/', 'a.js', 1, 'code', '[]', '[]', '[]')`, scan); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// routes are the scans that have any.
+func (f *fixture) routes(t *testing.T) []uuid.UUID {
+	t.Helper()
+	rows, err := f.pool.Query(f.ctx, `SELECT scan_id FROM scan_routes`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
 func TestDeleteProjectCodeKeepsCodeInUse(t *testing.T) {
 	f := newFixture(t)
 	used := f.upload(t, f.analyst, zipBytes(t))
@@ -626,12 +651,17 @@ func TestPurgeExpired(t *testing.T) {
 	done := f.upload(t, f.analyst, zipBytes(t))
 	running := f.upload(t, f.analyst, zipBytes(t))
 	doneScan := f.scan(t, done.ID, 1)
-	f.scan(t, running.ID, 2)
+	runningScan := f.scan(t, running.ID, 2)
 	f.finishScan(t, doneScan)
+	f.route(t, doneScan)
+	f.route(t, runningScan)
 
 	f.clock = f.clock.Add(testRetention - time.Minute)
 	if n, err := f.svc.PurgeExpired(f.ctx); err != nil || n != 0 {
 		t.Fatalf("before the retention period: %d, %v", n, err)
+	}
+	if got := f.routes(t); len(got) != 2 {
+		t.Fatalf("routes deleted before: %v", got)
 	}
 	f.clock = f.clock.Add(2 * time.Minute)
 	if n, err := f.svc.PurgeExpired(f.ctx); err != nil || n != 1 {
@@ -642,6 +672,10 @@ func TestPurgeExpired(t *testing.T) {
 	}
 	if got, _ := f.svc.Get(f.ctx, f.viewer, f.project, running.ID); got.FilesDeletedAt != nil {
 		t.Error("code of an unfinished scan deleted")
+	}
+	// The routes go with the code.
+	if got := f.routes(t); !slices.Equal(got, []uuid.UUID{runningScan}) {
+		t.Errorf("scans with routes: %v", got)
 	}
 	if n, err := f.svc.PurgeExpired(f.ctx); err != nil || n != 0 {
 		t.Errorf("second purge: %d, %v", n, err)

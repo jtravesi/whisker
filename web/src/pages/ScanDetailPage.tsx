@@ -26,6 +26,7 @@ import {
   startErrorAdvice,
 } from "../features/scans/format.ts";
 import { JobCard, Person, StatusChip } from "../features/scans/parts.tsx";
+import { RoutesPanel } from "../features/scans/RoutesPanel.tsx";
 import { CancelScanDialog } from "../features/scans/ScanDialogs.tsx";
 import s from "../features/scans/scans.module.css";
 import { BlockedRequests, ScopeUsed, TargetLink, ZapCard } from "../features/scans/TargetScan.tsx";
@@ -39,6 +40,7 @@ export function ScanDetailPage() {
   const navigate = useNavigate();
   const scan = useScan(project.id, scanId);
   const [cancelling, setCancelling] = useState(false);
+  const [showRoutes, setShowRoutes] = useState(false);
   const data = scan.data ?? null;
   // The upload tells a queued job whether it waits for extraction, and a
   // rejected scan why its archive was refused.
@@ -63,6 +65,7 @@ export function ScanDetailPage() {
   const canCancel = isActive(data.status) && canAnalyse(project, me);
   // undefined while the upload loads, so no job claims a reason too early.
   const uploadData = needsUpload ? upload.data : null;
+  const routes = data.jobs.find((j) => j.routes)?.routes;
 
   return (
     <>
@@ -126,10 +129,18 @@ export function ScanDetailPage() {
           <h2 className={s.toolsTitle}>Tools</h2>
           <div className={s.jobs}>
             {data.jobs.map((job) => (
-              <JobCard key={job.tool} job={job} upload={uploadData} />
+              <JobCard
+                key={job.tool}
+                job={job}
+                upload={uploadData}
+                onRoutes={() => setShowRoutes(true)}
+              />
             ))}
           </div>
         </>
+      )}
+      {showRoutes && routes && (
+        <RoutesPanel scan={data} routes={routes} onClose={() => setShowRoutes(false)} />
       )}
       {cancelling && (
         <CancelScanDialog projectId={project.id} scan={data} onClose={() => setCancelling(false)} />

@@ -1571,6 +1571,56 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/v1/projects/{projectId}/scans/{scanId}/routes:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ScanId"
+    get:
+      operationId: listScanRoutes
+      summary: List the routes that the scanned code declares
+      description: >
+        Those of an Express application (F-004), in the order in which it looks at them. At most
+        5,000 of each scan are stored; `routes` in its Opengrep job counts all of them. They are
+        deleted with the code (SEC-43). They come from the scanned code: plain text, never links
+        (SEC-16).
+      security:
+        - sessionCookie: ["project:viewer"]
+      parameters:
+        - name: resolved
+          in: query
+          description: Only those that are resolved, or only those that are not
+          schema:
+            type: boolean
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 5000
+            default: 0
+      responses:
+        "200":
+          description: A page of routes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScanRouteList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/projects/{projectId}/scans/{scanId}/blocked-requests:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -3970,6 +4020,24 @@ components:
             The rules of `opengrep` that follow values did not finish, for lack of time or memory.
             Some of their findings may be missing; those of the generic rules are complete. Absent
             when they did.
+        routes:
+          type: object
+          description: >-
+            The routes that the code declares, once `opengrep` is done, also after they are
+            deleted. Absent when there is no JavaScript or TypeScript, and in scans of earlier
+            versions.
+          required: [total, resolved, partial]
+          properties:
+            total:
+              type: integer
+              format: int64
+            resolved:
+              type: integer
+              format: int64
+              description: Those with a path that is a fixed text and a handler that is in the code
+            partial:
+              type: boolean
+              description: Part of the code was not read, for lack of time or because there is too much
         manifests:
           type: integer
           format: int64
@@ -4132,6 +4200,78 @@ components:
         count:
           type: integer
           format: int64
+
+    ScanRouteList:
+      type: object
+      required: [routes, total, state]
+      properties:
+        routes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScanRoute"
+        total:
+          type: integer
+          format: int64
+          description: How many of the stored ones match the filter
+        state:
+          type: string
+          enum: [available, pending, deleted]
+          description: >-
+            `pending` until the scan has looked for secrets, because one of them can be in a path
+            (SEC-42), and `deleted` after the code is. There are no routes in both.
+
+    ScanRoute:
+      type: object
+      required: [method, path, path_hidden, file, line, parameters]
+      properties:
+        method:
+          type: string
+          enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, ALL, USE]
+          description: "`ALL` answers every method. `USE` too, in its path and in what is below it."
+        path:
+          type: string
+          example: /users/:id
+          description: >-
+            With the prefix of its router and its parameters. If it is not a fixed text, it is the
+            code that makes it. Plain text; escape it when displayed.
+        path_hidden:
+          type: boolean
+          description: >-
+            The scan found a secret where the path is written, so `path` is empty and its parameters
+            are left out (SEC-42)
+        file:
+          type: string
+          description: Where it is declared, relative to the code root
+        line:
+          type: integer
+          format: int64
+        unresolved_reason:
+          $ref: "#/components/schemas/UnresolvedRouteReason"
+        handler:
+          type: object
+          description: The function that handles it, when it is resolved
+          required: [file, start_line, end_line]
+          properties:
+            file:
+              type: string
+            start_line:
+              type: integer
+              format: int64
+            end_line:
+              type: integer
+              format: int64
+        parameters:
+          type: array
+          description: Those of the path, and those that its code reads by their name; at most 50
+          items:
+            $ref: "#/components/schemas/RequestParameter"
+
+    UnresolvedRouteReason:
+      type: string
+      enum: [path, code, router]
+      description: >-
+        Its path is not a fixed text, what handles it is not in the uploaded code, or nothing in
+        the code says where its router is used, so its path may need a prefix.
 
     BlockedRequestList:
       type: object

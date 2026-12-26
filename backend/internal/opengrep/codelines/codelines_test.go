@@ -158,7 +158,8 @@ func TestLinesAroundResults(t *testing.T) {
 	if code != 0 || stderr != "log" || !strings.HasPrefix(stdout, tool) {
 		t.Fatalf("code %d, stderr %q, output %.200q", code, stderr, stdout)
 	}
-	own, _, added := Split([]byte(stdout))
+	parts := Split([]byte(stdout))
+	own, added := parts.Tool, parts.Around
 	if strings.TrimSpace(string(own)) != strings.TrimSpace(tool) || added == nil {
 		t.Fatalf("not split: %.200q", stdout)
 	}
@@ -198,7 +199,7 @@ func TestLinesFitInTheOutput(t *testing.T) {
 		if len(stdout) > max(limit, len(tool)) {
 			t.Fatalf("%d bytes over a limit of %d", len(stdout), limit)
 		}
-		if _, _, added := Split([]byte(stdout)); added != nil {
+		if added := Split([]byte(stdout)).Around; added != nil {
 			all, err := Read(added, len(hits))
 			if err != nil {
 				t.Fatal(err)
@@ -241,7 +242,7 @@ func TestNoTimeOrMemoryForTheLines(t *testing.T) {
 			t.Fatalf("%s: code %d, %v, output %q", name, code, err, out.String())
 		}
 		var all map[int]Around
-		if _, _, added := Split(out.Bytes()); added != nil {
+		if added := Split(out.Bytes()).Around; added != nil {
 			if all, err = Read(added, 1); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
