@@ -143,7 +143,7 @@ func TestFindingInPlaceOfAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	same.RuleID, same.Title, same.Snippet = "express-sqli", "SQL query changed by the request", "sql"
+	same.RuleID, same.Title, same.Snippet = "express-sqli", "SQL Injection", "sql"
 	same.SameAs = &Identity{RuleID: generic.RuleID, Snippet: generic.Snippet, Line: generic.StartLine, Col: generic.StartCol}
 	s := f.scan("opengrep", found(same, sampleFinding(1)))
 	f.want("in its place", "app/f0.py false-positive 1-2 9.8/9.3", "app/f1.py open 1-2 9.8/9.3")

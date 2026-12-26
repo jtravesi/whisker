@@ -8,7 +8,7 @@ rules:
       their own commands. Pass a fixed program and an argument array, with no
       shell.
     metadata:
-      title: OS command built from a variable
+      title: OS Command Injection
       cwe: [CWE-78]
       owasp: "A05:2025"
       vuln_class: cmdi

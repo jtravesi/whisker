@@ -7,7 +7,7 @@ rules:
       objects of any class and trigger code through magic methods. Use
       json_decode, or pass ['allowed_classes' => false].
     metadata:
-      title: Unsafe deserialisation of request data
+      title: Insecure Deserialization
       cwe: [CWE-502]
       owasp: "A08:2025"
       vuln_class: deserialization

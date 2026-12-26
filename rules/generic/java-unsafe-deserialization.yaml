@@ -8,7 +8,7 @@ rules:
       code through gadget classes. Use a data format such as JSON, or an
       ObjectInputFilter that allows only expected classes.
     metadata:
-      title: Unsafe deserialisation
+      title: Insecure Deserialization
       cwe: [CWE-502]
       owasp: "A08:2025"
       vuln_class: deserialization

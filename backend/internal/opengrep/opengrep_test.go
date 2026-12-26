@@ -164,7 +164,7 @@ func TestParseRealOutput(t *testing.T) {
 	if sqli == nil {
 		t.Fatal("no finding in the file ignored by the uploaded .semgrepignore")
 	}
-	if sqli.RuleID != "js-sqli-string-building" || sqli.ToolVersion != Version || sqli.Title != "SQL query built from strings" ||
+	if sqli.RuleID != "js-sqli-string-building" || sqli.ToolVersion != Version || sqli.Title != "SQL Injection" ||
 		!slices.Equal(sqli.CWE, []int{89}) || sqli.OWASP != "A05:2025" || sqli.Confidence != "medium" ||
 		sqli.CVSS31Score != 9.8 || sqli.CVSS40Score != 9.3 || sqli.StartLine != 3 || sqli.StartCol < 1 ||
 		!strings.Contains(sqli.Snippet, "db.query(") {

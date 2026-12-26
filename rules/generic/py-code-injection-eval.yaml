@@ -7,7 +7,7 @@ rules:
       comes from the user, an attacker can run their own code. Use
       ast.literal_eval or json.loads for data instead.
     metadata:
-      title: Code evaluated from a variable
+      title: Code Injection
       cwe: [CWE-95]
       owasp: "A05:2025"
       vuln_class: code-injection

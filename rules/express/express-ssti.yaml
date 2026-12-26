@@ -9,7 +9,7 @@ rules:
       engine runs on the server. Keep templates fixed and pass the values as
       data.
     metadata:
-      title: Template built from the request
+      title: Server-Side Template Injection (SSTI)
       cwe: [CWE-94]
       owasp: "A05:2025"
       vuln_class: ssti

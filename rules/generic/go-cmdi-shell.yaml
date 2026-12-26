@@ -7,7 +7,7 @@ rules:
       If any part comes from the user, an attacker can run their own
       commands. Call the program directly with separate arguments.
     metadata:
-      title: OS command run through a shell with a variable
+      title: OS Command Injection
       cwe: [CWE-78]
       owasp: "A05:2025"
       vuln_class: cmdi

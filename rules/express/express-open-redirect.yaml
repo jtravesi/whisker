@@ -9,7 +9,7 @@ rules:
       they trust. Redirect only to fixed paths, or compare the whole host with
       a list of allowed ones.
     metadata:
-      title: Redirect to a site chosen by the request
+      title: Open Redirect
       cwe: [CWE-601]
       owasp: "A01:2025"
       vuln_class: open-redirect

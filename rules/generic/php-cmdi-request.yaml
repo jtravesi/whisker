@@ -7,7 +7,7 @@ rules:
       commands. Avoid the shell, or pass each argument through
       escapeshellarg and validate it against an allow-list.
     metadata:
-      title: OS command built from request data
+      title: OS Command Injection
       cwe: [CWE-78]
       owasp: "A05:2025"
       vuln_class: cmdi

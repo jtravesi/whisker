@@ -189,26 +189,22 @@ test("the project opens on the findings of the scan", async () => {
   await expect(table.getByRole("columnheader", { name: "CVSS 4.0" })).toBeVisible();
   const evalRow = table
     .getByRole("row")
-    .filter({ has: sara.getByRole("link", { name: "Code evaluated from the request" }) });
+    .filter({ has: sara.getByRole("link", { name: "Code Injection" }) });
   await expect(evalRow.getByText("Critical")).toBeVisible();
   await expect(evalRow.getByText("shop/src/calc.js:2")).toBeVisible();
   await expect(evalRow.getByText("CWE-95")).toBeVisible();
   await expect(evalRow.getByText("A05 Injection")).toBeVisible();
   await expect(evalRow.getByText("9.3")).toBeVisible();
   await expect(evalRow.getByText("Open", { exact: true })).toBeVisible();
-  await expect(
-    table.getByRole("link", { name: "OS command run through a shell with a variable" }),
-  ).toBeVisible();
+  await expect(table.getByRole("link", { name: "OS Command Injection" })).toBeVisible();
   await shot(sara, "findings");
 
-  await evalRow.getByRole("link", { name: "Code evaluated from the request" }).click();
+  await evalRow.getByRole("link", { name: "Code Injection" }).click();
   await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings\/[0-9a-f-]{36}$/);
   await expect(sara.getByRole("navigation", { name: "Breadcrumb" })).toHaveText(
-    "Projects / scan-demo / Findings / Code evaluated from the request",
+    "Projects / scan-demo / Findings / Code Injection",
   );
-  await expect(
-    sara.getByRole("heading", { name: "Code evaluated from the request" }),
-  ).toBeVisible();
+  await expect(sara.getByRole("heading", { name: "Code Injection" })).toBeVisible();
   await expect(sara.getByText("express-code-injection")).toBeVisible();
   await expect(sara.getByText("First seen in scan #1 · last seen in scan #1")).toBeVisible();
   await expect(sara.getByRole("region", { name: "Occurrences · 1" })).toBeVisible();
@@ -320,7 +316,7 @@ test("dependency and secret findings show their own location", async () => {
 });
 
 test("a Manager triages a finding, and a Viewer only reads it", async () => {
-  await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
+  await sara.getByRole("link", { name: "OS Command Injection" }).click();
   const form = sara.getByRole("form", { name: "Triage" });
   const history = sara.getByRole("region", { name: "History" }).getByRole("listitem");
   await expect(form.getByRole("radio", { name: "Open" })).toBeChecked();
@@ -340,7 +336,7 @@ test("a Manager triages a finding, and a Viewer only reads it", async () => {
     sara.getByText(/^Showing 1–3 of 3 vulnerabilities · Open \+ Confirmed/),
   ).toBeVisible();
   await check(sara, "Status", "All", "Accepted risk");
-  await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
+  await sara.getByRole("link", { name: "OS Command Injection" }).click();
   await form.getByRole("radio", { name: "Confirmed" }).check();
   await form.getByRole("textbox").fill("Reproduced. Fix planned for release 2.3.");
   await shot(sara, "finding-triage-light");
@@ -368,7 +364,7 @@ test("a Manager triages a finding, and a Viewer only reads it", async () => {
 });
 
 test("a Manager edits the report texts, and restores one", async () => {
-  await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
+  await sara.getByRole("link", { name: "OS Command Injection" }).click();
   const section = sara.getByRole("region", { name: "Report texts" });
   await section.getByRole("button", { name: "Edit texts" }).click();
   await section.getByRole("textbox", { name: "Title" }).fill("Anyone can run commands");
@@ -403,9 +399,7 @@ test("a Manager edits the report texts, and restores one", async () => {
   await expect(dialog.getByText(/is replaced by the text from Opengrep/)).toBeVisible();
   await shot(sara, "finding-texts-restore");
   await dialog.getByRole("button", { name: "Restore original" }).click();
-  await expect(
-    sara.getByRole("heading", { name: "OS command run through a shell with a variable", level: 2 }),
-  ).toBeVisible();
+  await expect(sara.getByRole("heading", { name: "OS Command Injection", level: 2 })).toBeVisible();
   await expect(history.getByText("Sara Molina restored the original Title")).toBeVisible();
   await expect(section.getByText("Edited by Sara Molina")).toHaveCount(1);
   await sara.getByRole("button", { name: /Sara Molina/ }).click();
@@ -420,7 +414,7 @@ test("a Manager adjusts a CVSS vector, and the lists use it", async () => {
     await sara.getByRole("button", { name }).click();
     await sara.keyboard.press("Escape");
   };
-  await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
+  await sara.getByRole("link", { name: "OS Command Injection" }).click();
   await sara.getByRole("button", { name: "Adjust vector…" }).click();
   const dialog = sara.getByRole("dialog", { name: "Adjust CVSS 4.0 vector" });
   const choose = (metric: string, value: string) =>
@@ -466,7 +460,7 @@ test("a Manager adjusts a CVSS vector, and the lists use it", async () => {
   // It is the last of the list now, and one critical less.
   await sara.goto("/projects/scan-demo/findings");
   const last = sara.getByRole("row").last();
-  await expect(last).toContainText("OS command run through a shell with a variable");
+  await expect(last).toContainText("OS Command Injection");
   await expect(last.getByText("Medium")).toBeVisible();
   await expect(last.getByText("5.1")).toBeVisible();
   await expect(last.getByText("adj.")).toBeVisible();
@@ -479,7 +473,7 @@ test("a Manager adjusts a CVSS vector, and the lists use it", async () => {
   await expect(project.getByTitle("Medium")).toHaveText("MMedium1");
 
   await sara.goto("/projects/scan-demo/findings");
-  await sara.getByRole("link", { name: "OS command run through a shell with a variable" }).click();
+  await sara.getByRole("link", { name: "OS Command Injection" }).click();
   await vera.goto(sara.url());
   await expect(vera.getByText("Adjusted · original 9.3")).toBeVisible();
   await expect(vera.getByRole("button", { name: /Adjust vector|Restore original/ })).toHaveCount(0);
@@ -636,7 +630,7 @@ test("findings are searched and filtered, and the URL keeps it", async () => {
   await shot(sara, "findings-filtered");
   await sara.getByRole("checkbox", { name: "New in latest scan" }).check();
   await expect(sara.getByText(/^Showing 1–1 of 1 vulnerabilities · /)).toBeVisible();
-  await link("Code evaluated from the request").click();
+  await link("Code Injection").click();
   await expect(sara.getByRole("region", { name: "Occurrences · 1" })).toBeVisible();
   await link("← Back to findings").click();
   await expect(sara).toHaveURL(/\?status=all&cwe=95&new=true$/);

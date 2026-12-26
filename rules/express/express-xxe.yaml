@@ -8,7 +8,7 @@ rules:
       entities. An attacker can read files of the server or reach its internal
       network. Turn off entities and DTDs in the parser.
     metadata:
-      title: XML of the request read with external entities
+      title: XML External Entity (XXE) Injection
       cwe: [CWE-611]
       owasp: "A02:2025"
       vuln_class: xxe

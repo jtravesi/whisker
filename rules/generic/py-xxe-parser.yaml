@@ -7,7 +7,7 @@ rules:
       an attacker can then read local files or make requests from the server.
       Turn entity resolution off, or use defusedxml.
     metadata:
-      title: XML parser resolves external entities
+      title: XML External Entity (XXE) Injection
       cwe: [CWE-611]
       owasp: "A02:2025"
       vuln_class: xxe

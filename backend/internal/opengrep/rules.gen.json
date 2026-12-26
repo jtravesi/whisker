@@ -2,7 +2,7 @@
   "rules": [
     {
       "id": "express-cmdi",
-      "title": "OS command changed by the request",
+      "title": "OS Command Injection",
       "description": "A value from the HTTP request becomes part of a command that a shell runs. An attacker can run their own commands on the server. Use execFile or spawn with a list of arguments and without a shell.",
       "cwe": [
         78
@@ -29,7 +29,7 @@
     },
     {
       "id": "express-code-injection",
-      "title": "Code evaluated from the request",
+      "title": "Code Injection",
       "description": "A value from the HTTP request is evaluated as code. An attacker can run their own code on the server. The vm module and libraries that limit eval are not a security boundary. Read data with JSON.parse, or choose between fixed functions.",
       "cwe": [
         95
@@ -56,7 +56,7 @@
     },
     {
       "id": "express-nosqli-operator",
-      "title": "MongoDB query that accepts operators from the request",
+      "title": "NoSQL Injection",
       "description": "A value from the HTTP request is used as it is to choose documents of a MongoDB database. In JSON or in the query string it can be an object with operators, such as one that matches every document, so an attacker can read or change those of others. Convert it to a string or check its type first.",
       "cwe": [
         74
@@ -83,7 +83,7 @@
     },
     {
       "id": "express-nosqli-where",
-      "title": "JavaScript of a MongoDB query changed by the request",
+      "title": "NoSQL Injection",
       "description": "A value from the HTTP request becomes part of a where condition, which MongoDB runs as JavaScript. An attacker can read documents of other users or make the database wait. Compare fields with normal operators instead of where.",
       "cwe": [
         74
@@ -110,7 +110,7 @@
     },
     {
       "id": "express-open-redirect",
-      "title": "Redirect to a site chosen by the request",
+      "title": "Open Redirect",
       "description": "A value from the HTTP request chooses where the response redirects. An attacker can send people to a site of their choice through a link that they trust. Redirect only to fixed paths, or compare the whole host with a list of allowed ones.",
       "cwe": [
         601
@@ -137,7 +137,7 @@
     },
     {
       "id": "express-path-traversal",
-      "title": "File path changed by the request",
+      "title": "Path Traversal",
       "description": "A value from the HTTP request becomes part of the path of a file. With \"../\" or an absolute path, an attacker can reach files outside the intended folder. Resolve the path and check that it stays inside the folder, use the root option of sendFile, or map names to known files.",
       "cwe": [
         22
@@ -164,7 +164,7 @@
     },
     {
       "id": "express-sqli",
-      "title": "SQL query changed by the request",
+      "title": "SQL Injection",
       "description": "A value from the HTTP request becomes part of the text of a SQL query. An attacker can change the query, read or change the whole database, and often sign in as someone else. Pass the values as bound parameters instead.",
       "cwe": [
         89
@@ -191,7 +191,7 @@
     },
     {
       "id": "express-ssrf",
-      "title": "Request to an address chosen by the client",
+      "title": "Server-Side Request Forgery (SSRF)",
       "description": "The server sends a request to an address that comes from the HTTP request. An attacker can use it to reach internal services, cloud metadata or other hosts. Allow only known hosts, and check the address that the name resolves to.",
       "cwe": [
         918
@@ -218,7 +218,7 @@
     },
     {
       "id": "express-ssti",
-      "title": "Template built from the request",
+      "title": "Server-Side Template Injection (SSTI)",
       "description": "A value from the HTTP request becomes part of the text of a template, and not of its data. An attacker can write expressions that the template engine runs on the server. Keep templates fixed and pass the values as data.",
       "cwe": [
         94
@@ -245,7 +245,7 @@
     },
     {
       "id": "express-xss",
-      "title": "Page written with values of the request",
+      "title": "Cross-Site Scripting (Reflected)",
       "description": "A value from the HTTP request is written in the response without escaping it. If the browser reads it as a page, an attacker can run their code in the session of whoever opens a link. Use templates that escape, or send data as JSON.",
       "cwe": [
         79
@@ -272,7 +272,7 @@
     },
     {
       "id": "express-xxe",
-      "title": "XML of the request read with external entities",
+      "title": "XML External Entity (XXE) Injection",
       "description": "XML from the HTTP request is read by a parser that replaces external entities. An attacker can read files of the server or reach its internal network. Turn off entities and DTDs in the parser.",
       "cwe": [
         611
@@ -299,7 +299,7 @@
     },
     {
       "id": "go-cmdi-shell",
-      "title": "OS command run through a shell with a variable",
+      "title": "OS Command Injection",
       "description": "A command is run through a shell with a value that is not a constant. If any part comes from the user, an attacker can run their own commands. Call the program directly with separate arguments.",
       "cwe": [
         78
@@ -324,7 +324,7 @@
     },
     {
       "id": "go-sqli-string-building",
-      "title": "SQL query built from strings",
+      "title": "SQL Injection",
       "description": "A SQL query is built with fmt.Sprintf or string concatenation. If any value comes from the user, an attacker can change the query. Pass values as query arguments ($1 or ?) instead.",
       "cwe": [
         89
@@ -374,7 +374,7 @@
     },
     {
       "id": "java-cmdi-exec",
-      "title": "OS command built from a variable",
+      "title": "OS Command Injection",
       "description": "An OS command is built from a value that is not a constant, or run through a shell. If any part comes from the user, an attacker can run their own commands. Pass a fixed program and an argument array, with no shell.",
       "cwe": [
         78
@@ -399,7 +399,7 @@
     },
     {
       "id": "java-sqli-string-building",
-      "title": "SQL query built from strings",
+      "title": "SQL Injection",
       "description": "A SQL query is built by concatenating or formatting values into the query string. If any value comes from the user, an attacker can change the query. Use a PreparedStatement with bound parameters instead.",
       "cwe": [
         89
@@ -449,7 +449,7 @@
     },
     {
       "id": "java-unsafe-deserialization",
-      "title": "Unsafe deserialisation",
+      "title": "Insecure Deserialization",
       "description": "Objects are read with Java serialisation (ObjectInputStream or XMLDecoder). Reading data an attacker controls this way can run their code through gadget classes. Use a data format such as JSON, or an ObjectInputFilter that allows only expected classes.",
       "cwe": [
         502
@@ -499,7 +499,7 @@
     },
     {
       "id": "js-cmdi-child-process",
-      "title": "OS command run through a shell with a variable",
+      "title": "OS Command Injection",
       "description": "A shell command is built from a value that is not a constant. If any part comes from the user, an attacker can run their own commands. Use execFile or spawn with an argument list and no shell.",
       "cwe": [
         78
@@ -525,7 +525,7 @@
     },
     {
       "id": "js-code-injection-eval",
-      "title": "Code evaluated from a variable",
+      "title": "Code Injection",
       "description": "Code is evaluated from a value that is not a constant. If the value comes from the user, an attacker can run their own code. Parse data with JSON.parse or map inputs to fixed functions instead.",
       "cwe": [
         95
@@ -603,7 +603,7 @@
     },
     {
       "id": "js-open-redirect-request",
-      "title": "Redirect to a location from request data",
+      "title": "Open Redirect",
       "description": "The response redirects to a location taken from request data. An attacker can send users to a site of their choice through a trusted link. Redirect only to relative paths or to an allow-list of hosts.",
       "cwe": [
         601
@@ -629,7 +629,7 @@
     },
     {
       "id": "js-path-traversal-request",
-      "title": "File path from request data",
+      "title": "Path Traversal",
       "description": "A file path is built from request data. An attacker can use \"../\" or an absolute path to read or write files outside the intended folder. Resolve the path and check that it stays inside the base folder, or map names to known files.",
       "cwe": [
         22
@@ -655,7 +655,7 @@
     },
     {
       "id": "js-sqli-string-building",
-      "title": "SQL query built from strings",
+      "title": "SQL Injection",
       "description": "A SQL query is built by concatenating or interpolating values into the query string. If any value comes from the user, an attacker can change the query. Pass values as bound parameters instead.",
       "cwe": [
         89
@@ -707,7 +707,7 @@
     },
     {
       "id": "php-cmdi-request",
-      "title": "OS command built from request data",
+      "title": "OS Command Injection",
       "description": "An OS command includes request data. An attacker can run their own commands. Avoid the shell, or pass each argument through escapeshellarg and validate it against an allow-list.",
       "cwe": [
         78
@@ -732,7 +732,7 @@
     },
     {
       "id": "php-code-injection-eval",
-      "title": "Code evaluated from a variable",
+      "title": "Code Injection",
       "description": "Code is evaluated from a value that is not a constant. If the value comes from the user, an attacker can run their own code. Map inputs to fixed functions instead of evaluating them.",
       "cwe": [
         95
@@ -757,7 +757,7 @@
     },
     {
       "id": "php-path-traversal-request",
-      "title": "File path or include from request data",
+      "title": "Path Traversal",
       "description": "A file path, or a file to include, is built from request data. An attacker can use \"../\" or a full path to read files, or run code through include. Map names to known files, or check the resolved path with realpath against the base folder.",
       "cwe": [
         22
@@ -782,7 +782,7 @@
     },
     {
       "id": "php-sqli-request",
-      "title": "SQL query built from request data",
+      "title": "SQL Injection",
       "description": "A SQL query includes request data directly. An attacker can change the query. Use prepared statements with bound parameters (PDO or mysqli).",
       "cwe": [
         89
@@ -807,7 +807,7 @@
     },
     {
       "id": "php-unsafe-unserialize",
-      "title": "Unsafe deserialisation of request data",
+      "title": "Insecure Deserialization",
       "description": "Data from the request is passed to unserialize. An attacker can build objects of any class and trigger code through magic methods. Use json_decode, or pass ['allowed_classes' => false].",
       "cwe": [
         502
@@ -832,7 +832,7 @@
     },
     {
       "id": "py-cmdi-shell",
-      "title": "OS command run through a shell with a variable",
+      "title": "OS Command Injection",
       "description": "A shell command is built from a value that is not a constant. If any part comes from the user, an attacker can run their own commands. Pass an argument list to subprocess without shell=True.",
       "cwe": [
         78
@@ -857,7 +857,7 @@
     },
     {
       "id": "py-code-injection-eval",
-      "title": "Code evaluated from a variable",
+      "title": "Code Injection",
       "description": "Code is evaluated from a value that is not a constant. If the value comes from the user, an attacker can run their own code. Use ast.literal_eval or json.loads for data instead.",
       "cwe": [
         95
@@ -907,7 +907,7 @@
     },
     {
       "id": "py-open-redirect-request",
-      "title": "Redirect to a location from request data",
+      "title": "Open Redirect",
       "description": "The response redirects to a location taken from request data. An attacker can send users to a site of their choice through a trusted link. Redirect only to relative paths or to an allow-list of hosts.",
       "cwe": [
         601
@@ -932,7 +932,7 @@
     },
     {
       "id": "py-sqli-string-building",
-      "title": "SQL query built from strings",
+      "title": "SQL Injection",
       "description": "A SQL query is built with string formatting or concatenation. If any value comes from the user, an attacker can change the query. Pass values as query parameters instead.",
       "cwe": [
         89
@@ -982,7 +982,7 @@
     },
     {
       "id": "py-unsafe-deserialization",
-      "title": "Unsafe deserialisation",
+      "title": "Insecure Deserialization",
       "description": "Data is deserialised with pickle or an unsafe YAML loader. Loading data an attacker controls with these runs their code. Use JSON, or yaml.safe_load.",
       "cwe": [
         502
@@ -1032,7 +1032,7 @@
     },
     {
       "id": "py-xxe-parser",
-      "title": "XML parser resolves external entities",
+      "title": "XML External Entity (XXE) Injection",
       "description": "An XML parser is set up to resolve external entities. A document from an attacker can then read local files or make requests from the server. Turn entity resolution off, or use defusedxml.",
       "cwe": [
         611
