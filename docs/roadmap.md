@@ -51,9 +51,12 @@ Work is organised by versions, from 0.1 to the 1.0 release. Each version lists t
 
 ### 0.5 · White box and first stack (JavaScript/TypeScript)
 - [x] Claude Design: correlated finding view, code ↔ HTTP side by side (iteration 1d)
-- [ ] Rule pack and route extraction for Express/Node (F-004)
+- [ ] Claude Design iteration: white box scans, possible relations, correlated findings in the lists, and the link to the source code
+- [ ] Rule pack, data flow and route extraction for Express/Node (F-004)
+- [ ] White box scans, with the routes of the code given to ZAP (F-009)
 - [ ] Correlation SAST ↔ DAST (F-009)
-- [ ] Juice Shop benchmark with expected results
+- [ ] Juice Shop benchmark with expected results (F-009)
+- [ ] Link to the source code in the web (F-016)
 
 ### 0.6 · Verification I
 - [x] Claude Design: verification verdicts, evidence and PoC views (iteration 1d)
