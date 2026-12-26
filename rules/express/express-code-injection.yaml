@@ -9,7 +9,7 @@ rules:
       eval are not a security boundary. Read data with JSON.parse, or choose
       between fixed functions.
     metadata:
-      title: Code evaluated from the request
+      title: Code Injection
       cwe: [CWE-95]
       owasp: "A05:2025"
       vuln_class: code-injection

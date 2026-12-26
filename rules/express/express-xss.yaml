@@ -9,7 +9,7 @@ rules:
       their code in the session of whoever opens a link. Use templates that
       escape, or send data as JSON.
     metadata:
-      title: Page written with values of the request
+      title: Cross-Site Scripting (Reflected)
       cwe: [CWE-79]
       owasp: "A05:2025"
       vuln_class: xss

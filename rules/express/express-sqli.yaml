@@ -9,7 +9,7 @@ rules:
       often sign in as someone else. Pass the values as bound parameters
       instead.
     metadata:
-      title: SQL query changed by the request
+      title: SQL Injection
       cwe: [CWE-89]
       owasp: "A05:2025"
       vuln_class: sqli

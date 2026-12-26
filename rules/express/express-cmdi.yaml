@@ -8,7 +8,7 @@ rules:
       runs. An attacker can run their own commands on the server. Use execFile
       or spawn with a list of arguments and without a shell.
     metadata:
-      title: OS command changed by the request
+      title: OS Command Injection
       cwe: [CWE-78]
       owasp: "A05:2025"
       vuln_class: cmdi

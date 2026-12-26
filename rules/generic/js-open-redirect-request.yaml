@@ -7,7 +7,7 @@ rules:
       attacker can send users to a site of their choice through a trusted
       link. Redirect only to relative paths or to an allow-list of hosts.
     metadata:
-      title: Redirect to a location from request data
+      title: Open Redirect
       cwe: [CWE-601]
       owasp: "A01:2025"
       vuln_class: open-redirect

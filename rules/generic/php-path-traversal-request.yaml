@@ -8,7 +8,7 @@ rules:
       through include. Map names to known files, or check the resolved path
       with realpath against the base folder.
     metadata:
-      title: File path or include from request data
+      title: Path Traversal
       cwe: [CWE-22]
       owasp: "A01:2025"
       vuln_class: path-traversal

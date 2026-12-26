@@ -9,7 +9,7 @@ rules:
       users or make the database wait. Compare fields with normal operators
       instead of where.
     metadata:
-      title: JavaScript of a MongoDB query changed by the request
+      title: NoSQL Injection
       cwe: [CWE-74]
       owasp: "A05:2025"
       vuln_class: nosqli

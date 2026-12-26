@@ -14,7 +14,7 @@ rules:
     message: >-                          # the finding's description: plain text, no $METAVARIABLES
       A SQL query is built with string formatting or concatenation. ...
     metadata:
-      title: SQL query built from strings      # at most 120 characters
+      title: SQL Injection                     # at most 120 characters
       cwe: [CWE-89]                            # CWEs of MITRE view 1450
       owasp: "A05:2025"                        # the category view 1450 gives those CWEs
       vuln_class: sqli                         # chooses the F-015 verifier
@@ -25,6 +25,8 @@ rules:
       cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
     patterns: ...
 ```
+
+The title is the usual name of the flaw, such as "SQL Injection" or "Path Traversal", the same in every rule of its `vuln_class`. How the rule sees it goes in the message. A setting that is wrong says what is wrong: "Cookie without the Secure flag".
 
 The CVSS vectors are the rule's defaults for a typical exploitable case; analysts adjust them per finding during triage (F-012).
 

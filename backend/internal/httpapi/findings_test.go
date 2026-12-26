@@ -64,7 +64,7 @@ func (f *fakeTriage) Save(_ context.Context, _ auth.Principal, _, id uuid.UUID, 
 func cannedFinding(scanID uuid.UUID) findings.Finding {
 	return findings.Finding{
 		ID: uuid.New(), ScanID: scanID, Category: "sast", Tool: "opengrep", ToolVersion: "2.2.0", RuleID: "py-code-injection-eval",
-		Title: "Code evaluated from a variable", Description: "Desc", CWE: []int{95},
+		Title: "Code Injection", Description: "Desc", CWE: []int{95},
 		OWASP:    &findings.OWASP{ID: "A05:2025", Name: "Injection"},
 		CVSS31:   findings.Score{Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", Score: 9.8},
 		CVSS40:   findings.Score{Vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", Score: 9.3},
@@ -246,7 +246,7 @@ func TestListAllVulnerabilities(t *testing.T) {
 		t.Fatalf("list: %d %s", rec.Code, rec.Body)
 	}
 	v := list.Vulnerabilities[0]
-	if v.Project.Name != "webshop" || v.Project.CvssVersion != "3.1" || v.Title != "Code evaluated from a variable" || !v.New ||
+	if v.Project.Name != "webshop" || v.Project.CvssVersion != "3.1" || v.Title != "Code Injection" || !v.New ||
 		v.FirstScan.Number != 3 || v.Location.File == nil || *v.Location.File != "app/views.py" || v.Severity != SeverityCritical || len(v.Cwe) != 2 || v.Owasp == nil {
 		t.Errorf("vulnerability: %+v", v)
 	}
@@ -285,7 +285,7 @@ func TestGetVulnerability(t *testing.T) {
 	w := newProjectWorld(t)
 	rec := serve(w.h, http.MethodGet, w.vulnerabilitiesPath()+"/"+uuid.NewString(), "", w.as("viewer")...)
 	var v VulnerabilityDetail
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &v) != nil || v.Title != "Code evaluated from a variable" ||
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &v) != nil || v.Title != "Code Injection" ||
 		v.Advisories == nil || len(v.Advisories) != 0 || v.OccurrencesTotal != 120 || len(v.Occurrences) != 1 ||
 		v.Occurrences[0].Scan.Number != 5 || v.Occurrences[0].Tool != Opengrep || v.Occurrences[0].Location.File == nil || *v.Occurrences[0].Location.File != "app/views.py" {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body)

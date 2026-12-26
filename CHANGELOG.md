@@ -7,6 +7,9 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 ### Added
 - **Rules for Express** (Node.js), in JavaScript and TypeScript. They follow a value from the HTTP request to where it does harm, through functions and from one file to another: SQL, NoSQL, command and code injection, path traversal, open redirect, SSRF, XXE, reflected XSS and template injection. When a generic rule had already found the same flaw, it stays the same vulnerability, with its status and history. Scans of JavaScript and TypeScript code take somewhat longer.
 
+### Changed
+- **Shorter names** for the flaws found in the code: "SQL Injection", "Path Traversal" or "OS Command Injection", instead of a description. Vulnerabilities you already have take them in the next scan of the code, unless you edited their title.
+
 ## [0.4.0] - 2026-12-26
 
 whisker now signs in to the applications it tests: give a target one or two test users, check that their login works, and scan it as them. Each vulnerability says who can reach it. Linking the findings of the code with those of the running application starts in 0.5 of the [roadmap](docs/roadmap.md).

@@ -8,7 +8,7 @@ rules:
       Resolve the path and check that it stays inside the base folder, or map
       names to known files.
     metadata:
-      title: File path from request data
+      title: Path Traversal
       cwe: [CWE-22]
       owasp: "A01:2025"
       vuln_class: path-traversal

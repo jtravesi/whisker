@@ -7,7 +7,7 @@ rules:
       part comes from the user, an attacker can run their own commands. Use
       execFile or spawn with an argument list and no shell.
     metadata:
-      title: OS command run through a shell with a variable
+      title: OS Command Injection
       cwe: [CWE-78]
       owasp: "A05:2025"
       vuln_class: cmdi

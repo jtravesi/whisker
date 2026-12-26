@@ -7,7 +7,7 @@ rules:
       query string. If any value comes from the user, an attacker can change
       the query. Pass values as bound parameters instead.
     metadata:
-      title: SQL query built from strings
+      title: SQL Injection
       cwe: [CWE-89]
       owasp: "A05:2025"
       vuln_class: sqli

@@ -9,7 +9,7 @@ rules:
       metadata or other hosts. Allow only known hosts, and check the address
       that the name resolves to.
     metadata:
-      title: Request to an address chosen by the client
+      title: Server-Side Request Forgery (SSRF)
       cwe: [CWE-918]
       owasp: "A01:2025"
       vuln_class: ssrf

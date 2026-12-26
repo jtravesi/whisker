@@ -7,7 +7,7 @@ rules:
       data an attacker controls with these runs their code. Use JSON, or
       yaml.safe_load.
     metadata:
-      title: Unsafe deserialisation
+      title: Insecure Deserialization
       cwe: [CWE-502]
       owasp: "A08:2025"
       vuln_class: deserialization

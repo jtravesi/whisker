@@ -9,7 +9,7 @@ rules:
       intended folder. Resolve the path and check that it stays inside the
       folder, use the root option of sendFile, or map names to known files.
     metadata:
-      title: File path changed by the request
+      title: Path Traversal
       cwe: [CWE-22]
       owasp: "A01:2025"
       vuln_class: path-traversal

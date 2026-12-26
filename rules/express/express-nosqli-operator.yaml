@@ -10,7 +10,7 @@ rules:
       can read or change those of others. Convert it to a string or check its
       type first.
     metadata:
-      title: MongoDB query that accepts operators from the request
+      title: NoSQL Injection
       cwe: [CWE-74]
       owasp: "A05:2025"
       vuln_class: nosqli
