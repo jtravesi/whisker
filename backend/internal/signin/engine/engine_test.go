@@ -598,3 +598,37 @@ func TestStepsAndTokens(t *testing.T) {
 		t.Errorf("%s, %v", b, err)
 	}
 }
+
+// The end of a cookie that is not of the session is not that of the session.
+func TestWhenTheSessionEnds(t *testing.T) {
+	now := time.Now()
+	soon, later := now.Add(time.Hour), now.AddDate(1, 0, 0)
+	for name, c := range map[string]struct {
+		cookies map[string]time.Time // zero: it does not say when
+		headers []string
+		token   time.Time
+		want    time.Time
+	}{
+		"the session's":                     {cookies: map[string]time.Time{"token": soon, "language": later}, want: soon},
+		"not the first to end":              {cookies: map[string]time.Time{"sid": later, "language": soon}, want: later},
+		"the session does not say":          {cookies: map[string]time.Time{"token": {}, "language": later}},
+		"a header is the session":           {cookies: map[string]time.Time{"language": later}, headers: []string{"Authorization"}},
+		"the token of the header says":      {cookies: map[string]time.Time{"language": soon}, headers: []string{"Authorization"}, token: later, want: later},
+		"a cookie against CSRF":             {cookies: map[string]time.Time{"sid": {}, "csrf_token": later}},
+		"no name says it":                   {cookies: map[string]time.Time{"abc": soon, "def": later}, want: soon},
+		"nor with a header against CSRF":    {cookies: map[string]time.Time{"abc": soon}, headers: []string{"X-CSRF-Token"}, want: soon},
+		"the first of those of the session": {cookies: map[string]time.Time{"sid": soon, "remember_me": later}, want: soon},
+	} {
+		s, p := newSession(), &Proof{Headers: c.headers}
+		s.ends = c.token
+		for cookie, end := range c.cookies {
+			p.Cookies = append(p.Cookies, cookie)
+			if !end.IsZero() {
+				s.jar.ends[cookie] = end
+			}
+		}
+		if got := (&engine{}).ends(&outcome{session: s}, p); !got.Equal(c.want.UTC().Truncate(time.Second)) {
+			t.Errorf("%s: ends at %v, want %v", name, got, c.want)
+		}
+	}
+}

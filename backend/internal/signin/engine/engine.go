@@ -354,10 +354,18 @@ func (e *engine) hideSession(values []string) {
 	}
 }
 
-// ends is when the session ends, as far as it says so.
+// ends is when the session ends, as far as it says so. Signing in can leave
+// other cookies, such as that of the language, and their end says nothing: they
+// only count when nothing else looks like the session.
 func (e *engine) ends(out *outcome, p *Proof) time.Time {
+	own := slices.DeleteFunc(slices.Clone(p.Cookies), func(name string) bool {
+		return csrfRE.MatchString(name) || !sessionNameRE.MatchString(name)
+	})
+	if len(own) == 0 && !slices.ContainsFunc(p.Headers, func(name string) bool { return !csrfRE.MatchString(name) }) {
+		own = p.Cookies
+	}
 	first := out.session.ends
-	for _, name := range p.Cookies {
+	for _, name := range own {
 		if t := out.session.jar.end(name); t.After(time.Now()) && (first.IsZero() || t.Before(first)) {
 			first = t
 		}
