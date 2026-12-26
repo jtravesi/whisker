@@ -191,6 +191,8 @@ type Job struct {
 	// Manifests and DatabaseUpdatedAt are set by done dependency scans.
 	Manifests         *int32
 	DatabaseUpdatedAt *time.Time
+	// FlowsIncomplete: Opengrep did not follow values between files.
+	FlowsIncomplete bool
 	// Partial: it ran out of time or lost its session, and Findings are what it
 	// had until then.
 	Partial bool
@@ -730,7 +732,8 @@ func attachJobs(ctx context.Context, q *sqlc.Queries, scans []Scan, ids []uuid.U
 			Tool: j.Tool, Status: Status(j.Status), FailReason: j.FailReason, Findings: j.Findings,
 			StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 			Manifests: j.Manifests, DatabaseUpdatedAt: j.DatabaseUpdatedAt,
-			Partial: j.Partial, Phase: j.Phase, URLs: j.Urls, StartError: j.StartError,
+			FlowsIncomplete: j.FlowsIncomplete,
+			Partial:         j.Partial, Phase: j.Phase, URLs: j.Urls, StartError: j.StartError,
 		}
 		if j.Session != nil {
 			if err := json.Unmarshal(j.Session, &job.Session); err != nil {

@@ -132,6 +132,53 @@ func TestVulnerabilitiesAcrossScans(t *testing.T) {
 	f.want("project deleted")
 }
 
+// A finding that takes the place of another one is still its vulnerability,
+// with its triage.
+func TestFindingInPlaceOfAnother(t *testing.T) {
+	f := newVulnFixture(t)
+	generic, same := sampleFinding(0), sampleFinding(0)
+	generic.RuleID, generic.Snippet = "js-sqli-string-building", "db.query(sql)"
+	f.scan("opengrep", found(generic, sampleFinding(1)))
+	if _, err := f.pool.Exec(f.ctx, "UPDATE vulnerabilities SET status = 'false-positive' WHERE file_path = 'app/f0.py'"); err != nil {
+		t.Fatal(err)
+	}
+
+	same.RuleID, same.Title, same.Snippet = "express-sqli", "SQL query changed by the request", "sql"
+	same.SameAs = &Identity{RuleID: generic.RuleID, Snippet: generic.Snippet, Line: generic.StartLine, Col: generic.StartCol}
+	s := f.scan("opengrep", found(same, sampleFinding(1)))
+	f.want("in its place", "app/f0.py false-positive 1-2 9.8/9.3", "app/f1.py open 1-2 9.8/9.3")
+	var rule, title string
+	if err := f.pool.QueryRow(f.ctx, "SELECT rule_id, title FROM findings WHERE scan_id = $1 AND file_path = 'app/f0.py'", s.ID).Scan(&rule, &title); err != nil {
+		t.Fatal(err)
+	}
+	if rule != "express-sqli" || title != same.Title {
+		t.Errorf("stored as %s, %q", rule, title)
+	}
+
+	// And back, if the value is no longer followed.
+	f.scan("opengrep", found(generic, sampleFinding(1)))
+	f.want("back", "app/f0.py false-positive 1-3 9.8/9.3", "app/f1.py open 1-3 9.8/9.3")
+}
+
+// Without following values between files, nothing is fixed in the files that
+// needed it, and the scan says so.
+func TestIncompleteFlowsFixNothing(t *testing.T) {
+	f := newVulnFixture(t)
+	f.scan("opengrep", found(sampleFinding(0), sampleFinding(1)))
+	out := found()
+	out.FlowsIncomplete, out.Unanalysed = true, []string{"app/f0.py"}
+	s := f.scan("opengrep", out)
+	f.want("incomplete", "app/f0.py open 1-1 9.8/9.3", "app/f1.py fixed 1-1 9.8/9.3 open>fixed@2")
+	if j := f.get(s.ID).Jobs[0]; !j.FlowsIncomplete || j.Status != StatusDone {
+		t.Fatalf("job: %+v", j)
+	}
+	s = f.scan("opengrep", found())
+	if j := f.get(s.ID).Jobs[0]; j.FlowsIncomplete {
+		t.Fatalf("job: %+v", j)
+	}
+	f.want("complete", "app/f0.py fixed 1-1 9.8/9.3 open>fixed@3", "app/f1.py fixed 1-1 9.8/9.3 open>fixed@2")
+}
+
 func TestUnfinishedToolsFixNothing(t *testing.T) {
 	f := newVulnFixture(t)
 	f.scan("opengrep", found(sampleFinding(0)))

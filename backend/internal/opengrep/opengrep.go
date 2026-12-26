@@ -29,8 +29,10 @@ const (
 	// Version is the Opengrep release in the image. It must match
 	// OPENGREP_VERSION in tools/opengrep/Dockerfile (a test checks it).
 	Version = "2.2.0"
-	// RulesPath is where the image holds the project's rules.
-	RulesPath = "/rules"
+	// RulesPath is where the image holds the generic rules, and FlowRulesPath
+	// those that follow a value from the request.
+	RulesPath     = "/rules/generic"
+	FlowRulesPath = "/rules/express"
 	// Snippet caps (F-004: a code snippet capped in lines and bytes).
 	MaxSnippetLines = 20
 	MaxSnippetBytes = 2048
@@ -103,7 +105,9 @@ func (t *Tool) Spec(job scans.ToolJob) (jobs.Spec, error) {
 		"-root", scans.CodePath, "-timeout", t.cfg.Timeout.String(),
 		"-max-output", strconv.Itoa(t.cfg.MaxOutputBytes),
 		// It is in memory while Opengrep still runs, up to three times.
-		"-max-kept", strconv.FormatInt(t.cfg.MemoryBytes/32, 10), "--",
+		"-max-kept", strconv.FormatInt(t.cfg.MemoryBytes/32, 10),
+		"-flow-rules", FlowRulesPath,
+		"-flow-memory", strconv.FormatInt(max(t.cfg.MemoryBytes*3/4>>20, 64), 10), "--",
 		"scan", "--json", "--verbose",
 		"--config", RulesPath,
 		// The rule IDs as written, without the config path prefix.
@@ -166,20 +170,7 @@ type output struct {
 	} `json:"paths"`
 }
 
-type position struct {
-	Line int64 `json:"line"`
-	Col  int64 `json:"col"`
-}
-
-type result struct {
-	CheckID string   `json:"check_id"`
-	Path    string   `json:"path"`
-	Start   position `json:"start"`
-	End     position `json:"end"`
-	Extra   struct {
-		Lines string `json:"lines"`
-	} `json:"extra"`
-}
+type result = codelines.Result
 
 // header starts Opengrep's JSON output, and nothing else in it: string
 // values in the output escape their quotes. Output that does not start
@@ -198,7 +189,7 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 	if !bytes.HasPrefix(res.Stdout, header) {
 		return scans.Outcome{}, fmt.Errorf("%w: the start of the output was rotated away", scans.ErrOutputTooLarge)
 	}
-	stdout, added := codelines.Split(res.Stdout)
+	stdout, followed, added := codelines.Split(res.Stdout)
 	// Unmarshal, not a Decoder: no second copy of up to MaxOutputBytes, and
 	// trailing data is refused.
 	var out output
@@ -208,14 +199,29 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 	if out.Version == nil {
 		return scans.Outcome{}, errors.New("decode opengrep output: no version")
 	}
+	log := t.logger.With("scan_id", job.ScanID, "job_id", job.ID)
 	if len(out.Results) > scans.MaxFindings {
 		return scans.Outcome{}, fmt.Errorf("%w: %d results", scans.ErrOutputTooLarge, len(out.Results))
 	}
-	log := t.logger.With("scan_id", job.ScanID, "job_id", job.ID)
+	flows := codelines.Flows{}
+	if followed != nil {
+		var err error
+		if flows, err = codelines.ReadFlows(followed); err != nil {
+			log.WarnContext(ctx, "the results of the rules that follow values are not valid", "error", err)
+			flows = codelines.Flows{}
+		}
+	}
+	numbered := len(out.Results) + len(flows.Results)
+	if numbered > scans.MaxFindings {
+		// They are an extra: the rest of the job is still good.
+		log.WarnContext(ctx, "too many results of the rules that follow values", "count", len(flows.Results))
+		flows.Results, flows.Done = nil, false
+	}
+	out.Results = append(out.Results, flows.Results...)
 	var around map[int]codelines.Around
 	if added != nil {
 		var err error
-		if around, err = codelines.Read(added, len(out.Results)); err != nil {
+		if around, err = codelines.Read(added, numbered); err != nil {
 			log.WarnContext(ctx, "the lines around the opengrep results are not valid", "error", err)
 			around = nil
 		}
@@ -239,18 +245,127 @@ func (t *Tool) Parse(ctx context.Context, job scans.ToolJob, res jobs.Result) (s
 	for reason, n := range dropped {
 		log.WarnContext(ctx, "opengrep results dropped", "reason", reason, "count", n)
 	}
-	counts, unanalysed := files(out)
-	return scans.Outcome{Findings: findings, Files: counts, Unanalysed: unanalysed}, nil
+	counts, unanalysed := files(out, flows.Failed)
+	incomplete := false
+	for _, p := range out.Paths.Scanned {
+		if flows.Done || !codelines.HasFlows(p) {
+			continue
+		}
+		// What only those rules can find may still be there.
+		incomplete = true
+		if rel, ok := relPath(p); ok {
+			unanalysed = append(unanalysed, rel)
+		}
+	}
+	return scans.Outcome{
+		Findings: t.merge(findings), Files: counts, Unanalysed: unanalysed, FlowsIncomplete: incomplete,
+	}, nil
 }
 
-// files counts the scanned files, the files that had errors and the other
-// skipped files (too large, excluded...). It also lists the last two
+// OutOfMemoryOK implements scans.MemoryTolerant: the rules that follow values
+// are an extra, so losing them for lack of memory does not fail the job.
+func (t *Tool) OutOfMemoryOK(res jobs.Result) bool {
+	if res.ExitCode != 0 {
+		return false
+	}
+	_, followed, _ := codelines.Split(res.Stdout)
+	if followed == nil {
+		return false
+	}
+	f, err := codelines.ReadFlows(followed)
+	return err == nil && f.FirstInMemory && !f.Done
+}
+
+// merge leaves one finding where a rule that follows values and another one
+// see the same flaw: the same class, in the same code. It is the first one,
+// which says more, but it stays the vulnerability of the other, with its
+// triage (F-011).
+func (t *Tool) merge(fs []scans.Finding) []scans.Finding {
+	type place struct{ file, class string }
+	plain := map[place][]int{}
+	for i, f := range fs {
+		if r := t.rules[f.RuleID]; !r.Flow {
+			k := place{f.File, r.VulnClass}
+			plain[k] = append(plain[k], i)
+		}
+	}
+	gone := map[int]bool{}
+	for i := range fs {
+		r := t.rules[fs[i].RuleID]
+		if !r.Flow {
+			continue
+		}
+		// Of several calls, one inside another, the innermost.
+		same := -1
+		for _, j := range plain[place{fs[i].File, r.VulnClass}] {
+			if !gone[j] && overlap(fs[i], fs[j]) && !nested(fs[j], fs[i]) && (same < 0 || inner(fs[j], fs[same])) {
+				same = j
+			}
+		}
+		if same >= 0 {
+			g := fs[same]
+			fs[i].SameAs = &scans.Identity{RuleID: g.RuleID, Snippet: g.Snippet, Line: g.StartLine, Col: g.StartCol}
+			gone[same] = true
+		}
+	}
+	out := make([]scans.Finding, 0, len(fs)-len(gone))
+	for i, f := range fs {
+		if !gone[i] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func before(line, col, line2, col2 int) bool { return line < line2 || line == line2 && col < col2 }
+
+// overlap says whether two findings of a file share some code.
+func overlap(a, b scans.Finding) bool {
+	return before(a.StartLine, a.StartCol, b.EndLine, b.EndCol) && before(b.StartLine, b.StartCol, a.EndLine, a.EndCol)
+}
+
+// inner says whether a starts after b, or ends before it from the same place.
+func inner(a, b scans.Finding) bool {
+	if a.StartLine == b.StartLine && a.StartCol == b.StartCol {
+		return before(a.EndLine, a.EndCol, b.EndLine, b.EndCol)
+	}
+	return before(b.StartLine, b.StartCol, a.StartLine, a.StartCol)
+}
+
+// nested says whether a function starts between the start of a call and a
+// flaw in it: the flaw is then in the function that the call gets, such as
+// its callback, and not in the call. Of what is not in the snippet, it is not
+// known, and two flaws are better than the triage of the wrong one.
+func nested(call, flaw scans.Finding) bool {
+	if !before(call.StartLine, call.StartCol, flaw.StartLine, flaw.StartCol) {
+		return false
+	}
+	lines := strings.Split(strings.TrimSuffix(call.Snippet, "\n"), "\n")
+	last := flaw.StartLine - call.StartLine
+	if last >= len(lines) || flaw.StartCol-1 > len(lines[last]) {
+		return true
+	}
+	lines = lines[:last+1]
+	lines[last] = lines[last][:flaw.StartCol-1]
+	lines[0] = lines[0][min(call.StartCol-1, len(lines[0])):]
+	text := strings.Join(lines, "\n")
+	return strings.Contains(text, "=>") || strings.Contains(text, "function")
+}
+
+// files counts the scanned files, the files that had errors, with those of the
+// rules that follow values, and the other skipped files (too large,
+// excluded...). It also lists the last two
 // kinds, relative to the code root.
-func files(out output) (*scans.Files, []string) {
+func files(out output, failed []string) (*scans.Files, []string) {
 	errored := map[string]bool{}
 	for _, e := range out.Errors {
 		if e.Path != nil && *e.Path != "" {
 			errored[*e.Path] = true
+		}
+	}
+	for _, p := range failed {
+		if _, ok := relPath(p); ok {
+			errored[p] = true
 		}
 	}
 	skipped := map[string]bool{}

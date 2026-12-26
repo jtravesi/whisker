@@ -1,0 +1,216 @@
+rules:
+  - id: express-xss
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A value from the HTTP request is written in the response without
+      escaping it. If the browser reads it as a page, an attacker can run
+      their code in the session of whoever opens a link. Use templates that
+      escape, or send data as JSON.
+    metadata:
+      title: Page written with values of the request
+      cwe: [CWE-79]
+      owasp: "A05:2025"
+      vuln_class: xss
+      sink_type: html-response
+      verifier: headless-browser
+      confidence: medium
+      cvss_v3_1: "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+      cvss_v4_0: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N"
+    options:
+      taint_intrafile: true
+      interfile: true
+      taint_assume_safe_functions: true
+      taint_assume_safe_indexes: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_comparisons: true
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.params
+              - pattern: $REQ.headers
+              - pattern: $REQ.cookies
+              - pattern: $REQ.signedCookies
+              - pattern: $REQ.file
+              - pattern: $REQ.files
+              - pattern: $REQ.url
+              - pattern: $REQ.originalUrl
+              - pattern: $REQ.get(...)
+              - pattern: $REQ.header(...)
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request)$
+      # Taken apart, also with another name.
+      - patterns:
+          - pattern-either:
+              - pattern: "({ $PART: $VALUE }, $RES, ...) => { ... }"
+              - pattern: "function ({ $PART: $VALUE }, $RES, ...) { ... }"
+              - pattern: "function $NAME ({ $PART: $VALUE }, $RES, ...) { ... }"
+              # The same with the types of TypeScript.
+              - pattern: "({ $PART: $VALUE }: $REQT, $RES: $REST, ...) => { ... }"
+              - pattern: "function ({ $PART: $VALUE }: $REQT, $RES: $REST, ...) { ... }"
+              - pattern: "function $NAME ({ $PART: $VALUE }: $REQT, $RES: $REST, ...) { ... }"
+          - metavariable-regex:
+              metavariable: $PART
+              regex: ^(query|body|params|headers|cookies|signedCookies|file|files|url|originalUrl)$
+          - focus-metavariable: $VALUE
+      - patterns:
+          - pattern-either:
+              - pattern: "const { $PART: $VALUE } = $REQ;"
+              - pattern: "let { $PART: $VALUE } = $REQ;"
+              - pattern: "var { $PART: $VALUE } = $REQ;"
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request)$
+          - metavariable-regex:
+              metavariable: $PART
+              regex: ^(query|body|params|headers|cookies|signedCookies|file|files|url|originalUrl)$
+          - focus-metavariable: $PART
+    pattern-propagators:
+      # These functions give back what they get, changed. What any other one
+      # returns, such as a query to the database, is not the value.
+      - patterns:
+          - pattern-either:
+              - pattern: $FROM.toString(...)
+              - pattern: $FROM.valueOf(...)
+              - pattern: $FROM.trim(...)
+              - pattern: $FROM.toLowerCase(...)
+              - pattern: $FROM.toUpperCase(...)
+              - pattern: $FROM.normalize(...)
+              - pattern: $FROM.replace(...)
+              - pattern: $FROM.replaceAll(...)
+              - pattern: $FROM.slice(...)
+              - pattern: $FROM.substring(...)
+              - pattern: $FROM.substr(...)
+              - pattern: $FROM.split(...)
+              - pattern: $FROM.concat(...)
+              - pattern: $FROM.join(...)
+              - pattern: $FROM.map(...)
+              - pattern: $FROM.filter(...)
+              - pattern: $FROM.find(...)
+              - pattern: $FROM.at(...)
+              - pattern: $FROM.pop(...)
+              - pattern: $FROM.shift(...)
+              - pattern: $FROM.get(...)
+              - pattern: $OBJECT.concat(..., $FROM, ...)
+              - pattern: $OBJECT.join(..., $FROM, ...)
+              - pattern: $OBJECT.resolve(..., $FROM, ...)
+              - pattern: $OBJECT.normalize(..., $FROM, ...)
+              - pattern: $OBJECT.parse(..., $FROM, ...)
+              - pattern: $OBJECT.from(..., $FROM, ...)
+              - pattern: $OBJECT.assign(..., $FROM, ...)
+              - pattern: $OBJECT.raw(..., $FROM, ...)
+              - pattern: $OBJECT.stringify(..., $FROM, ...)
+              - pattern: util.format(..., $FROM, ...)
+              - pattern: String(..., $FROM, ...)
+              - pattern: decodeURIComponent(..., $FROM, ...)
+              - pattern: decodeURI(..., $FROM, ...)
+              - pattern: encodeURIComponent(..., $FROM, ...)
+              - pattern: encodeURI(..., $FROM, ...)
+              - pattern: unescape(..., $FROM, ...)
+              - pattern: atob(..., $FROM, ...)
+              - pattern: join(..., $FROM, ...)
+              - pattern: resolve(..., $FROM, ...)
+              - pattern: normalize(..., $FROM, ...)
+              - pattern: new URL(..., $FROM, ...)
+              - pattern: new URLSearchParams(..., $FROM, ...)
+              - pattern: new String(..., $FROM, ...)
+          # The whole call. Without the regex it would also be each part of it.
+          # In a template, its text ends with the brace.
+          - pattern: $RESULT
+          - metavariable-regex:
+              metavariable: $RESULT
+              regex: (?s)^.*\)\}?$
+        from: $FROM
+        to: $RESULT
+    pattern-sanitizers:
+      # A number, or the result of a hash, cannot carry an attack.
+      - pattern-either:
+          - pattern: Number(...)
+          - pattern: parseInt(...)
+          - pattern: parseFloat(...)
+          - pattern: Boolean(...)
+          - pattern: $HASH.digest(...)
+      # The value is one of a list: what is not in it ends the request.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (!$LIST.$HAS($VALUE)) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (!$LIST.$HAS($VALUE)) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if (!$LIST.$HAS($VALUE)) return ...;
+                  ...
+              - pattern-inside: |
+                  if (!$LIST.$HAS($VALUE)) throw ...;
+                  ...
+              - pattern-inside: |
+                  if ($A || !$LIST.$HAS($VALUE)) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if ($A || !$LIST.$HAS($VALUE)) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if ($A || !$LIST.$HAS($VALUE)) return ...;
+                  ...
+              - pattern-inside: |
+                  if ($A || !$LIST.$HAS($VALUE)) throw ...;
+                  ...
+              - pattern-inside: |
+                  if (!$LIST.$HAS($VALUE) || $B) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (!$LIST.$HAS($VALUE) || $B) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if (!$LIST.$HAS($VALUE) || $B) return ...;
+                  ...
+              - pattern-inside: |
+                  if (!$LIST.$HAS($VALUE) || $B) throw ...;
+                  ...
+              - pattern-inside: |
+                  if ($LIST.$HAS($VALUE)) { ... }
+              - pattern-inside: |
+                  if ($A && $LIST.$HAS($VALUE)) { ... }
+              - pattern-inside: |
+                  if ($LIST.$HAS($VALUE) && $B) { ... }
+          - metavariable-regex:
+              metavariable: $HAS
+              regex: ^(includes|has)$
+          - pattern: $VALUE
+      - patterns:
+          - pattern: "$LIST.$HAS($VALUE) ? $VALUE : $DEFAULT"
+          - metavariable-regex:
+              metavariable: $HAS
+              regex: ^(includes|has)$
+      # An object is sent as JSON, and these escape.
+      - pattern-either:
+          - pattern: "({...})"
+          - pattern: JSON.stringify(...)
+          - pattern: encodeURIComponent(...)
+          - pattern: escape(...)
+          - pattern: escapeHtml(...)
+          - pattern: $ANY.escape(...)
+          - pattern: $ANY.escapeHtml(...)
+          - pattern: $ANY.sanitize(...)
+          - pattern: sanitizeHtml(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.send($HTML)
+              - pattern: $RES.write($HTML, ...)
+              - pattern: $RES.end($HTML, ...)
+          - metavariable-regex:
+              metavariable: $RES
+              regex: (?s)^(res|response)(\s*\.\s*(status|type|set|header|append|cookie|contentType)\s*\((?!.*(json|plain|txt)).*\))*$
+          # Express sends a whole one as JSON.
+          - metavariable-regex:
+              metavariable: $HTML
+              regex: ^(?!(req|request)\.(query|params|body|headers|cookies|signedCookies|file|files)$)
+          - focus-metavariable: $HTML

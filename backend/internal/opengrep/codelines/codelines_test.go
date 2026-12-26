@@ -21,6 +21,12 @@ const fakeEnv = "CODELINES_TEST_OUTPUT"
 
 func TestMain(m *testing.M) {
 	if path := os.Getenv(fakeEnv); path != "" {
+		if slices.Contains(os.Args, "--enable-interfile") {
+			fakeFlows(path + ".between")
+		}
+		if slices.Contains(os.Args, flowRules) {
+			fakeFlows(path + ".within")
+		}
 		b, err := os.ReadFile(path) //nolint:gosec // a file of the test
 		if err != nil {
 			panic(err)
@@ -152,7 +158,7 @@ func TestLinesAroundResults(t *testing.T) {
 	if code != 0 || stderr != "log" || !strings.HasPrefix(stdout, tool) {
 		t.Fatalf("code %d, stderr %q, output %.200q", code, stderr, stdout)
 	}
-	own, added := Split([]byte(stdout))
+	own, _, added := Split([]byte(stdout))
 	if strings.TrimSpace(string(own)) != strings.TrimSpace(tool) || added == nil {
 		t.Fatalf("not split: %.200q", stdout)
 	}
@@ -192,7 +198,7 @@ func TestLinesFitInTheOutput(t *testing.T) {
 		if len(stdout) > max(limit, len(tool)) {
 			t.Fatalf("%d bytes over a limit of %d", len(stdout), limit)
 		}
-		if _, added := Split([]byte(stdout)); added != nil {
+		if _, _, added := Split([]byte(stdout)); added != nil {
 			all, err := Read(added, len(hits))
 			if err != nil {
 				t.Fatal(err)
@@ -235,7 +241,7 @@ func TestNoTimeOrMemoryForTheLines(t *testing.T) {
 			t.Fatalf("%s: code %d, %v, output %q", name, code, err, out.String())
 		}
 		var all map[int]Around
-		if _, added := Split(out.Bytes()); added != nil {
+		if _, _, added := Split(out.Bytes()); added != nil {
 			if all, err = Read(added, 1); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}

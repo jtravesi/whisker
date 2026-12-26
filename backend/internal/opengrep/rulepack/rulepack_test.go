@@ -36,6 +36,36 @@ func build(t *testing.T, files map[string]string) ([]Rule, error) {
 	return Build(fsys, taxonomy.OWASP2025())
 }
 
+// Rules that follow values have a folder and options of their own.
+func TestFlowRules(t *testing.T) {
+	const options = "    options:\n      taint_intrafile: true\n      interfile: true\n      taint_assume_safe_functions: true\n"
+	flow := strings.Replace(goodRule, "    pattern:", "    mode: taint\n"+options+"    pattern:", 1)
+	for name, c := range map[string]struct {
+		dir, rule, want string
+	}{
+		"good":                 {"express", flow, ""},
+		"in another folder":    {"generic", flow, "go in express/"},
+		"another rule in it":   {"express", goodRule, "go in express/"},
+		"without the options":  {"express", strings.Replace(flow, options, "", 1), "taint_intrafile"},
+		"an option turned off": {"express", strings.Replace(flow, "interfile: true", "interfile: false", 1), "option interfile"},
+		"options without mode": {"generic", strings.Replace(flow, "    mode: taint\n", "", 1), "only with it"},
+		"another mode":         {"generic", strings.Replace(goodRule, "    pattern:", "    mode: join\n    pattern:", 1), "mode must be taint"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rules, err := build(t, map[string]string{c.dir + "/py-test-rule.yaml": c.rule, c.dir + "/py-test-rule.py": "x"})
+			if c.want == "" {
+				if err != nil || !rules[0].Flow {
+					t.Fatalf("%+v, %v", rules, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
 func TestBuildGoodRule(t *testing.T) {
 	rules, err := build(t, map[string]string{
 		"generic/py-test-rule.yaml": goodRule,

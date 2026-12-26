@@ -382,12 +382,12 @@ func (q *Queries) FindTargetScanJob(ctx context.Context, arg FindTargetScanJobPa
 const finishScanJob = `-- name: FinishScanJob :execrows
 UPDATE scan_jobs SET status = $1, fail_reason = $2, findings = $3,
     files_scanned = $4, files_skipped = $5,
-    files_errored = $6,
-    manifests = $7, database_updated_at = $8,
-    partial = $9, urls = COALESCE($10, urls),
-    session = COALESCE($11, session), sign_in = $12,
-    started_at = NULL, finished_at = $13::timestamptz
-WHERE id = $14 AND status = 'running' AND started_at = $15::timestamptz
+    files_errored = $6, flows_incomplete = $7,
+    manifests = $8, database_updated_at = $9,
+    partial = $10, urls = COALESCE($11, urls),
+    session = COALESCE($12, session), sign_in = $13,
+    started_at = NULL, finished_at = $14::timestamptz
+WHERE id = $15 AND status = 'running' AND started_at = $16::timestamptz
 `
 
 type FinishScanJobParams struct {
@@ -397,6 +397,7 @@ type FinishScanJobParams struct {
 	FilesScanned      *int32
 	FilesSkipped      *int32
 	FilesErrored      *int32
+	FlowsIncomplete   bool
 	Manifests         *int32
 	DatabaseUpdatedAt *time.Time
 	Partial           bool
@@ -417,6 +418,7 @@ func (q *Queries) FinishScanJob(ctx context.Context, arg FinishScanJobParams) (i
 		arg.FilesScanned,
 		arg.FilesSkipped,
 		arg.FilesErrored,
+		arg.FlowsIncomplete,
 		arg.Manifests,
 		arg.DatabaseUpdatedAt,
 		arg.Partial,
@@ -642,7 +644,7 @@ func (q *Queries) ListBlockedRequests(ctx context.Context, arg ListBlockedReques
 }
 
 const listScanJobs = `-- name: ListScanJobs :many
-SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored, j.manifests, j.database_updated_at, j.seen_at, j.phase, j.urls, j.requests_sent, j.requests_blocked, j.partial, j.start_error, j.session, j.sign_in FROM scan_jobs j
+SELECT j.id, j.scan_id, j.tool, j.status, j.fail_reason, j.created_at, j.run_after, j.started_at, j.finished_at, j.findings, j.files_scanned, j.files_skipped, j.files_errored, j.manifests, j.database_updated_at, j.seen_at, j.phase, j.urls, j.requests_sent, j.requests_blocked, j.partial, j.start_error, j.session, j.sign_in, j.flows_incomplete FROM scan_jobs j
 JOIN scans s ON s.id = j.scan_id
 WHERE j.scan_id = ANY($1::uuid[])
 ORDER BY j.scan_id, array_position(s.tools, j.tool)
@@ -683,6 +685,7 @@ func (q *Queries) ListScanJobs(ctx context.Context, scanIds []uuid.UUID) ([]Scan
 			&i.StartError,
 			&i.Session,
 			&i.SignIn,
+			&i.FlowsIncomplete,
 		); err != nil {
 			return nil, err
 		}

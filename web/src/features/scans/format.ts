@@ -183,7 +183,7 @@ export const TOOLS: Record<
     name: "Opengrep",
     label: "Opengrep",
     kind: "Code analysis",
-    line: "generic rules for JavaScript/TypeScript, Python, Java, PHP and Go",
+    line: "rules for Express, and generic ones for JavaScript/TypeScript, Python, Java, PHP and Go",
     filesHint:
       "Skipped: over the file size limit, minified, or in dependency folders such as node_modules.",
   },

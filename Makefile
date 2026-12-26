@@ -65,12 +65,18 @@ check-backend:
 	exit $$status
 
 # Runs the rule tests (`ruleid:` / `ok:` annotations) in the image the
-# worker uses, sandboxed like a scan job.
+# worker uses, sandboxed like a scan job. Then it scans a small application
+# as the worker does, to see that values are followed between files.
+OPENGREP_SANDBOX := --read-only --network none --cap-drop ALL --security-opt no-new-privileges:true \
+	--memory 2g --pids-limit 256
+
 check-rules:
 	@docker build -q --build-context rules=./rules --build-context backend=./backend -t whisker-opengrep:local tools/opengrep >/dev/null
-	@docker run --rm --read-only --network none --cap-drop ALL \
-		--security-opt no-new-privileges:true \
-		whisker-opengrep:local scan --test /rules
+	@docker run --rm $(OPENGREP_SANDBOX) whisker-opengrep:local scan --test /rules
+	@check="$(CHECK) run --rm --no-deps -T backend-dev go run ./internal/opengrep/opengrepcheck"; \
+	args=$$($$check args) && [ -n "$$args" ] && \
+	docker run --rm $(OPENGREP_SANDBOX) -u $$(id -u):$$(id -g) -v "$(CURDIR)/backend/internal/opengrep/opengrepcheck/app:/src:ro" \
+		--entrypoint /usr/local/bin/opengrepscan whisker-opengrep:local $$args 2>/dev/null | $$check verify
 
 # Builds the Trivy image, which verifies its signature and that every secret
 # rule is mapped, and runs both jobs as the worker does: the adapter's own

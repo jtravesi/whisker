@@ -49,11 +49,12 @@ function tarGz(files: Record<string, string>): Buffer {
 // A fake token, put together here so that none is in the repository.
 const TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
 
-// The .js files hold one pattern of the generic rule pack each
-// (rules/generic); the others are for Trivy.
+// In calc.js a value of the request gets to eval, for the rules of Express
+// (rules/express). A generic one (rules/generic) sees it too, and both are one
+// finding. In files.js nothing says where the value comes from, so only a
+// generic rule sees it. The other files are for Trivy.
 const FILES_JS =
-  "const cp = require('child_process');\n" +
-  "function list(req) {\n  cp.exec('ls ' + req.query.dir);\n}\n";
+  "const cp = require('child_process');\n" + "function list(dir) {\n  cp.exec('ls ' + dir);\n}\n";
 const CI_ENV = `# CI\nGITHUB_TOKEN=${TOKEN}\n`;
 const LOCKFILE = JSON.stringify({
   name: "shop",
@@ -188,7 +189,7 @@ test("the project opens on the findings of the scan", async () => {
   await expect(table.getByRole("columnheader", { name: "CVSS 4.0" })).toBeVisible();
   const evalRow = table
     .getByRole("row")
-    .filter({ has: sara.getByRole("link", { name: "Code evaluated from a variable" }) });
+    .filter({ has: sara.getByRole("link", { name: "Code evaluated from the request" }) });
   await expect(evalRow.getByText("Critical")).toBeVisible();
   await expect(evalRow.getByText("shop/src/calc.js:2")).toBeVisible();
   await expect(evalRow.getByText("CWE-95")).toBeVisible();
@@ -200,13 +201,15 @@ test("the project opens on the findings of the scan", async () => {
   ).toBeVisible();
   await shot(sara, "findings");
 
-  await evalRow.getByRole("link", { name: "Code evaluated from a variable" }).click();
+  await evalRow.getByRole("link", { name: "Code evaluated from the request" }).click();
   await expect(sara).toHaveURL(/\/projects\/scan-demo\/findings\/[0-9a-f-]{36}$/);
   await expect(sara.getByRole("navigation", { name: "Breadcrumb" })).toHaveText(
-    "Projects / scan-demo / Findings / Code evaluated from a variable",
+    "Projects / scan-demo / Findings / Code evaluated from the request",
   );
-  await expect(sara.getByRole("heading", { name: "Code evaluated from a variable" })).toBeVisible();
-  await expect(sara.getByText("js-code-injection-eval")).toBeVisible();
+  await expect(
+    sara.getByRole("heading", { name: "Code evaluated from the request" }),
+  ).toBeVisible();
+  await expect(sara.getByText("express-code-injection")).toBeVisible();
   await expect(sara.getByText("First seen in scan #1 · last seen in scan #1")).toBeVisible();
   await expect(sara.getByRole("region", { name: "Occurrences · 1" })).toBeVisible();
   const cvss = sara.getByRole("region", { name: "CVSS" });
@@ -633,7 +636,7 @@ test("findings are searched and filtered, and the URL keeps it", async () => {
   await shot(sara, "findings-filtered");
   await sara.getByRole("checkbox", { name: "New in latest scan" }).check();
   await expect(sara.getByText(/^Showing 1–1 of 1 vulnerabilities · /)).toBeVisible();
-  await link("Code evaluated from a variable").click();
+  await link("Code evaluated from the request").click();
   await expect(sara.getByRole("region", { name: "Occurrences · 1" })).toBeVisible();
   await link("← Back to findings").click();
   await expect(sara).toHaveURL(/\?status=all&cwe=95&new=true$/);

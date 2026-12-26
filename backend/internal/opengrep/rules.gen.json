@@ -1,6 +1,303 @@
 {
   "rules": [
     {
+      "id": "express-cmdi",
+      "title": "OS command changed by the request",
+      "description": "A value from the HTTP request becomes part of a command that a shell runs. An attacker can run their own commands on the server. Use execFile or spawn with a list of arguments and without a shell.",
+      "cwe": [
+        78
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "cmdi",
+      "sink_type": "os-command",
+      "verifier": "oob",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-cmdi.yaml"
+    },
+    {
+      "id": "express-code-injection",
+      "title": "Code evaluated from the request",
+      "description": "A value from the HTTP request is evaluated as code. An attacker can run their own code on the server. The vm module and libraries that limit eval are not a security boundary. Read data with JSON.parse, or choose between fixed functions.",
+      "cwe": [
+        95
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "code-injection",
+      "sink_type": "code-eval",
+      "verifier": "oob",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-code-injection.yaml"
+    },
+    {
+      "id": "express-nosqli-operator",
+      "title": "MongoDB query that accepts operators from the request",
+      "description": "A value from the HTTP request is used as it is to choose documents of a MongoDB database. In JSON or in the query string it can be an object with operators, such as one that matches every document, so an attacker can read or change those of others. Convert it to a string or check its type first.",
+      "cwe": [
+        74
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "nosqli",
+      "sink_type": "nosql-query",
+      "verifier": "none",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "score": 9.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-nosqli-operator.yaml"
+    },
+    {
+      "id": "express-nosqli-where",
+      "title": "JavaScript of a MongoDB query changed by the request",
+      "description": "A value from the HTTP request becomes part of a where condition, which MongoDB runs as JavaScript. An attacker can read documents of other users or make the database wait. Compare fields with normal operators instead of where.",
+      "cwe": [
+        74
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "nosqli",
+      "sink_type": "nosql-query",
+      "verifier": "none",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "score": 9.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-nosqli-where.yaml"
+    },
+    {
+      "id": "express-open-redirect",
+      "title": "Redirect to a site chosen by the request",
+      "description": "A value from the HTTP request chooses where the response redirects. An attacker can send people to a site of their choice through a link that they trust. Redirect only to fixed paths, or compare the whole host with a list of allowed ones.",
+      "cwe": [
+        601
+      ],
+      "owasp": "A01:2025",
+      "vuln_class": "open-redirect",
+      "sink_type": "redirect",
+      "verifier": "canary-redirect",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+        "score": 6.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N",
+        "score": 5.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-open-redirect.yaml"
+    },
+    {
+      "id": "express-path-traversal",
+      "title": "File path changed by the request",
+      "description": "A value from the HTTP request becomes part of the path of a file. With \"../\" or an absolute path, an attacker can reach files outside the intended folder. Resolve the path and check that it stays inside the folder, use the root option of sendFile, or map names to known files.",
+      "cwe": [
+        22
+      ],
+      "owasp": "A01:2025",
+      "vuln_class": "path-traversal",
+      "sink_type": "file-path",
+      "verifier": "known-file",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "score": 7.5
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+        "score": 8.7
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-path-traversal.yaml"
+    },
+    {
+      "id": "express-sqli",
+      "title": "SQL query changed by the request",
+      "description": "A value from the HTTP request becomes part of the text of a SQL query. An attacker can change the query, read or change the whole database, and often sign in as someone else. Pass the values as bound parameters instead.",
+      "cwe": [
+        89
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "sqli",
+      "sink_type": "sql-query",
+      "verifier": "sqlmap",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-sqli.yaml"
+    },
+    {
+      "id": "express-ssrf",
+      "title": "Request to an address chosen by the client",
+      "description": "The server sends a request to an address that comes from the HTTP request. An attacker can use it to reach internal services, cloud metadata or other hosts. Allow only known hosts, and check the address that the name resolves to.",
+      "cwe": [
+        918
+      ],
+      "owasp": "A01:2025",
+      "vuln_class": "ssrf",
+      "sink_type": "http-request",
+      "verifier": "oob",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N",
+        "score": 8.6
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:H/SI:N/SA:N",
+        "score": 7.7
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-ssrf.yaml"
+    },
+    {
+      "id": "express-ssti",
+      "title": "Template built from the request",
+      "description": "A value from the HTTP request becomes part of the text of a template, and not of its data. An attacker can write expressions that the template engine runs on the server. Keep templates fixed and pass the values as data.",
+      "cwe": [
+        94
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "ssti",
+      "sink_type": "template",
+      "verifier": "canary-expression",
+      "confidence": "high",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 9.8
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-ssti.yaml"
+    },
+    {
+      "id": "express-xss",
+      "title": "Page written with values of the request",
+      "description": "A value from the HTTP request is written in the response without escaping it. If the browser reads it as a page, an attacker can run their code in the session of whoever opens a link. Use templates that escape, or send data as JSON.",
+      "cwe": [
+        79
+      ],
+      "owasp": "A05:2025",
+      "vuln_class": "xss",
+      "sink_type": "html-response",
+      "verifier": "headless-browser",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+        "score": 6.1
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N",
+        "score": 5.3
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-xss.yaml"
+    },
+    {
+      "id": "express-xxe",
+      "title": "XML of the request read with external entities",
+      "description": "XML from the HTTP request is read by a parser that replaces external entities. An attacker can read files of the server or reach its internal network. Turn off entities and DTDs in the parser.",
+      "cwe": [
+        611
+      ],
+      "owasp": "A02:2025",
+      "vuln_class": "xxe",
+      "sink_type": "xml-parser",
+      "verifier": "oob",
+      "confidence": "medium",
+      "cvss_v3_1": {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "score": 7.5
+      },
+      "cvss_v4_0": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+        "score": 8.7
+      },
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "flow": true,
+      "file": "express/express-xxe.yaml"
+    },
+    {
       "id": "go-cmdi-shell",
       "title": "OS command run through a shell with a variable",
       "description": "A command is run through a shell with a value that is not a constant. If any part comes from the user, an attacker can run their own commands. Call the program directly with separate arguments.",

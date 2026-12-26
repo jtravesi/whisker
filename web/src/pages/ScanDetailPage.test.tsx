@@ -94,7 +94,15 @@ describe("ScanDetailPage", () => {
     expect(c.getByText("Done")).toBeTruthy();
     expect(c.getByText("52")).toBeTruthy();
     expect(c.getByText("4,180 files scanned · 31 skipped · 2 with errors")).toBeTruthy();
+    expect(c.queryByText(/between files/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel scan" })).toBeNull();
+  });
+
+  it("says that values were not followed between files", async () => {
+    setup(project(), scan({ jobs: [job({ flows_incomplete: true })] }));
+    const c = await card("Opengrep");
+    expect(c.getByText("Done")).toBeTruthy();
+    expect(c.getByText(/^The analysis between files did not finish\./)).toBeTruthy();
   });
 
   it("shows each tool's own counts", async () => {

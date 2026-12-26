@@ -1,10 +1,12 @@
-// Package codelines adds the lines of code around each result to Opengrep's
-// output (F-004), which only has the lines that matched. Run does it inside
-// the scan job, the only place where uploaded code is read (SEC-13); the
-// adapter reads what it wrote with Split and Read.
+// Package codelines runs Opengrep in a scan job and completes its output
+// (F-004). It adds what the rules that follow values find, which run apart, and
+// the lines of code around each result, because Opengrep only gives those that
+// matched. Run does it inside the job, the only place where
+// uploaded code is read (SEC-13); the adapter reads what it wrote with Split,
+// ReadFlows and Read.
 //
-// The lines go in one JSON line after Opengrep's output, which stays as it
-// was. They are an extra: without them the results are still good.
+// Each goes in one JSON line after Opengrep's output, which stays as it was.
+// Without them the results of the first run are still good.
 package codelines
 
 import (
@@ -40,9 +42,16 @@ type Around struct {
 	After  string `json:"a"`
 }
 
-// Split separates Opengrep's output from the line that Run added, which is
-// nil if there is none.
-func Split(out []byte) (tool, added []byte) {
+// Split separates Opengrep's output from the lines that Run added: the
+// rules that follow values and the code around the results. Each is nil if it is not there.
+func Split(out []byte) (tool, flows, around []byte) {
+	tool, around = last(out, prefix)
+	tool, flows = last(tool, flowsPrefix)
+	return tool, flows, around
+}
+
+// last separates the last line if it starts with prefix.
+func last(out, prefix []byte) (rest, line []byte) {
 	body := bytes.TrimSuffix(out, []byte("\n"))
 	i := bytes.LastIndexByte(body, '\n')
 	if i < 0 || !bytes.HasPrefix(body[i+1:], prefix) {
@@ -51,7 +60,7 @@ func Split(out []byte) (tool, added []byte) {
 	return body[:i], body[i+1:]
 }
 
-// Read reads the line that Run added, of at most limit results. It is as
+// Read reads the line with the code around the results, of at most limit results. It is as
 // untrusted as the rest of the output (SEC-15).
 func Read(added []byte, limit int) (map[int]Around, error) {
 	// One by one, so that a hostile list cannot take many times its size.

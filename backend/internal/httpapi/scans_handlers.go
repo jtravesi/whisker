@@ -149,6 +149,9 @@ func toScan(s scans.Scan) Scan {
 			job.StartError = new(int(*j.StartError))
 		}
 		job.Session, job.SignInProblem = toScanSession(j.Session), toSignInProblem(j.SignIn)
+		if j.FlowsIncomplete {
+			job.FlowsIncomplete = &j.FlowsIncomplete
+		}
 		if j.Partial {
 			job.Partial = &j.Partial
 		}
