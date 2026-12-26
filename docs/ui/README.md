@@ -420,6 +420,53 @@ States the specs need that are not drawn, to be built from the drawn patterns:
 
 The user in the sidebar is always an admin in these boards; the role that matters is the one in the project header. The light sources use the off-palette values of iteration 1b. The greys of the picture of the last page in `LoginTest` belong to the application drawn in it, not to whisker.
 
+## Iteration 1g (version 0.5, F-004, F-009, F-016)
+White box scans, correlated findings and the link to the source code. Reuses the tokens, shell, tables, chips, notices and panels of the earlier iterations; there are no new tokens. Each screen comes in dark and light (`*Light.dc.html`). Behaviour: `docs/specs.md`, F-004, F-009 and F-016 (0.5).
+
+| Screen | Source (authoritative) | Notes |
+|---|---|---|
+| New scan, 0.5 | `source/ScanNew05.dc.html` | White box: Passive and Full, without signing in and as a test user; tools that are always on; launching disabled without source code |
+| Scan detail, white box | `source/ScanDetail05.dc.html` | Five cards. Routes in the cards of Opengrep and ZAP, the Correlation card in each state, and the side panel with the list of routes |
+| Correlated finding | `source/CorrelatedFinding.dc.html` | Correlated badge, several places, the state of each side, possible relations and history |
+| Lists, chart and link | `source/WhiteBoxExtras.dc.html` | Correlated in Findings and its filter; White box in Scans; "Open by scan mode" with four modes; the Source code link |
+
+Placement choices made by the design:
+- **Correlated** is an outlined, muted pill with a link icon. **Possible relation** is the same with a dashed border. Neither uses the colours of a severity or a status, nor looks like Exploitable (0.6), a filled red chip with a bolt. The badge explains itself on hover and on keyboard focus (a button with `aria-describedby`).
+- In the findings list, the mark goes under the title. A correlated vulnerability has two lines in Location: the code, then the URL, each with its icon. Each is cut from the left, with the full value on hover.
+- The Correlation filter comes after Mode: All, Correlated, Possible relation.
+- In the scans list, a White box row has the upload and the target in two lines, and "as Customer" when it used a test user.
+- With several places, buttons above the location choose one. The pair that whisker matched is shown first. Occurrences lists them all.
+- The state of each side is two neutral chips above the location. Neither uses the colours of success or warning, because the vulnerability is still open.
+- A possible relation is an info notice under the title of both pages, without actions.
+- What whisker writes in the history because of the correlation has a small "Correlation" pill.
+- The list of routes is a side panel, like the login test, opened from the Opengrep card. 10 per page.
+- A correlation that could not run is "Not run", in grey. It is not a failure.
+- The notice about requesting the routes is a warning below the intensity, for Passive too.
+- Opengrep and ZAP have a lock and "always on" instead of a disabled checkbox.
+- The Source code link goes under the version, on every page with the sidebar. It opens in a new tab with `rel="noopener"`, and says so to screen readers.
+
+States the design describes instead of drawing them:
+- Narrow layout: there is none yet. The link will go at the end of the menu, under the version.
+- The other reasons to disable launching: those of `ScanNew03` and `ScanNew04`.
+- Roles and archived projects: as in the earlier iterations.
+- Correlation running: the queued card with the Running chip and its bar.
+- Loading and errors, also in the list of routes: the notices of iterations 1b and 1c.
+
+Where the app will differ from the design, because of the specs:
+- **Passive says that it can hardly correlate**, with a note below the intensity that is not drawn: "Passive sends no attacks, so ZAP can find almost none of the flaws that are correlated. Choose Full to correlate." The six correlated flaws of the passive scan in `ScanDetail05` are illustrative.
+- **Routes that ZAP did not receive** can have two more reasons, which are not drawn: a passive scan only requests `GET` routes, and at most 1,000 are sent. "Used to sign in" only applies to scans with a test user.
+- The findings list keeps its other filters and columns, such as Found as, CWE / OWASP and CVSS.
+- A correlated finding shows the data flow below its code, as drawn in `FindingDetail`.
+- "First seen in" is the oldest scan of the two sides that were joined.
+- Scan numbers, limits, versions, files and flaws of the sample data are illustrative.
+
+States the specs need that are not drawn, to be built from the drawn patterns:
+- A finding with more than one possible relation: one notice, with a link to each.
+- The routes of a scan whose code was deleted: the panel says that they were deleted with it.
+- More than 5,000 routes: the panel says how many are not kept.
+- A cancelled scan: the Correlation card is Cancelled.
+- Joined texts or CVSS vectors when both sides had one: the one that is not used is in the history, as an entry with the Correlation pill.
+
 ## How to use the sources
 - The `.dc.html` files are HTML with inline styles. Treat them as the visual spec: layout, spacing, colours, type sizes and copy. Rebuild them as React components; do not ship the `.dc.html` files.
 - All colours come from `tokens.json`. Implement them as CSS custom properties with a `data-theme="dark|light"` switch. Dark is the default; the user can switch to light.
