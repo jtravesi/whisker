@@ -47,6 +47,21 @@ export const TOOL_LIST: ScanToolInfo[] = [
   { tool: "trivy-secrets", mode: "sast", available: true },
   { tool: "zap", mode: "black_box", available: true, time_limit_seconds: 7200 },
   { tool: "zap", mode: "gray_box", available: true, time_limit_seconds: 7200 },
+  { tool: "opengrep", mode: "white_box", available: true, required: true },
+  {
+    tool: "trivy-sca",
+    mode: "white_box",
+    available: true,
+    database_updated_at: "2026-12-19T06:00:00Z",
+  },
+  { tool: "trivy-secrets", mode: "white_box", available: true },
+  {
+    tool: "zap",
+    mode: "white_box",
+    available: true,
+    required: true,
+    time_limit_seconds: 7200,
+  },
 ];
 
 export function scaJob(overrides: Overrides<ScanJob> = {}): ScanJob {
@@ -124,6 +139,17 @@ export function grayScan(overrides: Overrides<Scan> = {}): Scan {
       name: "Customer",
       method: "login_page",
     },
+    ...overrides,
+  });
+}
+
+/** A white box scan of source code and a target, without signing in. */
+export function whiteScan(overrides: Overrides<Scan> = {}): Scan {
+  return targetScan({
+    mode: "white_box",
+    upload: { id: UPLOAD_ID, file_name: "acme-webshop-src.zip" },
+    tools: ["opengrep", "zap", "trivy-secrets"],
+    jobs: [job(), job({ tool: "zap", findings: 6, files: undefined }), secretsJob()],
     ...overrides,
   });
 }

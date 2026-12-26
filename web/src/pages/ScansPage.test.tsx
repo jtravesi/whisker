@@ -9,7 +9,7 @@ import { adminUser, fakeApi } from "../test/fakeApi.ts";
 import { check, filterButton } from "../test/filters.ts";
 import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
-import { job, projectCode, scan, SCAN_ID } from "../test/scans.ts";
+import { grayScan, job, projectCode, scan, SCAN_ID, whiteScan } from "../test/scans.ts";
 
 stubDialogs();
 
@@ -112,6 +112,17 @@ describe("ScansPage", () => {
     expect(screen.getByText("Showing 1–3 of 3 scans · newest first")).toBeTruthy();
     // No actions column on active projects: cancel lives on the detail page.
     expect(screen.queryByRole("button", { name: "Cancel scan" })).toBeNull();
+  });
+
+  it("shows both inputs of a white box scan, and its test user", async () => {
+    setup(project(), { scans: [whiteScan({ number: 28, test_user: grayScan().test_user })] });
+    const r = await rowOf("#28");
+    expect(r.getByText("White box")).toBeTruthy();
+    expect(r.getByTitle("acme-webshop-src.zip")).toBeTruthy();
+    expect(r.getByTitle("staging.example.com")).toBeTruthy();
+    expect(r.getByText("as Customer")).toBeTruthy();
+    expect(r.getByText("ZAP")).toBeTruthy();
+    expect(r.getByText("+1")).toBeTruthy();
   });
 
   it("shows New scan to Analysts and above, and the first-scan text to Viewers", async () => {

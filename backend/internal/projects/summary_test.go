@@ -55,9 +55,9 @@ func (f *fixture) scan(t *testing.T, project uuid.UUID, by auth.Principal, n int
 			VALUES ($1, $2, $3, 'sast', 'opengrep', '1.0', $4, 'T', '', '{89}', 'high', 'CVSS:3.1/AV:N', $5, 'CVSS:4.0/AV:N', $6,
 				'a.js', 1, 1, 1, 2, 'x', sha256(convert_to($2::uuid::text || $4::text, 'UTF8')), $7)
 			RETURNING *)
-			INSERT INTO vulnerabilities (project_id, fingerprint, fingerprint_version, category, tool, file_path, status,
+			INSERT INTO vulnerabilities (project_id, fingerprint, fingerprint_version, category, tool, modes, file_path, status,
 				first_scan_id, last_scan_id, cvss31_score, cvss31_finding_id, cvss40_score, cvss40_finding_id, created_at, updated_at)
-			SELECT project_id, fingerprint, 1, category, tool, file_path, 'open',
+			SELECT project_id, fingerprint, 1, category, tool, '{sast}', file_path, 'open',
 				scan_id, scan_id, cvss31_score, id, cvss40_score, id, created_at, created_at FROM f`,
 			project, scan, job, "rule-"+string(rune('a'+i)), s[0], s[1], created)
 		if err != nil {

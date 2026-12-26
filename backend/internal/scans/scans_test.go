@@ -289,13 +289,20 @@ func TestCancel(t *testing.T) {
 
 func TestToolsAndDatabase(t *testing.T) {
 	f := newFixture(t)
-	f.svc = NewService(f.pool, Config{Available: testTools, NeedDatabase: []string{"trivy-sca"}})
+	f.svc = NewService(f.pool, Config{
+		Available: testTools, OnTargets: []string{"zap"}, Correlated: []string{"opengrep", "zap"}, NeedDatabase: []string{"trivy-sca"}, TargetTimeLimit: time.Hour,
+	})
 	launch := func(tools ...string) error {
 		_, err := f.svc.Launch(f.ctx, f.analyst, f.project, Launch{Mode: ModeSAST, UploadID: new(f.upload(f.project, "ready")), Tools: tools}, testMeta)
 		return err
 	}
 	tools, err := f.svc.Tools(f.ctx)
-	if err != nil || len(tools) != 2 || tools[0].DatabaseMissing || !tools[1].DatabaseMissing || tools[1].DatabaseUpdatedAt != nil {
+	if want := []ToolInfo{
+		{Name: "opengrep", Mode: ModeSAST}, {Name: "trivy-sca", Mode: ModeSAST, DatabaseMissing: true},
+		{Name: "zap", Mode: ModeBlackBox, TimeLimit: time.Hour}, {Name: "zap", Mode: ModeGrayBox, TimeLimit: time.Hour},
+		{Name: "opengrep", Mode: ModeWhiteBox, Required: true}, {Name: "trivy-sca", Mode: ModeWhiteBox, DatabaseMissing: true},
+		{Name: "zap", Mode: ModeWhiteBox, Required: true, TimeLimit: time.Hour},
+	}; err != nil || !slices.Equal(tools, want) {
 		t.Fatalf("got %+v, %v", tools, err)
 	}
 	if err := launch("opengrep", "trivy-sca"); !errors.Is(err, ErrToolUnavailable) {

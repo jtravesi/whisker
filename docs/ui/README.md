@@ -460,11 +460,16 @@ Where the app will differ from the design, because of the specs:
 - **Passive says that it can hardly correlate**, with a note below the intensity that is not drawn: "Passive sends no attacks, so ZAP can find almost none of the flaws that are correlated. Choose Full to correlate." The six correlated flaws of the passive scan in `ScanDetail05` are illustrative.
 - **Routes that ZAP did not receive** can have two more reasons, which are not drawn: a passive scan only requests `GET` routes, and at most 1,000 are sent. "Used to sign in" only applies to scans with a test user.
 - The findings list keeps its other filters and columns, such as Found as, CWE / OWASP and CVSS.
+- The page of a white box scan keeps the scope that it used, its sign-in hosts and its blocked requests, as in the other scans of a target (`ScanDetail03`, `ScanDetail04`). They go next to ZAP and below.
+- In the scans list, the mode keeps the name of the target below it, as in the other modes.
+- The tools that can be left out look as in SAST only, on New scan.
 - A correlated finding shows the data flow below its code, as drawn in `FindingDetail`.
 - "First seen in" is the oldest scan of the two sides that were joined.
 - Scan numbers, limits, versions, files and flaws of the sample data are illustrative.
 
 States the specs need that are not drawn, to be built from the drawn patterns:
+- ZAP waiting only for the secrets scan: "Starts when Trivy (secrets) finishes."
+- A target without test users, in White box: the list only has "Without signing in", and the text says that the target has none.
 - A step of the data flow in a line with a secret: "Hidden: this line has a secret", as in the code. A finding of code with no known path has no "Data flow".
 - The parameter of a finding of code is only in the API until the page of a correlated finding shows it.
 - A finding with more than one possible relation: one notice, with a link to each.

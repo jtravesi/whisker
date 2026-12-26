@@ -8,7 +8,7 @@ import {
   formatCount,
   formatDateTime,
   formatDuration,
-  inputName,
+  inputNames,
   isActive,
   MODE_LABELS,
   PAGE_SIZE,
@@ -147,9 +147,11 @@ function ScanRow({
         </div>
       </td>
       <td>
-        <span className={s.input} title={inputName(scan)}>
-          <bdi>{inputName(scan)}</bdi>
-        </span>
+        {inputNames(scan).map((name) => (
+          <span key={name} className={s.input} title={name}>
+            <bdi>{name}</bdi>
+          </span>
+        ))}
         {scan.test_user && (
           <span className={s.testUser} title={scan.test_user.name}>
             as {scan.test_user.name}

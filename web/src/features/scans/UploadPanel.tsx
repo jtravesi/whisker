@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Icon } from "../../components/icons.tsx";
 import { Button, Chip, cx, Notice } from "../../components/ui.tsx";
@@ -141,9 +141,12 @@ export type UploadFlow = ReturnType<typeof useUploadFlow>;
 export function UploadPanel({
   flow,
   maxBytes,
+  children,
 }: {
   flow: UploadFlow;
   maxBytes?: number | undefined;
+  /** More about the code, below. */
+  children?: ReactNode;
 }) {
   const { phase, upload } = flow;
   const { element: picker, pick } = useFilePicker("Source archive", ACCEPT, flow.choose);
@@ -167,6 +170,7 @@ export function UploadPanel({
         )}
         <span className={s.footnote}>Archives are extracted safely and never executed.</span>
       </div>
+      {children}
     </section>
   );
 }

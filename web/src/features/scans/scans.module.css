@@ -296,14 +296,14 @@
   color: var(--color-text-2);
 }
 .input {
-  display: inline-block;
+  display: block;
   max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  vertical-align: middle;
   /* The end of a long file name is the telling part (design: Scans). */
   direction: rtl;
+  text-align: left;
   font-family: var(--font-mono);
   font-size: 12.5px;
 }
@@ -621,8 +621,13 @@ table .routeState {
   grid-template-columns: 1fr 1fr;
   gap: 14px;
 }
-.three {
-  grid-template-columns: repeat(3, 1fr);
+.four {
+  grid-template-columns: repeat(4, 1fr);
+}
+@media (max-width: 1100px) {
+  .four {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 /* The test user, its last login test and Test login (design: ScanNew04). */
 .signInAs {
@@ -713,6 +718,16 @@ table .routeState {
   flex: none;
   color: var(--color-success-fg);
 }
+/* White box: a tool that correlation needs (design: ScanNew05). */
+.toolLocked svg {
+  color: var(--color-muted);
+}
+.toolGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
 .inlineLink {
   text-decoration: underline;
 }
@@ -798,6 +813,18 @@ table .routeState {
   white-space: nowrap;
   font-size: 12px;
   color: var(--color-muted);
+}
+/* White box: ZAP and what goes next to it (design: ScanDetail05). */
+.whiteColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .whiteColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 /* The session of a gray box scan */
 .session {

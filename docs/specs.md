@@ -571,7 +571,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - A scan with a test user does not attack the requests used to sign in (F-008), so a flaw in the login can only be correlated in a scan without one. The documentation for users says so.
 
 **How it runs**
-- ZAP starts when Opengrep ends. The other tools wait for nobody. Correlation is the last step, when they have all finished.
+- ZAP starts when Opengrep ends and, if it was chosen, the secrets scan too: a route may have a secret in its path, and it is not sent. The other tools wait for nobody. Correlation is the last step, when they have all finished.
 - If Opengrep fails, ZAP still runs, without routes. If either of the two gives no findings to compare because it failed, there is no correlation, and the scan says why. With partial findings (F-007, F-008), whisker correlates those it has.
 - The other findings are kept in every case. Cancelling the scan cancels the correlation.
 - Correlation only compares the findings of its own scan. It never links the results of separate scans, because whisker cannot know whether they are of the same version.
@@ -599,7 +599,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 
 **One vulnerability (F-011, F-012)**
 - Correlated findings become one vulnerability, with its code locations and its URLs. If a value reaches several dangerous calls, or the same code answers several URLs, all of them are in it.
-- Its confidence is `high`, because two independent tools agree. Each finding keeps its own. The CVSS score does not change for being correlated. It is still not proof: verification (F-015) is.
+- Its confidence is `high`, because two independent tools agree. Each finding keeps its own. The CVSS score does not change for being correlated: it is the higher one of its two sides, unless a person adjusted it. It is still not proof: verification (F-015) is.
 - If both already existed, they are joined and nothing is lost: occurrences, comments and history of both are kept, and the history says that they were joined, by which scan and why. Links to either of them keep working.
   - Status: if they had the same one, it stays. If one was `confirmed`, it is `confirmed`. Otherwise it is `open`, so that a flaw that a second tool sees is not hidden by an earlier decision.
   - Edited texts and an adjusted CVSS vector are kept. If both had one, the newest is used and the other stays in the history.
@@ -621,7 +621,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - The scan launched event records the upload, the target, the intensity, the authorisation and the test user (SEC-60).
 
 **Tests (SEC-05)**
-- Integration tests scan `tests/targets/shop` with its code. They check a correlated flaw, one with the dangerous call in another file, a possible relation, two flaws of the same class in one route that must not be joined, and a route outside the scope that is never requested.
+- Integration tests scan `tests/targets/express`, a small Node.js application, with its code. They check a correlated flaw, one with the dangerous call in another file, a possible relation, two flaws of the same class in one route that must not be joined, and a route outside the scope that is never requested.
 
 **Out of scope for 0.5:** separating by hand a vulnerability that was joined, correlating separate scans, correlating what is not in a route (cookies, headers, configuration) or runs in the browser (DOM XSS), correlating vulnerable dependencies, and importing OpenAPI files.
 

@@ -834,10 +834,10 @@ export interface paths {
         put?: never;
         /**
          * Launch a scan on one of the project's uploads or targets
-         * @description Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). A `sast` scan needs an upload, a `black_box` one a target, and a `gray_box` one a target and one of its test users.
+         * @description Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). A `sast` scan needs an upload, a `black_box` one a target, and a `gray_box` one a target and one of its test users. A `white_box` one needs an upload and a target, and can have a test user: whatever refuses the other modes refuses it too. It always runs the tools that are `required` in it, and the ones of the target wait for `opengrep` and `trivy-secrets`.
          *     An upload is used by one scan only. A scan launched on an upload that is still being extracted waits for it, and fails with `upload_rejected` if the archive is rejected.
          *     A scan of a target keeps a copy of it, so later changes to the target do not affect it (F-007). It is refused with 404 when the target is not in the project, and with 409 when testing the target is not authorised (`target_not_authorised`), its hosts were never looked up (`target_not_checked`: saving it again does), it has a private address without approval (`address_not_approved`) or it is no longer in the version the person saw (`target_changed`). Scans of one target take turns.
-         *     A `gray_box` scan is also refused with 404 when the test user is not one of the target, and with 409 when its last login test did not pass (`login_test_not_passed`), its settings no longer match the target (`test_user_outdated`), its credentials cannot be read (`credentials_unreadable`) or its client certificate expired (`certificate_expired`). The address of a sign-in host needs approval too.
+         *     A scan with a test user is also refused with 404 when it is not one of the target, and with 409 when its last login test did not pass (`login_test_not_passed`), its settings no longer match the target (`test_user_outdated`), its credentials cannot be read (`credentials_unreadable`) or its client certificate expired (`certificate_expired`). The address of a sign-in host needs approval too.
          *     Scans on archived projects are refused.
          */
         post: operations["launchScan"];
@@ -2078,6 +2078,8 @@ export interface components {
             mode: components["schemas"]["ScanMode"];
             /** @description Whether a scan can be launched with it now */
             available: boolean;
+            /** @description Set if the scans of this mode always run it (`white_box`) */
+            required?: boolean;
             /**
              * @description Why it is not available. `database_missing`: the vulnerability database has not been downloaded yet.
              * @enum {string}
@@ -2095,10 +2097,10 @@ export interface components {
             tools: components["schemas"]["ScanToolInfo"][];
         };
         /**
-         * @description `sast` analyses source code. `black_box` tests a running application without credentials (F-007), and `gray_box` signed in as a test user (F-008).
+         * @description `sast` analyses source code. `black_box` tests a running application without credentials (F-007), and `gray_box` signed in as a test user (F-008). `white_box` does both on the same application, signed in or not (F-009).
          * @enum {string}
          */
-        ScanMode: "sast" | "black_box" | "gray_box";
+        ScanMode: "sast" | "black_box" | "gray_box" | "white_box";
         /**
          * @description `passive` follows links and analyses the responses: it sends only `GET`, `HEAD` and `OPTIONS`. `full` also sends forms and attacks, which can change data in the target.
          * @enum {string}
@@ -2125,12 +2127,12 @@ export interface components {
             mode: components["schemas"]["ScanMode"];
             /**
              * Format: uuid
-             * @description For `sast`, which needs it, and only for it
+             * @description For `sast` and `white_box`, which need it, and only for them
              */
             upload_id?: string;
             /**
              * Format: uuid
-             * @description For `black_box` and `gray_box`, which need it, and only for them
+             * @description For every mode but `sast`. They all need it.
              */
             target_id?: string;
             /**
@@ -2140,7 +2142,7 @@ export interface components {
             target_version?: number;
             /**
              * Format: uuid
-             * @description Who the scan signs in as, for `gray_box`, which needs it, and only for it
+             * @description Who the scan signs in as. `gray_box` needs it, and in `white_box` it is optional
              */
             test_user_id?: string;
             /**
@@ -2150,7 +2152,7 @@ export interface components {
             test_user_version?: number;
             /** @description Only with `target_id`. Without it, `passive`. */
             intensity?: components["schemas"]["ScanIntensity"];
-            /** @description The person confirms that data in the target can change, and in a `gray_box` scan also the test user's own account. A `full` scan without it is refused with `confirmation_required`. */
+            /** @description The person confirms that data in the target can change, and with a test user also its own account. A `full` scan without it is refused with `confirmation_required`. */
             accept_data_changes?: boolean;
             tools: components["schemas"]["ScanTool"][];
         };
@@ -2166,7 +2168,7 @@ export interface components {
             /** @description It ran out of time or lost its session, and what it had found until then is kept. Only for scans of a target. */
             partial?: boolean;
             /**
-             * @description What the scan of a target is doing, or was doing when it ended. Only `gray_box` scans have `signing_in`, and only full ones `active`.
+             * @description What the scan of a target is doing, or was doing when it ended. Only scans with a test user have `signing_in`, and only full ones `active`.
              * @enum {string}
              */
             phase?: "signing_in" | "crawling" | "passive" | "active";
@@ -2239,7 +2241,7 @@ export interface components {
             /** Format: date-time */
             finished_at?: string;
         };
-        /** @description How the session of a `gray_box` scan goes, or how it was when the job ended (F-008) */
+        /** @description How the session of a scan with a test user goes, or how it was when the job ended (F-008) */
         ScanSession: {
             /**
              * @description `signing_in`: for the first time, or again. `lost`: it could not sign in again, and the scan stops.
@@ -2268,7 +2270,7 @@ export interface components {
             /** @description Why the last attempt to sign in again did not work */
             reason?: components["schemas"]["LoginTestReason"];
         };
-        /** @description Why a `gray_box` scan could not sign in. Texts and addresses that come from the target have `[hidden]` in the place of the credentials. */
+        /** @description Why a scan with a test user could not sign in. Texts and addresses that come from the target have `[hidden]` in the place of the credentials. */
         ScanSignInProblem: {
             reason: components["schemas"]["LoginTestReason"];
             step?: components["schemas"]["LoginStep"];
@@ -2280,7 +2282,7 @@ export interface components {
             connection_problem?: components["schemas"]["LoginTestConnectionProblem"];
             host?: components["schemas"]["TargetHost"];
         };
-        /** @description The test user of a `gray_box` scan as it was at launch. It may not exist any more */
+        /** @description The test user of a scan as it was at launch. It may not exist any more */
         ScanTestUser: {
             /** Format: uuid */
             id: string;
@@ -2378,7 +2380,7 @@ export interface components {
             /** @description The reasons of all the groups, without the filter. Values for `reason`. */
             reasons: components["schemas"]["BlockedReason"][];
         };
-        /** @description It has an `upload` or, when its mode is not `sast`, a `target` and an `intensity`. A `gray_box` one also has a `test_user`. */
+        /** @description It has an `upload` when its mode is `sast` or `white_box`, and a `target` and an `intensity` when it is not `sast`. A `gray_box` one also has a `test_user`, and a `white_box` one can have it. */
         Scan: {
             /** Format: uuid */
             id: string;
@@ -2865,7 +2867,7 @@ export interface components {
                 /** Format: int64 */
                 count: number;
             }[];
-            /** @description Open vulnerabilities found by scans of each mode, highest count first, without modes that have none. One found both by `black_box` and by `gray_box` counts in both. */
+            /** @description Open vulnerabilities found by scans of each mode, highest count first, without modes that have none. One found by scans of several modes counts in each. */
             modes: {
                 mode: components["schemas"]["ScanMode"];
                 /** Format: int64 */

@@ -154,7 +154,7 @@ function Counts({
           )}
           {byMode > open && (
             <Notice tone="info" icon="info">
-              A vulnerability found in two modes counts in both. The bars do not add up to the{" "}
+              A vulnerability found in several modes counts in each. The bars do not add up to the{" "}
               {formatCount(open)} open {open === 1 ? "vulnerability" : "vulnerabilities"}.
             </Notice>
           )}

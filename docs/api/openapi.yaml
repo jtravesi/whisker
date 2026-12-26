@@ -1443,7 +1443,9 @@ paths:
       description: >
         Each tool runs as its own sandboxed job (F-004, SEC-10, SEC-11). A `sast` scan needs
         an upload, a `black_box` one a target, and a `gray_box` one a target and one of its
-        test users.
+        test users. A `white_box` one needs an upload and a target, and can have a test user:
+        whatever refuses the other modes refuses it too. It always runs the tools that are
+        `required` in it, and the ones of the target wait for `opengrep` and `trivy-secrets`.
 
         An upload is used by one scan only. A scan launched on an upload that is still being
         extracted waits for it, and fails with `upload_rejected` if the archive is rejected.
@@ -1455,7 +1457,7 @@ paths:
         address without approval (`address_not_approved`) or it is no longer in the version
         the person saw (`target_changed`). Scans of one target take turns.
 
-        A `gray_box` scan is also refused with 404 when the test user is not one of the target,
+        A scan with a test user is also refused with 404 when it is not one of the target,
         and with 409 when its last login test did not pass (`login_test_not_passed`), its
         settings no longer match the target (`test_user_outdated`), its credentials cannot be
         read (`credentials_unreadable`) or its client certificate expired
@@ -3837,6 +3839,9 @@ components:
         available:
           type: boolean
           description: Whether a scan can be launched with it now
+        required:
+          type: boolean
+          description: Set if the scans of this mode always run it (`white_box`)
         reason:
           type: string
           enum: [database_missing]
@@ -3864,8 +3869,9 @@ components:
       type: string
       description: >-
         `sast` analyses source code. `black_box` tests a running application without
-        credentials (F-007), and `gray_box` signed in as a test user (F-008).
-      enum: [sast, black_box, gray_box]
+        credentials (F-007), and `gray_box` signed in as a test user (F-008). `white_box` does
+        both on the same application, signed in or not (F-009).
+      enum: [sast, black_box, gray_box, white_box]
 
     ScanIntensity:
       type: string
@@ -3911,11 +3917,11 @@ components:
         upload_id:
           type: string
           format: uuid
-          description: For `sast`, which needs it, and only for it
+          description: For `sast` and `white_box`, which need it, and only for them
         target_id:
           type: string
           format: uuid
-          description: For `black_box` and `gray_box`, which need it, and only for them
+          description: For every mode but `sast`. They all need it.
         target_version:
           type: integer
           format: int32
@@ -3926,7 +3932,7 @@ components:
         test_user_id:
           type: string
           format: uuid
-          description: Who the scan signs in as, for `gray_box`, which needs it, and only for it
+          description: Who the scan signs in as. `gray_box` needs it, and in `white_box` it is optional
         test_user_version:
           type: integer
           format: int32
@@ -3941,8 +3947,8 @@ components:
         accept_data_changes:
           type: boolean
           description: >-
-            The person confirms that data in the target can change, and in a `gray_box` scan
-            also the test user's own account. A `full` scan without it is refused with
+            The person confirms that data in the target can change, and with a test user also
+            its own account. A `full` scan without it is refused with
             `confirmation_required`.
         tools:
           type: array
@@ -3975,8 +3981,8 @@ components:
           type: string
           enum: [signing_in, crawling, passive, active]
           description: >-
-            What the scan of a target is doing, or was doing when it ended. Only `gray_box`
-            scans have `signing_in`, and only full ones `active`.
+            What the scan of a target is doing, or was doing when it ended. Only scans with a
+            test user have `signing_in`, and only full ones `active`.
         session:
           $ref: "#/components/schemas/ScanSession"
         sign_in_problem:
@@ -4064,7 +4070,7 @@ components:
     ScanSession:
       type: object
       description: >-
-        How the session of a `gray_box` scan goes, or how it was when the job ended (F-008)
+        How the session of a scan with a test user goes, or how it was when the job ended (F-008)
       required: [state, renewals]
       properties:
         state:
@@ -4101,7 +4107,7 @@ components:
     ScanSignInProblem:
       type: object
       description: >-
-        Why a `gray_box` scan could not sign in. Texts and addresses that come from the target
+        Why a scan with a test user could not sign in. Texts and addresses that come from the target
         have `[hidden]` in the place of the credentials.
       required: [reason]
       properties:
@@ -4124,7 +4130,7 @@ components:
 
     ScanTestUser:
       type: object
-      description: The test user of a `gray_box` scan as it was at launch. It may not exist any more
+      description: The test user of a scan as it was at launch. It may not exist any more
       required: [id, name, method]
       properties:
         id:
@@ -4301,8 +4307,9 @@ components:
     Scan:
       type: object
       description: >-
-        It has an `upload` or, when its mode is not `sast`, a `target` and an `intensity`. A
-        `gray_box` one also has a `test_user`.
+        It has an `upload` when its mode is `sast` or `white_box`, and a `target` and an
+        `intensity` when it is not `sast`. A `gray_box` one also has a `test_user`, and a
+        `white_box` one can have it.
       required: [id, project_id, number, mode, status, tools, launched_by, created_at, jobs]
       properties:
         id:
@@ -5213,7 +5220,7 @@ components:
           type: array
           description: >-
             Open vulnerabilities found by scans of each mode, highest count first, without modes
-            that have none. One found both by `black_box` and by `gray_box` counts in both.
+            that have none. One found by scans of several modes counts in each.
           items:
             type: object
             required: [mode, count]
@@ -5274,7 +5281,7 @@ components:
       description: Any of these modes
       schema:
         type: array
-        maxItems: 3
+        maxItems: 4
         items:
           $ref: "#/components/schemas/ScanMode"
     ScanLaunchedBy:
@@ -5341,7 +5348,7 @@ components:
       description: Found by scans of any of these modes
       schema:
         type: array
-        maxItems: 3
+        maxItems: 4
         items:
           $ref: "#/components/schemas/ScanMode"
     VulnerabilityFoundAs:

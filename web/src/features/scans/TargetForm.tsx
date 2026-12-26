@@ -19,14 +19,19 @@ import {
   MODE_SHORT,
   scanErrorText,
   siteName,
+  STILL_EXTRACTING,
+  TOOLS,
   ZAP_STEPS,
+  type CodeUpload,
   type ScanIntensity,
+  type ScanTool,
 } from "./format.ts";
 import s from "./scans.module.css";
 import { canSignIn, SignInAs } from "./SignInAs.tsx";
 
-// Launching a scan of a target: black box (F-007, design: ScanNew03) and gray
-// box (F-008, design: ScanNew04).
+// Launching a scan of a target: black box (F-007, design: ScanNew03), gray box
+// (F-008, design: ScanNew04) and white box (F-009, design: ScanNew05), whose
+// source code the page asks for.
 
 const NOT_LAUNCHED = "The scan could not be launched. Try again.";
 
@@ -71,18 +76,32 @@ export function Choice({
   );
 }
 
+/** What a white box scan needs besides its target. */
+export interface CodePart {
+  /** Null while there is none to scan. */
+  upload: CodeUpload | null;
+  extracting: boolean;
+  /** Those that it runs, of the code and of the target. */
+  tools: ScanTool[];
+  /** Those that can be left out. */
+  boxes: ReactNode;
+}
+
 /**
- * The target, the test user of a gray box scan, the intensity and the launch
- * bar. The page keeps it when the mode changes, with what was chosen.
+ * The target, the test user, the intensity and the launch bar. The page keeps
+ * it when the mode changes, with what was chosen.
  */
 export function TargetForm({
   mode,
+  code,
   projectId,
   projectName,
   manager,
   wanted,
 }: {
-  mode: "black_box" | "gray_box";
+  mode: "black_box" | "gray_box" | "white_box";
+  /** Only a white box scan uses it. */
+  code: CodePart;
   projectId: string;
   projectName: string;
   /** Managers can record the authorisation and add targets. */
@@ -98,6 +117,8 @@ export function TargetForm({
   const refreshScans = useRefreshScans(projectId);
   const [chosen, setChosen] = useState(wanted);
   const [chosenUser, setChosenUser] = useState<string | null>(null);
+  // Nobody, unless one is chosen: in a white box scan it is optional.
+  const [optionalUser, setOptionalUser] = useState<string | null>(null);
   const [intensity, setIntensity] = useState<ScanIntensity>("passive");
   // What the person confirmed can change: a target as it was at that moment,
   // and as whom.
@@ -108,9 +129,14 @@ export function TargetForm({
   const setError = (text: string) => setFailed({ mode, text });
   const error = failed.mode === mode ? failed.text : "";
 
-  const gray = mode === "gray_box";
+  const white = mode === "white_box";
+  const signsIn = mode === "gray_box" || (white && optionalUser !== null);
   const target = targets.data?.find((x) => x.id === chosen);
-  const users = useTestUsers(projectId, target?.id ?? "", gray && target !== undefined);
+  const users = useTestUsers(
+    projectId,
+    target?.id ?? "",
+    mode !== "black_box" && target !== undefined,
+  );
 
   if (targets.isPending) return null;
   if (!targets.data) {
@@ -123,8 +149,11 @@ export function TargetForm({
   const list = targets.data;
   // The first one, and still that one when the list changes.
   if (chosen === null && list[0]) setChosen(list[0].id);
-  if (gray && target && chosenUser === null && users.data?.[0]) setChosenUser(users.data[0].id);
-  const user = gray ? users.data?.find((u) => u.id === chosenUser) : undefined;
+  if (mode === "gray_box" && target && chosenUser === null && users.data?.[0])
+    setChosenUser(users.data[0].id);
+  const user = signsIn
+    ? users.data?.find((u) => u.id === (white ? optionalUser : chosenUser))
+    : undefined;
   const base = `/projects/${projectName}`;
   const full = intensity === "full";
   const toConfirm = target
@@ -134,18 +163,21 @@ export function TargetForm({
   const ready =
     target !== undefined &&
     target.authorisation_state === "authorised" &&
-    hostsReady(gray ? [...target.hosts, ...target.sign_in_hosts] : target.hosts) &&
-    (!gray || (user !== undefined && canSignIn(user))) &&
+    hostsReady(signsIn ? [...target.hosts, ...target.sign_in_hosts] : target.hosts) &&
+    (!signsIn || (user !== undefined && canSignIn(user))) &&
+    (!white || (code.upload !== null && code.tools.length > 0)) &&
     accepted;
 
   function choose(id: string) {
     setChosen(id);
     setChosenUser(null);
+    setOptionalUser(null);
     setConfirmed("");
     setError("");
   }
-  function chooseUser(id: string) {
-    setChosenUser(id);
+  function chooseUser(id: string | null) {
+    if (white) setOptionalUser(id);
+    else setChosenUser(id);
     setConfirmed("");
     setError("");
   }
@@ -163,26 +195,28 @@ export function TargetForm({
         params: { path: { projectId } },
         body: {
           mode,
+          ...(white && code.upload && { upload_id: code.upload.id }),
           ...(user && { test_user_id: user.id, test_user_version: user.version }),
           target_id: target.id,
           target_version: target.version,
           intensity,
-          tools: ["zap"],
+          tools: white ? code.tools : ["zap"],
           ...(full && { accept_data_changes: true }),
         },
       });
       void refreshTargets();
-      if (gray) void refreshUsers();
+      if (signsIn) void refreshUsers();
       if (data) {
         void refreshScans();
         void navigate(`${base}/scans/${data.id}`);
         return;
       }
-      const code = errorCode(err);
+      const reason = errorCode(err);
+      if (reason === "tool_unavailable") void tools.refetch();
       setError(
-        code === "not found"
-          ? `This target${gray ? " or its test user" : ""} no longer exists.`
-          : scanErrorText(code, NOT_LAUNCHED),
+        reason === "not found"
+          ? `This target${signsIn ? " or its test user" : ""} no longer exists.`
+          : scanErrorText(reason, NOT_LAUNCHED),
       );
     } catch {
       setError(NOT_LAUNCHED);
@@ -194,8 +228,16 @@ export function TargetForm({
   const summary = [
     MODE_SHORT[mode],
     INTENSITY_LABELS[intensity],
-    target ? siteName(target.start_url) + (user ? ` as ${user.name}` : "") : "no target",
-    ...(target && !accepted && (!gray || user) ? ["check the box above to launch"] : []),
+    ...(white
+      ? [
+          code.upload
+            ? code.upload.file_name + (code.extracting ? STILL_EXTRACTING : "")
+            : "no source code",
+          target ? siteName(target.start_url) : "no target",
+          ...(user ? [`as ${user.name}`] : signsIn ? [] : ["without signing in"]),
+        ]
+      : [target ? siteName(target.start_url) + (user ? ` as ${user.name}` : "") : "no target"]),
+    ...(target && !accepted && (!signsIn || user) ? ["check the box above to launch"] : []),
   ].join(" · ");
 
   return (
@@ -255,14 +297,14 @@ export function TargetForm({
                   projectId={projectId}
                   target={target}
                   editable={manager}
-                  launching={mode}
+                  launching={signsIn ? "signed_in" : "signed_out"}
                 />
               </>
             )}
           </>
         )}
       </section>
-      {gray && target && (
+      {mode !== "black_box" && target && (
         <>
           {users.isError && !users.data && (
             <Notice tone="error" icon="alert">
@@ -278,8 +320,10 @@ export function TargetForm({
               target={target}
               users={users.data}
               user={user}
+              optional={white}
+              nobody={!signsIn}
               manager={manager}
-              timeLimit={tools.data?.find((x) => x.mode === "gray_box")?.time_limit_seconds}
+              timeLimit={tools.data?.find((x) => x.tool === "zap")?.time_limit_seconds}
               onChoose={chooseUser}
             />
           )}
@@ -297,7 +341,7 @@ export function TargetForm({
                 checked={!full}
                 onChoose={() => setLevel("passive")}
               >
-                {gray
+                {signsIn
                   ? "Signs in, crawls and watches the responses. Sends no attacks."
                   : "Crawls the target and watches the responses. Sends no attacks."}
               </Choice>
@@ -308,12 +352,18 @@ export function TargetForm({
                 checked={full}
                 onChoose={() => setLevel("full")}
               >
-                {gray
+                {signsIn
                   ? "Adds the active scan, signed in. Sends real attacks as this user."
                   : "Adds the active scan. Sends real attacks that can change or delete data in the target."}
               </Choice>
             </div>
-            {full && gray && target && user && (
+            {white && !full && (
+              <span className={s.footnote}>
+                Passive sends no attacks, so ZAP can find almost none of the flaws that are
+                correlated. Choose Full to correlate.
+              </span>
+            )}
+            {full && signsIn && target && user && (
               <Notice tone="error" icon="alert">
                 <strong>Full acts as {user.name}.</strong> It can change or delete whatever this
                 account can, even the account itself: its password, its orders, its data. Exclude
@@ -333,14 +383,14 @@ export function TargetForm({
                 )}
               </Notice>
             )}
-            {full && !gray && (
+            {full && !signsIn && (
               <Notice tone="error" icon="alert">
                 <strong>Full sends real attacks.</strong> ZAP will submit forms, inject payloads and
                 call every URL it finds within the scope, including actions that create, change or
                 delete data. Use a test system with data you can lose.
               </Notice>
             )}
-            {full && target && (!gray || user) && (
+            {full && target && (!signsIn || user) && (
               <label className={cx(t.check, s.confirm)}>
                 <input
                   type="checkbox"
@@ -365,17 +415,40 @@ export function TargetForm({
             <h2 id="zap-title" className={s.sectionTitle}>
               Tools
             </h2>
-            <div className={cx(s.toolOption, s.toolFixed)}>
-              <Icon name="check" />
-              <span className={s.toolText}>
-                <span className={s.toolName}>ZAP</span>
-                <span className={s.toolLine}>
-                  {gray
-                    ? `Signs in${user ? ` as ${user.name}` : ""}, then ${ZAP_STEPS[intensity].toLowerCase()} · set by the intensity.`
-                    : `${ZAP_STEPS[intensity]} · set by the intensity. Black box scans use ZAP only.`}
+            {white ? (
+              <div className={s.toolGrid}>
+                <div className={s.stack}>
+                  <AlwaysOn name={TOOLS.opengrep.name}>
+                    Code analysis. Correlation needs it, and it gives ZAP the routes of the code.
+                  </AlwaysOn>
+                  <AlwaysOn name={TOOLS.zap.name}>
+                    {signsIn ? `Signs in${user ? ` as ${user.name}` : ""}, then c` : "C"}
+                    {full ? "rawl, passive and active scan" : "rawl and passive scan"}. Correlation
+                    needs it.
+                  </AlwaysOn>
+                </div>
+                <div className={s.stack}>
+                  {tools.isError && !tools.data && (
+                    <Notice tone="error" icon="alert">
+                      The tools could not be loaded. Reload the page to try again.
+                    </Notice>
+                  )}
+                  {code.boxes}
+                </div>
+              </div>
+            ) : (
+              <div className={cx(s.toolOption, s.toolFixed)}>
+                <Icon name="check" />
+                <span className={s.toolText}>
+                  <span className={s.toolName}>ZAP</span>
+                  <span className={s.toolLine}>
+                    {signsIn
+                      ? `Signs in${user ? ` as ${user.name}` : ""}, then ${ZAP_STEPS[intensity].toLowerCase()} · set by the intensity.`
+                      : `${ZAP_STEPS[intensity]} · set by the intensity. Black box scans use ZAP only.`}
+                  </span>
                 </span>
-              </span>
-            </div>
+              </div>
+            )}
           </section>
         </>
       )}
@@ -399,6 +472,21 @@ export function TargetForm({
         />
       )}
     </>
+  );
+}
+
+/** A tool that the mode needs (design: ScanNew05). */
+function AlwaysOn({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div className={cx(s.toolOption, s.toolFixed, s.toolLocked)}>
+      <Icon name="lock" />
+      <span className={s.toolText}>
+        <span className={s.toolName}>
+          {name} <span className={s.toolKind}>· always on</span>
+        </span>
+        <span className={s.toolLine}>{children}</span>
+      </span>
+    </div>
   );
 }
 

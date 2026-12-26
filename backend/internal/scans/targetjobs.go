@@ -93,7 +93,9 @@ func (s *Scheduler) findTargetJob(ctx context.Context, q *sqlc.Queries, now time
 		own = append(own, id.(uuid.UUID))
 		return true
 	})
-	row, err := q.FindTargetScanJob(ctx, sqlc.FindTargetScanJobParams{Tools: s.names, Now: now, UnseenSince: now.Add(-unseenFor), Own: own})
+	row, err := q.FindTargetScanJob(ctx, sqlc.FindTargetScanJobParams{
+		Tools: s.names, Now: now, UnseenSince: now.Add(-unseenFor), Own: own, After: append([]string{}, s.cfg.After...),
+	})
 	if err != nil {
 		return ToolJob{}, err
 	}
@@ -111,7 +113,7 @@ func (s *Scheduler) findTargetJob(ctx context.Context, q *sqlc.Queries, now time
 	}, nil
 }
 
-// signIn reads who the job signs in as, in a gray box scan. Nobody can change
+// signIn reads who the job signs in as, if it does. Nobody can change
 // the test user since the scan was launched, but its certificate may expire and
 // the key of whisker change.
 func (s *Scheduler) signIn(ctx context.Context, t *Target) error {

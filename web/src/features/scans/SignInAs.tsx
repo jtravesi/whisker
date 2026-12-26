@@ -26,7 +26,7 @@ import s from "./scans.module.css";
 
 /**
  * The test user of a gray box scan, and why one cannot be used (F-008,
- * design: ScanNew04).
+ * design: ScanNew04). In a white box scan it is optional (design: ScanNew05).
  */
 export function SignInAs({
   projectId,
@@ -34,6 +34,8 @@ export function SignInAs({
   target,
   users,
   user,
+  optional,
+  nobody,
   manager,
   timeLimit,
   onChoose,
@@ -44,11 +46,15 @@ export function SignInAs({
   users: TestUserSummary[];
   /** Undefined when there is none, or the chosen one was deleted. */
   user: TestUserSummary | undefined;
+  /** A scan can go without one. */
+  optional: boolean;
+  /** This one does. */
+  nobody: boolean;
   /** Managers can change the test user. */
   manager: boolean;
   /** When scans stop, in seconds. */
   timeLimit: number | undefined;
-  onChoose: (id: string) => void;
+  onChoose: (id: string | null) => void;
 }) {
   const navigate = useNavigate();
   const [opened, setOpened] = useState<string | null>(null);
@@ -62,9 +68,9 @@ export function SignInAs({
   return (
     <section className={s.section} aria-labelledby="test-user-title">
       <h2 id="test-user-title" className={s.sectionTitle}>
-        Test user
+        Test user{optional && " · optional"}
       </h2>
-      {users.length === 0 ? (
+      {users.length === 0 && !optional ? (
         <div className={p.empty}>
           <span className={p.emptyIcon}>
             <Icon name="users" size={20} />
@@ -86,11 +92,12 @@ export function SignInAs({
             <Select
               label="Sign in as"
               fieldClassName={s.targetField}
-              value={user?.id ?? ""}
-              onChange={(e) => onChoose(e.target.value)}
+              value={user?.id ?? (nobody ? "" : "none")}
+              onChange={(e) => onChoose(e.target.value || null)}
             >
-              {!user && (
-                <option value="" disabled>
+              {optional && <option value="">Without signing in</option>}
+              {!user && !nobody && (
+                <option value="none" disabled>
                   Choose a test user
                 </option>
               )}
@@ -125,7 +132,7 @@ export function SignInAs({
               {login.error}
             </Notice>
           )}
-          {!user && (
+          {!user && !nobody && (
             <Notice tone="warning" icon="alert">
               This test user no longer exists. Choose another one.
             </Notice>
@@ -147,7 +154,25 @@ export function SignInAs({
               that scan ends.
             </span>
           )}
-          <span className={t.note}>One test user per scan. To scan as both, launch two scans.</span>
+          {!optional && (
+            <span className={t.note}>
+              One test user per scan. To scan as both, launch two scans.
+            </span>
+          )}
+          {optional && user && (
+            <Notice tone="info" icon="info">
+              ZAP does not attack the sign-in of this user. To test the login itself, launch a scan
+              without signing in.
+            </Notice>
+          )}
+          {nobody && (
+            <span className={t.note}>
+              ZAP tests the target without signing in.{" "}
+              {users.length > 0
+                ? "Choose a test user to also test what it can reach."
+                : "This target has no test users."}
+            </span>
+          )}
         </>
       )}
       {shown && (
@@ -224,8 +249,8 @@ function UserNotice({
     case undefined:
       return (
         <Notice tone="warning" icon="alert">
-          <strong>Not tested since the last change.</strong> Run the login test; gray box scans need
-          a passed test.
+          <strong>Not tested since the last change.</strong> Run the login test; scans that sign in
+          need a passed test.
         </Notice>
       );
     case "queued":

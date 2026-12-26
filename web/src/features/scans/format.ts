@@ -41,12 +41,14 @@ export const MODE_LABELS: Record<ScanMode, string> = {
   sast: "SAST only",
   black_box: "Black box",
   gray_box: "Gray box",
+  white_box: "White box",
 };
 /** The mode as the New scan launch bar names it. */
 export const MODE_SHORT: Record<ScanMode, string> = {
   sast: "SAST",
   black_box: "Black box",
   gray_box: "Gray box",
+  white_box: "White box",
 };
 
 export const INTENSITY_LABELS: Record<ScanIntensity, string> = { passive: "Passive", full: "Full" };
@@ -228,6 +230,9 @@ export function isActive(status: ScanStatus): boolean {
   return status === "queued" || status === "running";
 }
 
+/** After the name of an archive, in the launch bar. */
+export const STILL_EXTRACTING = " (still extracting, the scan waits)";
+
 /** An upload a scan can still be launched on (it may still be extracting). */
 export function isUsable(u: Pick<CodeUpload, "status" | "files_deleted_at">): boolean {
   return u.status !== "rejected" && !u.files_deleted_at;
@@ -238,9 +243,12 @@ export function siteName(url: string): string {
   return URL.canParse(url) ? new URL(url).hostname : url;
 }
 
-/** What a scan ran on: the archive of its code, or the site of its target. */
-export function inputName(scan: Pick<Scan, "upload" | "target">): string {
-  return scan.upload?.file_name ?? (scan.target ? siteName(scan.target.start_url) : "—");
+/** What a scan ran on: the archive of its code, the site of its target or both. */
+export function inputNames(scan: Pick<Scan, "upload" | "target">): string[] {
+  return [
+    ...(scan.upload ? [scan.upload.file_name] : []),
+    ...(scan.target ? [siteName(scan.target.start_url)] : []),
+  ];
 }
 
 /** The findings column: blank while the scan runs, else the sum of its jobs. */
@@ -359,7 +367,7 @@ export function scanErrorText(code: string, fallback: string): string {
  * scan kept what it found: it may have missed flaws.
  */
 export function startError(scan: Scan): number | null {
-  const job = scan.jobs.find((j) => j.status === "done" || j.partial);
+  const job = scan.jobs.find((j) => j.start_error && (j.status === "done" || j.partial));
   return job?.start_error ?? null;
 }
 

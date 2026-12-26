@@ -119,9 +119,11 @@ func toScan(s scans.Scan) Scan {
 		CreatedAt:  s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
 		Tools: make([]ScanTool, 0, len(s.Tools)), Jobs: make([]ScanJob, 0, len(s.Jobs)),
 	}
+	// A white box scan has both.
 	if s.Target != nil {
 		out.Target, out.Intensity = toScanTarget(*s.Target), new(ScanIntensity(s.Intensity))
-	} else {
+	}
+	if s.UploadID != uuid.Nil {
 		out.Upload = &scanUpload{Id: s.UploadID, FileName: s.UploadFileName, FilesDeletedAt: s.CodeDeletedAt}
 	}
 	if u := s.TestUser; u != nil {
@@ -237,6 +239,9 @@ func (s *Server) ListScanTools(ctx context.Context, _ ListScanToolsRequestObject
 		info := ScanToolInfo{Tool: ScanTool(t.Name), Mode: ScanMode(t.Mode), Available: !t.DatabaseMissing, DatabaseUpdatedAt: t.DatabaseUpdatedAt}
 		if t.DatabaseMissing {
 			info.Reason = new(DatabaseMissing)
+		}
+		if t.Required {
+			info.Required = new(true)
 		}
 		if t.TimeLimit > 0 {
 			info.TimeLimitSeconds = new(int(t.TimeLimit / time.Second))

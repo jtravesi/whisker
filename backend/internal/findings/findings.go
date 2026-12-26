@@ -526,11 +526,11 @@ func (s *Service) list(ctx context.Context, p auth.Principal, projectID *uuid.UU
 			}
 		}
 		if f.New {
-			newest, err := q.NewestComparableScans(ctx, of)
+			newest, err := newestScans(ctx, q, of)
 			if err != nil {
 				return err
 			}
-			arg.NewestScanIds = newest
+			arg.NewestOfCode, arg.NewestOfTargets = newest.ofCode, newest.ofTargets
 		}
 		found, err := q.SearchVulnerabilities(ctx, arg)
 		if err != nil {
@@ -712,6 +712,24 @@ func addHistory(ctx context.Context, q *sqlc.Queries, d *Detail, found time.Time
 	return nil
 }
 
+// newestIDs are the scans whose new vulnerabilities are marked. A white box scan
+// may be the newest of the code and not of its target, or the other way round.
+type newestIDs struct{ ofCode, ofTargets []uuid.UUID }
+
+func newestScans(ctx context.Context, q *sqlc.Queries, projects []uuid.UUID) (newestIDs, error) {
+	rows, err := q.NewestComparableScans(ctx, projects)
+	// Not nil, which would be null in the queries.
+	out := newestIDs{ofCode: []uuid.UUID{}, ofTargets: []uuid.UUID{}}
+	for _, r := range rows {
+		if r.OfCode {
+			out.ofCode = append(out.ofCode, r.ID)
+		} else {
+			out.ofTargets = append(out.ofTargets, r.ID)
+		}
+	}
+	return out, err
+}
+
 // complete fills New, FoundAs, CWE and the scores, and returns the findings of the
 // vulnerabilities' last scans, highest score first.
 func complete(ctx context.Context, q *sqlc.Queries, vs []Vulnerability) ([]sqlc.ListLastFindingsRow, error) {
@@ -724,7 +742,7 @@ func complete(ctx context.Context, q *sqlc.Queries, vs []Vulnerability) ([]sqlc.
 			of = append(of, v.Project.ID)
 		}
 	}
-	newest, err := q.NewestComparableScans(ctx, of)
+	newest, err := newestScans(ctx, q, of)
 	if err != nil {
 		return nil, err
 	}
@@ -733,7 +751,8 @@ func complete(ctx context.Context, q *sqlc.Queries, vs []Vulnerability) ([]sqlc.
 	for i := range vs {
 		v := &vs[i]
 		ids[i], byID[v.ID] = v.ID, v
-		if slices.Contains(newest, v.First.ID) {
+		// Those of targets are new for each access, below.
+		if v.Lead.HTTP == nil && slices.Contains(newest.ofCode, v.First.ID) {
 			v.newIn = append(v.newIn, v.First.ID)
 		}
 		v.CWE = slices.Clone(v.Lead.CWE)
@@ -744,7 +763,7 @@ func complete(ctx context.Context, q *sqlc.Queries, vs []Vulnerability) ([]sqlc.
 	}
 	for _, a := range access {
 		v := byID[a.VulnerabilityID]
-		if slices.Contains(newest, a.FirstScanID) {
+		if slices.Contains(newest.ofTargets, a.FirstScanID) {
 			v.newIn = append(v.newIn, a.FirstScanID)
 		}
 		// A test user that was deleted and added again has the same name.

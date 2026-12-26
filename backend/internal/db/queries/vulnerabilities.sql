@@ -1,16 +1,16 @@
 -- F-011: grouping a finished job's findings into the project's
 -- vulnerabilities, in its outcome's transaction. A tool's jobs in one
 -- project run in scan order (FindScanJob), so a job is always newer than
--- what its tool's vulnerabilities already hold. For scans of targets, all
+-- what its tool's vulnerabilities already hold. For the tools of targets, all
 -- that is said about the project is about the target: target_id is null for
--- the others.
+-- those of the code, also in a white box scan.
 
 -- Whether the tool already gave results in a newer scan of the project.
 -- name: NewerScanDone :one
 SELECT EXISTS (
     SELECT 1 FROM scans n
     JOIN scan_jobs j ON j.scan_id = n.id
-    WHERE n.project_id = @project_id AND n.target_id IS NOT DISTINCT FROM sqlc.narg(target_id)::uuid
+    WHERE n.project_id = @project_id AND (sqlc.narg(target_id)::uuid IS NULL OR n.target_id = sqlc.narg(target_id)::uuid)
       AND j.tool = @tool AND (j.status = 'done' OR j.partial)
       AND n.number > (SELECT s.number FROM scans s WHERE s.id = @scan_id)
 )::bool;
@@ -58,10 +58,11 @@ SELECT id, 'status', sqlc.arg(scan_id)::uuid, from_status, next, sqlc.arg(now)::
 -- or empty.
 -- name: UpsertVulnerabilities :execrows
 INSERT INTO vulnerabilities (
-    project_id, fingerprint, fingerprint_version, category, tool, target_id, file_path, status, first_scan_id, last_scan_id,
+    project_id, fingerprint, fingerprint_version, category, tool, target_id, modes, file_path, status, first_scan_id, last_scan_id,
     cvss31_score, cvss31_finding_id, cvss40_score, cvss40_finding_id, created_at, updated_at
 )
 SELECT f.project_id, f.fingerprint, @fingerprint_version::smallint, min(f.category), min(f.tool), sqlc.narg(target_id)::uuid,
+    ARRAY(SELECT s.mode FROM scans s WHERE s.id = f.scan_id),
     min(CASE WHEN sqlc.arg(root_dir)::text <> '' AND starts_with(f.file_path, sqlc.arg(root_dir)::text || '/')
         THEN substr(f.file_path, char_length(sqlc.arg(root_dir)::text) + 2) ELSE f.file_path END),
     'open', f.scan_id, f.scan_id,
@@ -77,6 +78,14 @@ ON CONFLICT (project_id, fingerprint) DO UPDATE SET
     cvss40_score = EXCLUDED.cvss40_score, cvss40_finding_id = EXCLUDED.cvss40_finding_id,
     updated_at = EXCLUDED.updated_at
 WHERE sqlc.arg(newest)::bool;
+
+-- Adds the mode of the scan to those of the vulnerabilities that the job found,
+-- also when it is not the newest. Runs after UpsertVulnerabilities.
+-- name: AddVulnerabilityModes :exec
+UPDATE vulnerabilities v SET modes = v.modes || s.mode
+FROM scan_jobs j JOIN scans s ON s.id = j.scan_id
+WHERE j.id = @scan_job_id AND v.project_id = s.project_id AND NOT s.mode = ANY(v.modes)
+  AND v.fingerprint IN (SELECT f.fingerprint FROM findings f WHERE f.scan_job_id = @scan_job_id);
 
 -- Who found the vulnerabilities of a target that the job found: the test user
 -- of its scan, or nobody signed in if it is null (F-008). Runs after
@@ -161,23 +170,32 @@ SELECT id, 'status', sqlc.arg(scan_id)::uuid, from_status, 'fixed', sqlc.arg(now
 -- CVSS version.
 
 -- The scans whose new vulnerabilities are marked: the newest finished one of
--- the code of each project, and of each of its targets with each access
--- (without signing in, or as a test user), unless no tool had given results in
--- an older one of the same. Scans as a test user that was deleted do not count:
--- no other would ever take their place. Without project_ids, of every
--- project: SearchVulnerabilities then keeps those the caller may see.
+-- the code of each project (of_code), and of each of its targets with each
+-- access (without signing in, or as a test user), unless no tool had given
+-- results in an older one of the same. A white box scan is one of both, and may
+-- be the newest of only one. Scans as a test user that was deleted do not count
+-- for the target: no other would ever take their place. Without project_ids, of
+-- every project: SearchVulnerabilities then keeps those the caller may see.
+-- ZAP is the only tool that scans targets.
 -- name: NewestComparableScans :many
-SELECT s.id FROM (
-    SELECT DISTINCT ON (n.project_id, n.target_id, n.test_user_id) n.id, n.project_id, n.target_id, n.test_user_id, n.number FROM scans n
+SELECT s.id, s.of_code::bool AS of_code FROM (
+    SELECT DISTINCT ON (n.project_id, k.of_code, k.target_id, k.test_user_id) n.id, n.project_id, n.number, k.*
+    FROM scans n
+    CROSS JOIN LATERAL (
+        SELECT true AS of_code, NULL::uuid AS target_id, NULL::uuid AS test_user_id WHERE n.upload_id IS NOT NULL
+        UNION ALL
+        SELECT false, n.target_id, n.test_user_id WHERE n.target_id IS NOT NULL
+            AND (n.test_user_id IS NULL OR EXISTS (SELECT 1 FROM target_test_users u WHERE u.id = n.test_user_id))
+    ) k
     WHERE n.status IN ('done', 'failed', 'cancelled')
-      AND (n.test_user_id IS NULL OR EXISTS (SELECT 1 FROM target_test_users u WHERE u.id = n.test_user_id))
       AND (sqlc.narg(project_ids)::uuid[] IS NULL OR n.project_id = ANY(sqlc.narg(project_ids)::uuid[]))
-    ORDER BY n.project_id, n.target_id, n.test_user_id, n.number DESC
+    ORDER BY n.project_id, k.of_code, k.target_id, k.test_user_id, n.number DESC
 ) s
 WHERE EXISTS (SELECT 1 FROM scans o JOIN scan_jobs j ON j.scan_id = o.id
-              WHERE o.project_id = s.project_id AND o.target_id IS NOT DISTINCT FROM s.target_id
-                AND o.test_user_id IS NOT DISTINCT FROM s.test_user_id
-                AND o.number < s.number AND (j.status = 'done' OR j.partial));
+              WHERE o.project_id = s.project_id AND o.number < s.number
+                AND CASE WHEN s.of_code THEN o.upload_id IS NOT NULL
+                    ELSE o.target_id = s.target_id AND o.test_user_id IS NOT DISTINCT FROM s.test_user_id END
+                AND (j.tool <> 'zap') = s.of_code AND (j.status = 'done' OR j.partial));
 
 -- The vulnerabilities that match the filters, of one project or of all those
 -- not archived: a page of their IDs, most severe first, then by location, and
@@ -214,13 +232,12 @@ WITH visible AS (
     WHERE (sqlc.narg(statuses)::text[] IS NULL OR v.status = ANY(sqlc.narg(statuses)::text[]))
       AND (sqlc.narg(scan_id)::uuid IS NULL OR v.fingerprint IN (
           SELECT x.fingerprint FROM findings x WHERE x.project_id = sqlc.narg(project_id)::uuid AND x.scan_id = sqlc.narg(scan_id)::uuid))
-      AND (NOT sqlc.arg(only_new)::bool OR v.first_scan_id = ANY(sqlc.arg(newest_scan_ids)::uuid[]) OR EXISTS (
-          SELECT 1 FROM vulnerability_access a
-          WHERE a.vulnerability_id = v.id AND a.first_scan_id = ANY(sqlc.arg(newest_scan_ids)::uuid[])))
-      AND (sqlc.narg(modes)::text[] IS NULL OR (v.category <> 'dast' AND 'sast' = ANY(sqlc.narg(modes)::text[])) OR EXISTS (
-          SELECT 1 FROM vulnerability_access a
-          WHERE a.vulnerability_id = v.id
-            AND CASE WHEN a.test_user_id IS NULL THEN 'black_box' ELSE 'gray_box' END = ANY(sqlc.narg(modes)::text[])))
+      AND (NOT sqlc.arg(only_new)::bool
+          OR (v.category <> 'dast' AND v.first_scan_id = ANY(sqlc.arg(newest_of_code)::uuid[]))
+          OR EXISTS (
+              SELECT 1 FROM vulnerability_access a
+              WHERE a.vulnerability_id = v.id AND a.first_scan_id = ANY(sqlc.arg(newest_of_targets)::uuid[])))
+      AND (sqlc.narg(modes)::text[] IS NULL OR v.modes && sqlc.narg(modes)::text[])
       AND (sqlc.narg(found_as)::text[] IS NULL OR EXISTS (
           SELECT 1 FROM vulnerability_access a
           WHERE a.vulnerability_id = v.id
@@ -312,8 +329,8 @@ ORDER BY cwe;
 -- The counts of the dashboard (F-011), of one project or of all those not
 -- archived: how many vulnerabilities have each key of each block. Projects,
 -- scores, severities and OWASP categories are those of SearchVulnerabilities,
--- so that a count is the total of the list with the same filter. One found
--- both with and without signing in counts in both modes.
+-- so that a count is the total of the list with the same filter. One found by
+-- scans of several modes counts in each.
 -- name: DashboardCounts :many
 WITH visible AS (
     SELECT p.id, p.name, p.cvss_version FROM projects p
@@ -321,7 +338,7 @@ WITH visible AS (
           SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = @user_id))
       AND (p.id = sqlc.narg(project_id)::uuid OR (sqlc.narg(project_id)::uuid IS NULL AND p.archived_at IS NULL))
 ), scored AS MATERIALIZED (
-    SELECT v.id, v.status, v.tool, v.category, f.owasp, v.status IN ('open', 'confirmed') AS is_open,
+    SELECT v.status, v.tool, v.modes, f.owasp, v.status IN ('open', 'confirmed') AS is_open,
         COALESCE(a.score, CASE WHEN p.cvss_version = '3.1' THEN v.cvss31_score ELSE v.cvss40_score END) AS score
     FROM visible p
     JOIN vulnerabilities v ON v.project_id = p.id
@@ -333,14 +350,7 @@ WITH visible AS (
     SELECT 'severity', CASE WHEN score >= 9.0 THEN 'critical' WHEN score >= 7.0 THEN 'high' WHEN score >= 4.0 THEN 'medium'
         WHEN score > 0 THEN 'low' ELSE 'none' END FROM scored WHERE is_open
     UNION ALL
-    SELECT 'mode', 'sast' FROM scored WHERE is_open AND category <> 'dast'
-    UNION ALL
-    SELECT 'mode', m.mode FROM (
-        SELECT DISTINCT s.id, CASE WHEN a.test_user_id IS NULL THEN 'black_box' ELSE 'gray_box' END AS mode
-        FROM scored s
-        JOIN vulnerability_access a ON a.vulnerability_id = s.id
-        WHERE s.is_open
-    ) m
+    SELECT 'mode', unnest(modes) FROM scored WHERE is_open
     UNION ALL
     SELECT 'tool', tool FROM scored WHERE is_open
     UNION ALL
@@ -372,7 +382,7 @@ FROM vulnerabilities v
 JOIN findings f ON f.id = CASE WHEN sqlc.arg(by_cvss31)::bool THEN v.cvss31_finding_id ELSE v.cvss40_finding_id END
 JOIN scans a ON a.id = v.first_scan_id
 JOIN scans b ON b.id = v.last_scan_id
-LEFT JOIN test_user_names n ON n.id = b.test_user_id
+LEFT JOIN test_user_names n ON n.id = b.test_user_id AND v.category = 'dast'
 WHERE v.project_id = @project_id AND v.id = @id;
 
 -- The findings of these vulnerabilities in their last scan, highest score
@@ -398,7 +408,7 @@ FROM (
 ) o
 JOIN findings f ON f.id = o.id
 JOIN scans s ON s.id = f.scan_id
-LEFT JOIN test_user_names n ON n.id = s.test_user_id
+LEFT JOIN test_user_names n ON n.id = s.test_user_id AND f.category = 'dast'
 ORDER BY s.number DESC
 LIMIT sqlc.arg(lim)::int;
 

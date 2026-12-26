@@ -17,14 +17,17 @@ import {
   formatDateTime,
   isActive,
   JOB_FAILURES,
+  listNames,
   PHASE_LABELS,
   phasesOf,
   phaseText,
+  TOOLS,
   zapKind,
   type BlockedReason,
   type Scan,
   type ScanIntensity,
   type ScanJob,
+  type ScanTool,
 } from "./format.ts";
 import { JobFrame, Spinner } from "./parts.tsx";
 import s from "./scans.module.css";
@@ -71,11 +74,14 @@ function SessionBox({ job, method }: { job: ScanJob; method: Method }) {
  */
 export function ZapCard({
   job,
+  waitsFor = [],
   intensity,
   user,
   loginTest,
 }: {
   job: ScanJob;
+  /** The tools of the code that it still waits for, in a white box scan. */
+  waitsFor?: ScanTool[];
   intensity: ScanIntensity;
   /** Who it signs in as. */
   user?: Scan["test_user"];
@@ -93,7 +99,11 @@ export function ZapCard({
     <JobFrame job={job} kind={zapKind(intensity, user !== undefined)}>
       {job.status === "queued" && (
         <span className={s.jobNote}>
-          Waiting for a free worker. Scans of the same target take turns.
+          {waitsFor.includes("opengrep")
+            ? "Starts when Opengrep finishes, to receive the routes of the code."
+            : waitsFor.length > 0
+              ? `Starts when ${listNames(waitsFor.map((t) => TOOLS[t].label))} finishes.`
+              : "Waiting for a free worker. Scans of the same target take turns."}
         </span>
       )}
       {job.status === "failed" && (

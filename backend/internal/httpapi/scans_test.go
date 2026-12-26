@@ -297,6 +297,13 @@ func TestListScanTools(t *testing.T) {
 		got[1].Reason != nil || !got[1].DatabaseUpdatedAt.Equal(at) {
 		t.Fatalf("got %+v", got)
 	}
+	if got[0].Required != nil {
+		t.Errorf("required: %+v", got[0])
+	}
+	w.fs.tools = []scans.ToolInfo{{Name: "opengrep", Mode: "white_box", Required: true}}
+	if got := get(); got[0].Required == nil || !*got[0].Required {
+		t.Errorf("not required: %+v", got[0])
+	}
 	w.fs.tools = []scans.ToolInfo{{Name: "trivy-sca", DatabaseMissing: true}}
 	if got := get(); got[0].Available || got[0].Reason == nil || *got[0].Reason != DatabaseMissing {
 		t.Fatalf("got %+v", got)
@@ -341,6 +348,12 @@ func TestLaunchScanOnTarget(t *testing.T) {
 	if rec := serve(w.h, http.MethodPost, w.scansPath(), body, w.as("analyst")...); rec.Code != http.StatusCreated || !reflect.DeepEqual(w.fs.last, want) {
 		t.Errorf("gray box: %d %+v", rec.Code, w.fs.last)
 	}
+	upload := uuid.New()
+	want = scans.Launch{Mode: "white_box", UploadID: &upload, TargetID: &target, Intensity: "passive", Tools: []string{"opengrep", "zap"}}
+	body = `{"mode":"white_box","upload_id":"` + upload.String() + `","target_id":"` + target.String() + `","tools":["opengrep","zap"]}`
+	if rec := serve(w.h, http.MethodPost, w.scansPath(), body, w.as("analyst")...); rec.Code != http.StatusCreated || !reflect.DeepEqual(w.fs.last, want) {
+		t.Errorf("white box: %d %+v", rec.Code, w.fs.last)
+	}
 	if rec := serve(w.h, http.MethodPost, w.scansPath(), `{"mode":"black_box","target_id":"x","tools":["zap"]}`, w.as("analyst")...); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad target: %d", rec.Code)
 	}
@@ -376,6 +389,22 @@ func TestScanOfTargetShape(t *testing.T) {
 	}
 	if j := s.Jobs[0]; !*j.Partial || *j.Findings != 3 || *j.Phase != ScanJobPhaseActive || *j.Urls != 40 || j.Requests.Sent != 900 || j.Requests.Blocked != 12 || *j.StartError != 403 {
 		t.Errorf("job = %+v", j)
+	}
+}
+
+func TestWhiteBoxScanShape(t *testing.T) {
+	w := newProjectWorld(t)
+	w.fs.scan = &scans.Scan{
+		ID: uuid.New(), ProjectID: w.project, Number: 2, Mode: "white_box", Status: scans.StatusQueued, Intensity: "full", Tools: []string{"opengrep", "zap"},
+		UploadID: uuid.New(), UploadFileName: "shop.zip", Target: &scans.TargetCopy{ID: uuid.New(), Name: "shop"},
+	}
+	rec := serve(w.h, http.MethodGet, w.scansPath()+"/"+uuid.NewString(), "", w.as("viewer")...)
+	var s Scan
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &s) != nil || s.Upload == nil || s.Target == nil || s.TestUser != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if s.Mode != ScanModeWhiteBox || s.Upload.Id != w.fs.scan.UploadID || s.Upload.FileName != "shop.zip" || s.Target.Name != "shop" || *s.Intensity != ScanIntensityFull {
+		t.Errorf("%s", rec.Body)
 	}
 }
 

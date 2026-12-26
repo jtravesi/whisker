@@ -51,7 +51,7 @@ test("the scan of a target finds its flaws and stays in its scope", async ({ bro
   expect(scan.jobs[0]?.requests.blocked).toBeGreaterThanOrEqual(blocked.total);
 
   await page.goto("/projects/shop/targets");
-  await expect(page.getByRole("link", { name: "#2" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "#3" })).toBeVisible();
   await page.getByRole("link", { name: "shop", exact: true }).last().click();
   await expect(page.getByRole("row").filter({ hasText: "#1" })).toContainText("Passive");
   await shot(page, "target-scans");
@@ -116,7 +116,7 @@ test("the scan of a target finds its flaws and stays in its scope", async ({ bro
   await expect(page.getByRole("row").filter({ hasText: "#2" })).toContainText("as Customer");
   await shot(page, "scans-gray-box");
   await page.goto("/projects/shop/overview");
-  await expect(modes.getByText(/^A vulnerability found in two modes/)).toBeVisible();
+  await expect(modes.getByText(/^A vulnerability found in several modes/)).toBeVisible();
   await shot(page, "overview-gray-box");
 
   await send("POST", `${base}/archive`, 200);

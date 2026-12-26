@@ -21,6 +21,7 @@ import {
   targetScan,
   upload,
   UPLOAD_ID,
+  whiteScan,
 } from "../test/scans.ts";
 import { host, target } from "../test/targets.ts";
 
@@ -690,5 +691,75 @@ describe("ScanDetailPage of a black box scan", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("ScanDetailPage of a white box scan", () => {
+  const facts = (term: string) =>
+    screen.getByText(term, { selector: "dt" }).nextElementSibling?.textContent;
+  const waiting = { status: "queued", findings: undefined, files: undefined } as const;
+  const open = (s: Scan) =>
+    setup(project(), s, {
+      extra: {
+        [`GET ${base}/targets/${s.target?.id ?? ""}`]: () => ({ status: 200, body: target() }),
+      },
+    });
+
+  it("shows the code, the target, and who signs in", async () => {
+    open(whiteScan());
+    for (const tool of ["Opengrep", "Trivy (secrets)", "ZAP"]) await card(tool);
+    expect(facts("Mode")).toBe("White box");
+    expect(facts("Source code")).toBe("acme-webshop-src.zip");
+    expect(facts("Target")).toBe("staging-shop");
+    expect(facts("Test user")).toBe("Without signing in");
+    expect(screen.getByRole("region", { name: "Scope used by this scan" })).toBeTruthy();
+  });
+
+  it.each([
+    ["Opengrep", "running", "running", /^Starts when Opengrep finishes/],
+    ["the secrets", "done", "running", /^Starts when Trivy \(secrets\) finishes\.$/],
+    ["its turn", "done", "done", /^Waiting for a free worker/],
+  ] as const)("says that ZAP waits for %s", async (_, code, secrets, text) => {
+    open(
+      whiteScan({
+        status: "running",
+        jobs: [
+          job({ status: code }),
+          job({ tool: "zap", ...waiting }),
+          secretsJob({ status: secrets }),
+        ],
+      }),
+    );
+    expect((await card("ZAP")).getByText(text)).toBeTruthy();
+  });
+
+  it("says what a failed tool of the code means when ZAP ran out of time", async () => {
+    open(
+      whiteScan({
+        status: "failed",
+        fail_reason: "tool_failed",
+        test_user: grayScan().test_user,
+        jobs: [
+          job({ status: "failed", fail_reason: "timeout", findings: undefined }),
+          job({
+            tool: "zap",
+            status: "failed",
+            fail_reason: "timeout",
+            partial: true,
+            findings: 2,
+          }),
+          secretsJob(),
+        ],
+      }),
+    );
+    const text = (await screen.findByText("Partial results.")).parentElement?.textContent;
+    expect(text).toContain("The 2 findings found so far are kept.");
+    expect(text).toContain("Opengrep found nothing because it did not finish.");
+    expect(facts("Test user")).toBe("Customer");
+  });
+
+  it("warns about the start URL although another tool goes first", async () => {
+    open(whiteScan({ jobs: [job(), job({ tool: "zap", files: undefined, start_error: 403 })] }));
+    expect(await screen.findByText("The start URL answered 403.")).toBeTruthy();
   });
 });

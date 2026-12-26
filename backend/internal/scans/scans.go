@@ -45,16 +45,18 @@ const (
 )
 
 // Scan modes. ModeSAST analyses the code of an upload, ModeBlackBox a target
-// without credentials, and ModeGrayBox a target as one of its test users
-// (F-008).
+// without credentials, ModeGrayBox a target as one of its test users (F-008),
+// and ModeWhiteBox an upload and a target together, with or without a test user
+// (F-009).
 const (
 	ModeSAST     = "sast"
 	ModeBlackBox = "black_box"
 	ModeGrayBox  = "gray_box"
+	ModeWhiteBox = "white_box"
 )
 
 // Modes lists them.
-var Modes = []string{ModeSAST, ModeBlackBox, ModeGrayBox}
+var Modes = []string{ModeSAST, ModeBlackBox, ModeGrayBox, ModeWhiteBox}
 
 // Intensities of a scan of a target.
 const (
@@ -127,7 +129,8 @@ type Scan struct {
 	Status      Status
 	FailReason  *string
 	// Target and Intensity are set for scans of a target, and the upload for
-	// ModeSAST. TestUser is only for ModeGrayBox.
+	// those of code. ModeWhiteBox has both. TestUser is for ModeGrayBox and, if
+	// it signs in, ModeWhiteBox.
 	Target         *TargetCopy
 	Intensity      string
 	TestUser       *TestUser
@@ -163,8 +166,8 @@ type TargetCopy struct {
 	MaxRequestsPerSec  int           `json:"max_requests_per_second"`
 	AcceptInvalidCerts bool          `json:"accept_invalid_certificates"`
 	Authorisation      Authorisation `json:"authorisation"`
-	// SignInRequests are those that the login test recorded, for a passive
-	// gray box scan: a change to the target deletes the test.
+	// SignInRequests are those that the login test recorded, for a passive scan
+	// with a test user: a change to the target deletes the test.
 	SignInRequests []gateway.Request `json:"sign_in_requests,omitempty"`
 }
 
@@ -216,8 +219,9 @@ type Job struct {
 // Launch is a request to launch a scan.
 type Launch struct {
 	Mode string
-	// UploadID is for ModeSAST. The rest, but Tools, is for scans of targets,
-	// and TestUserID only for ModeGrayBox.
+	// UploadID is for ModeSAST and ModeWhiteBox. The rest, but Tools, is for
+	// scans of targets. ModeGrayBox needs TestUserID, and in ModeWhiteBox it is
+	// optional.
 	UploadID   *uuid.UUID
 	TargetID   *uuid.UUID
 	TestUserID *uuid.UUID
@@ -236,6 +240,8 @@ type Config struct {
 	// Available lists the tools the worker runs on code, and OnTargets those
 	// it runs on targets. A scan asking for any other is refused.
 	Available, OnTargets []string
+	// Correlated are the tools that a white box scan always runs (F-009).
+	Correlated []string
 	// TargetTimeLimit is how long a scan of a target may take.
 	TargetTimeLimit time.Duration
 	// NeedDatabase lists the tools that need the vulnerability database:
@@ -249,8 +255,9 @@ type Config struct {
 // ToolInfo is a tool the server knows, and whether a scan can use it now.
 type ToolInfo struct {
 	Name string
-	// Mode of the scans it is for.
-	Mode string
+	// Mode of the scans it is for, and whether they need it.
+	Mode     string
+	Required bool
 	// DatabaseMissing: it waits for the first vulnerability database.
 	DatabaseMissing bool
 	// DatabaseUpdatedAt is the database's publication date, for tools
@@ -278,22 +285,37 @@ func (s *Service) inTx(ctx context.Context, fn func(q *sqlc.Queries) error) erro
 	})
 }
 
-func (s *Service) validate(l Launch) error {
-	available := s.cfg.Available
-	switch l.Mode {
+// available returns the tools for scans of a mode.
+func (s *Service) available(mode string) []string {
+	switch mode {
 	case ModeSAST:
-		if l.UploadID == nil || l.TargetID != nil || l.TestUserID != nil || l.TargetVersion != nil || l.TestUserVersion != nil || l.Intensity != "" || l.AcceptChanges {
+		return s.cfg.Available
+	case ModeWhiteBox:
+		return slices.Concat(s.cfg.Available, s.cfg.OnTargets)
+	}
+	return s.cfg.OnTargets
+}
+
+func (s *Service) validate(l Launch) error {
+	if !slices.Contains(Modes, l.Mode) {
+		return ErrInvalid
+	}
+	onCode, onTarget := l.Mode == ModeSAST || l.Mode == ModeWhiteBox, l.Mode != ModeSAST
+	if (l.UploadID != nil) != onCode || (l.TargetID != nil) != onTarget {
+		return ErrInvalid
+	}
+	if onTarget {
+		if l.Intensity != IntensityPassive && l.Intensity != IntensityFull {
 			return ErrInvalid
 		}
-	case ModeBlackBox, ModeGrayBox:
-		if (l.TestUserID != nil) != (l.Mode == ModeGrayBox) || l.Mode == ModeGrayBox && s.cfg.Box == nil || l.TestUserVersion != nil && l.TestUserID == nil {
+	} else if l.TargetVersion != nil || l.Intensity != "" || l.AcceptChanges {
+		return ErrInvalid
+	}
+	if l.TestUserID == nil {
+		if l.Mode == ModeGrayBox || l.TestUserVersion != nil {
 			return ErrInvalid
 		}
-		if l.TargetID == nil || l.UploadID != nil || (l.Intensity != IntensityPassive && l.Intensity != IntensityFull) {
-			return ErrInvalid
-		}
-		available = s.cfg.OnTargets
-	default:
+	} else if l.Mode != ModeGrayBox && l.Mode != ModeWhiteBox || s.cfg.Box == nil {
 		return ErrInvalid
 	}
 	if len(l.Tools) == 0 || len(l.Tools) > MaxTools {
@@ -306,6 +328,10 @@ func (s *Service) validate(l Launch) error {
 		}
 		seen[t] = true
 	}
+	if l.Mode == ModeWhiteBox && slices.ContainsFunc(s.cfg.Correlated, func(t string) bool { return !seen[t] }) {
+		return ErrInvalid
+	}
+	available := s.available(l.Mode)
 	for _, t := range l.Tools {
 		if !slices.Contains(available, t) {
 			return ErrToolUnavailable
@@ -330,17 +356,17 @@ func (s *Service) tools(ctx context.Context, q *sqlc.Queries) ([]ToolInfo, error
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
-	out := make([]ToolInfo, 0, len(s.cfg.Available)+len(s.cfg.OnTargets))
-	for _, name := range s.cfg.Available {
-		t := ToolInfo{Name: name, Mode: ModeSAST}
-		if slices.Contains(s.cfg.NeedDatabase, name) {
-			t.DatabaseMissing, t.DatabaseUpdatedAt = updated == nil, updated
-		}
-		out = append(out, t)
-	}
-	for _, mode := range []string{ModeBlackBox, ModeGrayBox} {
-		for _, name := range s.cfg.OnTargets {
-			out = append(out, ToolInfo{Name: name, Mode: mode, TimeLimit: s.cfg.TargetTimeLimit})
+	var out []ToolInfo
+	for _, mode := range Modes {
+		for _, name := range s.available(mode) {
+			t := ToolInfo{Name: name, Mode: mode, Required: mode == ModeWhiteBox && slices.Contains(s.cfg.Correlated, name)}
+			if slices.Contains(s.cfg.NeedDatabase, name) {
+				t.DatabaseMissing, t.DatabaseUpdatedAt = updated == nil, updated
+			}
+			if slices.Contains(s.cfg.OnTargets, name) {
+				t.TimeLimit = s.cfg.TargetTimeLimit
+			}
+			out = append(out, t)
 		}
 	}
 	return out, nil
@@ -360,15 +386,15 @@ func (s *Service) checkReady(ctx context.Context, q *sqlc.Queries, wanted []stri
 	return nil
 }
 
-// Launch records a scan on one of the project's uploads or targets, with one
-// queued job per tool, and audits it. p must be an Analyst, Manager or admin
+// Launch records a scan on one of the project's uploads or targets, or on one
+// of each, with one queued job per tool, and audits it. p must be an Analyst, Manager or admin
 // and the project active, both checked under the project lock.
 //
 // An upload is marked as used in the same transaction: one upload, one scan
 // (F-003). One still being extracted is accepted; its jobs wait for it. A
 // target must be authorised and its private addresses approved, and the scan
-// keeps a copy of it (F-007). A gray box scan also needs a test user that can
-// sign in and whose login test passed (F-008).
+// keeps a copy of it (F-007). The test user of a scan must be able to sign in
+// and have passed its login test (F-008).
 func (s *Service) Launch(ctx context.Context, p auth.Principal, projectID uuid.UUID, l Launch, meta auth.RequestMeta) (Scan, error) {
 	var id uuid.UUID
 	err := s.inTx(ctx, func(q *sqlc.Queries) error {
@@ -387,14 +413,16 @@ func (s *Service) Launch(ctx context.Context, p auth.Principal, projectID uuid.U
 		}
 		now := s.now()
 		params := sqlc.CreateScanParams{ID: uuid.New(), ProjectID: projectID, Mode: l.Mode, Tools: l.Tools, LaunchedBy: p.UserID, Now: now}
-		var details map[string]any
-		if l.Mode == ModeSAST {
-			details, err = useUpload(ctx, q, &params, l)
-		} else {
-			details, err = s.useTarget(ctx, q, &params, l)
+		details := map[string]any{}
+		if l.UploadID != nil {
+			if err := useUpload(ctx, q, &params, l, details); err != nil {
+				return err
+			}
 		}
-		if err != nil {
-			return err
+		if l.TargetID != nil {
+			if err := s.useTarget(ctx, q, &params, l, details); err != nil {
+				return err
+			}
 		}
 		if params.Number, err = q.NextScanNumber(ctx, projectID); err != nil {
 			return err
@@ -419,30 +447,31 @@ func (s *Service) Launch(ctx context.Context, p auth.Principal, projectID uuid.U
 	return get(ctx, sqlc.New(s.pool), projectID, id)
 }
 
-// useUpload marks the upload as used and puts it in the scan. It returns what
-// the audit log says about it.
-func useUpload(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams, l Launch) (map[string]any, error) {
+// useUpload marks the upload as used and puts it in the scan. It adds what the
+// audit log says about it to details.
+func useUpload(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams, l Launch, details map[string]any) error {
 	if _, err := q.MarkUploadScanned(ctx, sqlc.MarkUploadScannedParams{ProjectID: scan.ProjectID, ID: *l.UploadID, Now: scan.Now}); err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
+			return err
 		}
-		return nil, uploadUnusable(ctx, q, scan.ProjectID, *l.UploadID)
+		return uploadUnusable(ctx, q, scan.ProjectID, *l.UploadID)
 	}
 	scan.UploadID = l.UploadID
-	return map[string]any{"upload_id": l.UploadID.String()}, nil
+	details["upload_id"] = l.UploadID.String()
+	return nil
 }
 
 // useTarget is useUpload for a target, which it copies.
-func (s *Service) useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams, l Launch) (map[string]any, error) {
+func (s *Service) useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.CreateScanParams, l Launch, details map[string]any) error {
 	t, err := targets.Load(ctx, q, scan.ProjectID, *l.TargetID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if l.TargetVersion != nil && *l.TargetVersion != t.Version {
-		return nil, targets.ErrChanged
+		return targets.ErrChanged
 	}
 	if err := t.Scannable(); err != nil {
-		return nil, err
+		return err
 	}
 	auth := t.Authorisation
 	target := TargetCopy{
@@ -451,20 +480,19 @@ func (s *Service) useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.Cre
 			ID: auth.ID, Reference: auth.Reference, RecordedBy: User(auth.RecordedBy), RecordedAt: auth.RecordedAt,
 		},
 	}
-	details := map[string]any{
-		"target_id": t.ID.String(), "target_name": t.Name, "intensity": l.Intensity, "authorisation_id": auth.ID.String(),
-	}
-	if l.Mode == ModeGrayBox {
+	details["target_id"], details["target_name"] = t.ID.String(), t.Name
+	details["intensity"], details["authorisation_id"] = l.Intensity, auth.ID.String()
+	if l.TestUserID != nil {
 		u, err := s.useTestUser(ctx, q, t, *l.TestUserID, scan.Now)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if l.TestUserVersion != nil && *l.TestUserVersion != u.Version {
-			return nil, testusers.ErrChanged
+			return testusers.ErrChanged
 		}
 		if l.Intensity == IntensityPassive {
 			if target.SignInRequests, err = testusers.SignInRequests(ctx, q, u.ID); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		scan.TestUserID, scan.TestUserName, scan.TestUserMethod = &u.ID, &u.Name, new(string(u.Method))
@@ -474,7 +502,7 @@ func (s *Service) useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.Cre
 	}
 	scan.Target, err = json.Marshal(target)
 	scan.TargetID, scan.Intensity = &t.ID, &l.Intensity
-	return details, err
+	return err
 }
 
 // useTestUser returns a test user that a scan can sign in as now. While the

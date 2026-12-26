@@ -149,7 +149,8 @@ func run(ctx context.Context, cfg config.Config, jobsCfg config.Jobs, logger *sl
 		return err
 	}
 	targetScheduler, err := scans.NewTargetScheduler(pool, runner, access, box, []scans.Tool{zapTool},
-		scans.SchedulerConfig{Concurrency: z.Concurrency}, logger)
+		// It uses the routes of the code, without those that have a secret.
+		scans.SchedulerConfig{Concurrency: z.Concurrency, After: []string{opengrep.Name, trivy.Secrets}}, logger)
 	if err != nil {
 		return err
 	}
