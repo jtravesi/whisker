@@ -17,7 +17,7 @@ An open source **aggregator of security tools** for web applications. It runs SA
 | SAST only | Code analysis + SCA + secrets | Uploaded source code |
 | Black box | Unauthenticated DAST | Target URL |
 | Gray box | Authenticated DAST | Target URL + credentials / login method |
-| White box | Authenticated DAST + SAST, results correlated | Code + URL + credentials |
+| White box | SAST + DAST, results correlated | Code + URL, and optionally credentials |
 
 ## 4. Features
 
@@ -282,6 +282,28 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
 
 **Out of scope for 0.1:** user rule packs; stack-specific rule packs and route extraction (0.5, 0.9); fingerprints, deduplication and triage (0.2); search and filters on findings (0.2); CAPEC (0.2); scheduled scans and scan comparison (F-011).
 
+#### Acceptance criteria (0.5): Express rules, data flow and routes
+**Rules for JavaScript and TypeScript**
+- A second rule pack, `rules/express/`, for applications made with Express on Node.js. It follows a value from the request (`query`, `body`, `params`, headers, cookies and uploaded files) to a dangerous call, instead of looking only at the call.
+- It covers at least: SQL injection (CWE-89), NoSQL injection (CWE-943), command injection (CWE-78), code injection (CWE-95), path traversal (CWE-22), open redirect (CWE-601), SSRF (CWE-918), XXE (CWE-611), reflected XSS (CWE-79) and template injection (CWE-1336).
+- They follow the same rules as the generic ones: metadata, CVSS vectors and tests with code that they must and must not match. The tests include a value that is made safe before the call, such as a query with parameters or a number.
+- Both packs run in every scan with Opengrep. When a rule of each finds the same class of flaw (`vuln_class`) in the same lines, it is one vulnerability, and the Express finding is the one shown. A vulnerability that a generic rule found in an earlier version keeps its status, texts and history.
+
+**Data flow**
+- The value is followed within a file, also through its functions, and from one file to another. A file that Opengrep leaves out of the analysis between files is still analysed on its own.
+- The finding keeps the path of the value: where it enters (source), up to 20 steps, and the dangerous call (sink), each with its file, line and code. They have the limits of snippets, and hide the same secrets (SEC-42). They are not part of what identifies a vulnerability.
+- When it can be read from the code, the finding also keeps the parameter: its name and whether it comes from the query, the body, the path, a header or a cookie. For `req.query.q` it is `q`, in the query.
+- Known limit, documented for users: a value that is stored first and used in another request is not followed.
+
+**Routes**
+- The Opengrep job also lists the routes that the code declares. It only reads the code: it never runs it nor installs its packages (SEC-11, SEC-13).
+- Each route has its method, its path with its parameters (`/users/:id`), the place where it is declared, the code that handles it, and the names of the parameters that this code reads.
+- It understands routes declared on the application or on a router, `route()`, several paths at once, routers mounted under a prefix in the same or another file, and handlers that are written in place, imported, returned by a function, or wrapped by another.
+- A route whose path is not a fixed text, or whose handler is not in the uploaded code, is kept as not resolved, with its place. At most 5,000 routes are kept in each scan, with the total.
+- The routes are untrusted, like every result of a tool (SEC-15).
+
+**Out of scope for 0.5:** other frameworks for Node.js (NestJS, Fastify, Koa, Next.js), routes that a library generates while the application runs, rules for the browser's code, a separate treatment for tests and example code, and Java, PHP and Python (0.9).
+
 ### F-005 SAST: dependency analysis (SCA)
 - Detect vulnerable dependencies from manifests and lockfiles, with CVE, affected and fixed versions, using **Trivy** (filesystem mode).
 - The vulnerability database is updated by a separate job with network access and mounted read-only into the scan container, so scans stay offline (SEC-11).
@@ -532,8 +554,102 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 **Out of scope for 0.4:** solving CAPTCHAs, codes by SMS or email, push approval and passkeys (Token or cookie is the way in), certificates kept in a smart card or another device, both users in one scan, comparing what each user can reach (F-015, 0.6), scans of source code and application together (F-009, 0.5), and saving credentials outside whisker.
 
 ### F-009 White box and correlation
-- Run SAST and authenticated DAST on the same project and link findings that describe the same flaw (code location ↔ HTTP endpoint).
+- Run SAST and DAST together on the same application, and turn the findings that describe the same flaw (code location ↔ HTTP endpoint) into one vulnerability.
 - Correlated findings feed exploitability verification (F-015).
+
+#### Acceptance criteria (0.5)
+**Launching**
+- A Manager or Analyst launches a white box scan with an upload (F-003), a target and its intensity (F-007) and, optionally, one of the target's test users (F-008). Without a test user, ZAP scans as in black box; with one, as in gray box.
+- Opengrep and ZAP always run, because correlation needs both. Dependencies and secrets are chosen, and are on by default.
+- Everything that refuses a SAST, black box or gray box scan refuses this one too, with the same reasons and confirmations.
+- The screen says that the code must be the version that runs in the target. whisker cannot check it.
+- A scan with a test user does not attack the requests used to sign in (F-008), so a flaw in the login can only be correlated in a scan without one. The documentation for users says so.
+
+**How it runs**
+- ZAP starts when Opengrep ends. The other tools wait for nobody. Correlation is the last step, when they have all finished.
+- If Opengrep fails, ZAP still runs, without routes. If either of the two gives no findings to compare because it failed, there is no correlation, and the scan says why. With partial findings (F-007, F-008), whisker correlates those it has.
+- The other findings are kept in every case. Cancelling the scan cancels the correlation.
+- Correlation only compares the findings of its own scan. It never links the results of separate scans, because whisker cannot know whether they are of the same version.
+
+**Routes for ZAP (SEC-01)**
+- ZAP receives the routes of the code (F-004), so that it also tests pages that nothing links to. This adds to its crawl and does not replace it.
+- They go through the `scope-gateway`, like all its traffic. Those outside the scope are not sent. Neither are those that sign out or, with a test user, those used to sign in.
+- **Passive** only requests `GET` routes. **Full** requests every route, with the parameters that the code reads. The screen says that routes that nothing links to are requested too, and that some applications change data even with `GET`.
+- The values are harmless ones, chosen by whisker: `1` for the parameters in the path. At most 1,000 routes are sent.
+- The scan page says how many routes the code has, how many were resolved, and how many ZAP received.
+
+**When two findings are the same flaw**
+
+| What is compared | In the code | In ZAP |
+|---|---|---|
+| Class | the rule's `vuln_class` | the class of the ZAP rule, in `taxonomy/` |
+| Route | the route whose code receives the value, whatever file has the dangerous call | method and path of the request |
+| Parameter | the one of the data flow | the one attacked |
+
+- The three must match. Then the findings are **correlated**. A CWE in common is never enough.
+- Only flaws that both sides can find are compared in 0.5: SQL injection, command injection, code injection, path traversal, open redirect, XXE, reflected XSS and template injection. whisker's ZAP rules do not look for NoSQL injection or SSRF, so those stay in the code until verification (F-015).
+- A request belongs to the route that Express would choose for it: in the order of the code, and with its parameters (`/users/:id` is `/users/7`). If the application is published under a prefix, the path of the target's start URL is tried as the prefix.
+- When class and route match, but the parameter is not known or is another one, they are a **possible relation**. They stay as two vulnerabilities. Each page links to the other and says that they can be the same flaw. It changes nothing else, and the next white box scan of that target works it out again.
+- A finding of one side only stays as it is. It is not less real: ZAP may not have reached the page, or the flaw may not be in the code. The screens never suggest otherwise.
+
+**One vulnerability (F-011, F-012)**
+- Correlated findings become one vulnerability, with its code locations and its URLs. If a value reaches several dangerous calls, or the same code answers several URLs, all of them are in it.
+- Its confidence is `high`, because two independent tools agree. Each finding keeps its own. The CVSS score does not change for being correlated. It is still not proof: verification (F-015) is.
+- If both already existed, they are joined and nothing is lost: occurrences, comments and history of both are kept, and the history says that they were joined, by which scan and why. Links to either of them keep working.
+  - Status: if they had the same one, it stays. If one was `confirmed`, it is `confirmed`. Otherwise it is `open`, so that a flaw that a second tool sees is not hidden by an earlier decision.
+  - Edited texts and an adjusted CVSS vector are kept. If both had one, the newest is used and the other stays in the history.
+- Once joined, it stays as one, also in later scans of any mode that find only one side.
+- It becomes `fixed` only when no side finds it any more. Each side follows its own rules: those of SAST for its code, and those of F-007 and F-008 for its URLs. Its page says which side is still found, and in which scan each was last seen.
+- It is new only if no earlier scan had found either side.
+
+**Screens**
+- New scan offers White box. The scan page shows the correlation as one more step, with how many vulnerabilities were correlated and how many possible relations there are.
+- The page of a correlated vulnerability shows code and HTTP together, the route and the parameter that link them, and the data flow. Findings of code show their data flow too, and those of HTTP their path template.
+- The findings lists mark the correlated ones, and gain a filter for them. Category and Tool find them by either side.
+- "Open by scan mode" on the Dashboard and Overview, and the filters by mode, gain White box. A vulnerability counts in every mode that found it.
+- "Found as" (F-008) covers the HTTP side of white box scans too.
+
+**Data, API and audit log**
+- Correlation is stored in one transaction. If a worker restarts, it is repeated with the same result.
+- Launching takes the mode, the upload, the target, the intensity, the test user and the tools. `analyst` to launch and cancel, `viewer` to read. An upload, target or test user of another project answers 404 (SEC-31, SEC-32).
+- The routes of a scan are a list of their own, by pages, for `viewer`. They are deleted with the scan's code (SEC-43).
+- The scan launched event records the upload, the target, the intensity, the authorisation and the test user (SEC-60).
+
+**Tests (SEC-05)**
+- Integration tests scan `tests/targets/shop` with its code. They check a correlated flaw, one with the dangerous call in another file, a possible relation, two flaws of the same class in one route that must not be joined, and a route outside the scope that is never requested.
+
+**Out of scope for 0.5:** separating by hand a vulnerability that was joined, correlating separate scans, correlating what is not in a route (cookies, headers, configuration) or runs in the browser (DOM XSS), correlating vulnerable dependencies, and importing OpenAPI files.
+
+#### Acceptance criteria (0.5): Juice Shop benchmark
+It measures whether whisker finds what it should in a real vulnerable application. It is what decides that 0.5 is finished.
+
+- `make benchmark` scans OWASP Juice Shop with the real tools: its code, and the application running in an isolated network. The version is fixed: the image by digest and the code by checksum. Neither is in the repository: they are downloaded the first time. Their settings are in `tests/targets/juice-shop/`, and nothing outside the computer is scanned (SEC-05).
+- It is not part of `make check`, because it takes much longer and needs to download. It runs before each release, and in every PR that changes rules, routes or correlation.
+- It makes two Full white box scans, one without a test user and one with one.
+- The expected results are in a file of the repository. Each entry has the class, the route, the parameter, the place in the code, and who must find it: the code, ZAP, or both correlated. They come from the flaws that Juice Shop marks in its own code and from a review by hand.
+- They include at least these:
+
+| Flaw | Route and parameter | Code | ZAP | Correlated |
+|---|---|---|---|---|
+| SQL injection | `POST /rest/user/login`, `email` | yes | yes | yes |
+| SQL injection | `GET /rest/products/search`, `q` | yes | yes | yes |
+| NoSQL injection | `PATCH /rest/products/reviews`, `id` | yes | | |
+| NoSQL injection | `POST /rest/products/reviews`, `id` | yes | | |
+| NoSQL injection | `GET /rest/products/:id/reviews`, `id` | yes | | |
+| NoSQL injection | `GET /rest/track-order/:id`, `id` | yes | | |
+| Open redirect | `GET /redirect`, `to` | yes | | |
+| SSRF | `POST /profile/image/url`, `imageUrl` | yes | | |
+| Code injection | `POST /b2b/v2/orders` | yes | | |
+| XXE | `POST /file-upload` | yes | | |
+
+- An empty cell means that it is not required, not that it cannot be found. When the first results of ZAP with the routes are known, the entries that it finds in a stable way are added as required. An entry is never removed or relaxed without explaining why in its PR.
+- It passes when:
+  - every required entry is found;
+  - at least 90 % of the routes that `server.ts` handles with code of its own are resolved;
+  - no correlated vulnerability is false;
+  - at most 1 in 5 findings of the Express rules is false, reviewed by hand and noted in the file. The example code of `data/static/codefixes` and the tests are not counted.
+- Its output lists what is missing, what is new and not reviewed, and the time of each tool.
+- Known limit, documented for users: Juice Shop has more than 100 challenges, and many depend on the logic of the application, on access control or on guessing. No tool of 0.5 finds those. Access control arrives with verification (0.7).
 
 ### F-010 Additional tools
 - **Nuclei** for known CVEs, exposed panels and misconfigurations, with templates pinned to a reviewed version.
@@ -808,6 +924,11 @@ An adjustment belongs to a vulnerability (F-011), like its status and its report
 - The sidebar shows the version of whisker next to its name, in small, muted text: "v0.2.0". It is part of every page of the app for a signed-in user. The sign-in and account setup pages do not show it.
 - It is the version that was built: it is set in one place in the repo and needs no configuration when deploying.
 - A build of `main` between releases shows the next version with `-dev`, such as "v0.3.0-dev", so that it is not taken for a release.
+
+#### Acceptance criteria (0.5): link to the source code
+- The AGPL asks that whoever uses a modified whisker over a network can get its source code (section 13). The version in the sidebar comes with a "Source code" link, on every page of the app for a signed-in user. The sign-in page does not have it, because the link would show the version there.
+- It leads to the source code of the version that is running: by default, its tag in whisker's repository, or `main` in a development build.
+- Whoever publishes a modified version sets their own address with an environment variable. It must be `http` or `https`; with any other value, whisker does not start and says why.
 
 ## 5. Non-functional requirements
 - No external integrations or notifications in 1.0 (no webhooks, email, Jira). Scan status is visible only in the web UI.

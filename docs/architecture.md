@@ -13,7 +13,7 @@ Backend language: **Go**. Single static binary per service (`api`, `worker`), sm
 | SAST only | Code analysis (Opengrep) + SCA + secrets | Source code |
 | Black box | DAST, unauthenticated | Target URL |
 | Gray box | DAST, authenticated | Target URL + credentials / login method |
-| White box | Authenticated DAST + full SAST, with correlation between both | Source code + target URL + credentials |
+| White box | SAST + DAST, with correlation between both | Source code + target URL, and optionally credentials |
 
 ## 3. Services
 | Service | Role |
