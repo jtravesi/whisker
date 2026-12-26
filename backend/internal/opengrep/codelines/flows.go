@@ -31,7 +31,11 @@ type Result struct {
 	End     Position `json:"end"`
 	Extra   struct {
 		Lines string `json:"lines"`
+		// Trace is Opengrep's own, which Run turns into Flow.
+		Trace []traceStep `json:"dataflow_trace,omitempty"`
 	} `json:"extra"`
+	// Flow is only there in the results of the rules that follow values.
+	Flow *Flow `json:"flow,omitempty"`
 }
 
 // Flows is what the rules that follow values add. They run apart from the
@@ -127,7 +131,11 @@ func flows(ctx context.Context, cfg Config, args []string, first parsed, stderr 
 	had := map[key]bool{}
 	failed := map[string]bool{}
 	for _, between := range []bool{false, true} {
-		run, err := runFlows(ctx, cfg, flowArgs(args, cfg, between), stderr)
+		run, err := runFlows(ctx, cfg, flowArgs(args, cfg, between, true), stderr)
+		if errors.Is(err, errTooLarge) {
+			// The traces are most of it, and the results matter more.
+			run, err = runFlows(ctx, cfg, flowArgs(args, cfg, between, false), stderr)
+		}
 		if err != nil {
 			return out, fmt.Errorf("between files %t: %w", between, err)
 		}
@@ -156,6 +164,8 @@ func flows(ctx context.Context, cfg Config, args []string, first parsed, stderr 
 	return out, nil
 }
 
+var errTooLarge = errors.New("its output is too large")
+
 // runFlows runs Opengrep once and reads its output.
 func runFlows(ctx context.Context, cfg Config, args []string, stderr io.Writer) (parsed, error) {
 	kept := &keeper{limit: cfg.MaxKept}
@@ -170,7 +180,7 @@ func runFlows(ctx context.Context, cfg Config, args []string, stderr io.Writer) 
 		return out, err
 	}
 	if kept.over {
-		return out, errors.New("its output is too large")
+		return out, errTooLarge
 	}
 	if err := json.Unmarshal(kept.buf.Bytes(), &out); err != nil {
 		return out, fmt.Errorf("decode its output: %w", err)
@@ -182,7 +192,7 @@ func runFlows(ctx context.Context, cfg Config, args []string, stderr io.Writer) 
 // skipped files, which --verbose gives, is known. The limit of memory is for
 // each file, and there are as many at once as --jobs; between files it is for
 // the whole analysis, which runs alone.
-func flowArgs(args []string, cfg Config, between bool) []string {
+func flowArgs(args []string, cfg Config, between, traces bool) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -190,6 +200,9 @@ func flowArgs(args []string, cfg Config, between bool) []string {
 		case "--config":
 			if between {
 				out = append(out, "--enable-interfile")
+			}
+			if traces {
+				out = append(out, "--dataflow-traces")
 			}
 			out = append(out, "--config", cfg.FlowRules)
 			i++

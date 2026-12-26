@@ -90,6 +90,29 @@ func (q *Queries) HideSecretLines(ctx context.Context, scanID uuid.UUID) (int64,
 	return result.RowsAffected(), nil
 }
 
+const hideSecretSteps = `-- name: HideSecretSteps :execrows
+WITH secrets AS (
+    SELECT s.file_path, range_agg(int8range(s.start_line, s.end_line, '[]')) AS lines
+    FROM findings s
+    WHERE s.scan_id = $1 AND s.category = 'secrets'
+    GROUP BY s.file_path
+)
+UPDATE finding_flow w
+SET code = '', hidden = true
+FROM findings f, secrets
+WHERE f.scan_id = $1 AND f.category = 'sast' AND w.finding_id = f.id AND NOT w.hidden
+  AND secrets.file_path = w.file_path AND secrets.lines @> w.line::bigint
+`
+
+// The same for the steps of the path of a value.
+func (q *Queries) HideSecretSteps(ctx context.Context, scanID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, hideSecretSteps, scanID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 type InsertFindingEvidenceParams struct {
 	FindingID          uuid.UUID
 	Evidence           string
@@ -104,6 +127,22 @@ type InsertFindingEvidenceParams struct {
 	Urls               []string
 	UrlsTotal          int32
 	SessionLost        bool
+}
+
+type InsertFindingFlowParams struct {
+	FindingID uuid.UUID
+	Position  int32
+	Kind      string
+	FilePath  string
+	Line      int32
+	Code      string
+}
+
+type InsertFindingParamsParams struct {
+	FindingID uuid.UUID
+	Position  int32
+	Name      string
+	Place     string
 }
 
 type InsertFindingsParams struct {
@@ -144,6 +183,70 @@ type InsertFindingsParams struct {
 	CreatedAt        time.Time
 	ContextBefore    []string
 	ContextAfter     []string
+}
+
+const listFindingFlow = `-- name: ListFindingFlow :many
+SELECT finding_id, position, kind, file_path, line, code, hidden FROM finding_flow WHERE finding_id = $1 ORDER BY position
+`
+
+// The caller may see the finding, whose scan has finished: until then, a
+// secret of one of these lines may not be known.
+func (q *Queries) ListFindingFlow(ctx context.Context, findingID uuid.UUID) ([]FindingFlow, error) {
+	rows, err := q.db.Query(ctx, listFindingFlow, findingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindingFlow
+	for rows.Next() {
+		var i FindingFlow
+		if err := rows.Scan(
+			&i.FindingID,
+			&i.Position,
+			&i.Kind,
+			&i.FilePath,
+			&i.Line,
+			&i.Code,
+			&i.Hidden,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFindingParams = `-- name: ListFindingParams :many
+SELECT finding_id, position, name, place FROM finding_params WHERE finding_id = $1 ORDER BY position
+`
+
+// The caller may see the finding.
+func (q *Queries) ListFindingParams(ctx context.Context, findingID uuid.UUID) ([]FindingParam, error) {
+	rows, err := q.db.Query(ctx, listFindingParams, findingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindingParam
+	for rows.Next() {
+		var i FindingParam
+		if err := rows.Scan(
+			&i.FindingID,
+			&i.Position,
+			&i.Name,
+			&i.Place,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const scanInProject = `-- name: ScanInProject :one

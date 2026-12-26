@@ -221,11 +221,16 @@ test("the project opens on the findings of the scan", async () => {
     "A05Injection",
   );
   const location = sara.getByRole("region", { name: "Location · code" });
-  await expect(location.getByText("shop/src/calc.js", { exact: true })).toBeVisible();
+  // The first one is the finding's; its data flow has it too.
+  await expect(location.getByText("shop/src/calc.js", { exact: true }).first()).toBeVisible();
   await expect(location.locator("pre > div")).toHaveText([
     "1function handler(req) {",
     "2 return eval(req.body.expr);",
     "3}",
+  ]);
+  await expect(location.getByRole("list", { name: "Data flow" }).getByRole("listitem")).toHaveText([
+    "Sourcereq.body.exprshop/src/calc.js:2",
+    "Sinkreturn eval(req.body.expr);shop/src/calc.js:2",
   ]);
   await shot(sara, "finding-detail");
 

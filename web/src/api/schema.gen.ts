@@ -2550,6 +2550,7 @@ export interface components {
             /** @description Code from the scanned project, capped in lines and bytes. Plain text; escape it when displayed. */
             snippet?: string;
             context?: components["schemas"]["CodeContext"];
+            data_flow?: components["schemas"]["DataFlow"];
             dependency?: {
                 package: string;
                 installed_version: string;
@@ -2580,6 +2581,34 @@ export interface components {
             after: string[];
             /** @description Numbers of the lines that are empty here because the scan found a secret in them (SEC-42) */
             hidden_lines: number[];
+        };
+        /** @description How a value gets from the request to a `sast` finding (F-004). Only for the rules that follow values, and only in the `location` of a single vulnerability. Like `context`, it is absent when it is not known and until its last scan ends. */
+        DataFlow: {
+            /** @description The source, up to 20 steps, and the sink, in this order */
+            steps: components["schemas"]["DataFlowStep"][];
+            /** @description Parameters of the request that get to the dangerous call, at most 10. Empty when the code does not say which ones they are. */
+            parameters: components["schemas"]["RequestParameter"][];
+        };
+        DataFlowStep: {
+            /**
+             * @description Where the value enters, a line that it goes through, or the dangerous call
+             * @enum {string}
+             */
+            kind: "source" | "step" | "sink";
+            /** @description Path relative to the code root */
+            file: string;
+            /** Format: int64 */
+            line: number;
+            /** @description One line of the scanned project, cut when it is very long; for the source, only the value. Plain text; escape it when displayed. */
+            code: string;
+            /** @description The scan found a secret in this line, so `code` is empty (SEC-42) */
+            hidden: boolean;
+        };
+        RequestParameter: {
+            /** @example q */
+            name: string;
+            /** @enum {string} */
+            in: "query" | "body" | "path" | "header" | "cookie";
         };
         /** @description A request or a response, as plain text (SEC-16). The values of its cookies and credentials are masked. */
         HttpMessage: {

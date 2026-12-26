@@ -6,6 +6,10 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ### Added
 - **Rules for Express** (Node.js), in JavaScript and TypeScript. They follow a value from the HTTP request to where it does harm, through functions and from one file to another: SQL, NoSQL, command and code injection, path traversal, open redirect, SSRF, XXE, reflected XSS and template injection. When a generic rule had already found the same flaw, it stays the same vulnerability, with its status and history. Scans of JavaScript and TypeScript code take somewhat longer.
+- **Data flow**: the page of a finding of the Express rules shows how the value gets to the flaw, from where it enters to the dangerous call, with the file and line of each step. The API also has the parameters of the request that carry it. Scan the code again to see it in the findings you already have.
+
+### Changed
+- **Shorter names** for the flaws found in the code: "SQL Injection", "Path Traversal" or "OS Command Injection", instead of a description. Vulnerabilities you already have take them in the next scan of the code, unless you edited their title.
 
 ### Changed
 - **Shorter names** for the flaws found in the code: "SQL Injection", "Path Traversal" or "OS Command Injection", instead of a description. Vulnerabilities you already have take them in the next scan of the code, unless you edited their title.

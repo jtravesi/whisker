@@ -17,6 +17,9 @@ const flowRules = "/rules/express"
 
 // fakeFlows is a run of the false Opengrep with the rules that follow values.
 // Its file says how it goes: its arguments are written next to it.
+// largeWithTraces starts an output that does not fit with the traces.
+const largeWithTraces = "large with traces"
+
 func fakeFlows(path string) {
 	b, err := os.ReadFile(path) //nolint:gosec // a file of the test
 	if err != nil {
@@ -24,6 +27,11 @@ func fakeFlows(path string) {
 	}
 	if err := os.WriteFile(path+".args", []byte(strings.Join(os.Args[1:], " ")), 0o600); err != nil { //nolint:gosec // a file of the test
 		panic(err)
+	}
+	if small, ok := bytes.CutPrefix(b, []byte(largeWithTraces)); ok {
+		if b = small; slices.Contains(os.Args, "--dataflow-traces") {
+			b = bytes.Repeat([]byte(" "), 2<<20)
+		}
 	}
 	switch string(b) {
 	case "fails":
@@ -131,8 +139,8 @@ func TestFlows(t *testing.T) {
 		t.Fatalf("code %d", code)
 	}
 	if want := [2]string{
-		"0 --config /rules/express --max-memory 768 --jobs 2 " + root,
-		"0 --enable-interfile --config /rules/express --max-memory 1536 --jobs 2 " + root,
+		"0 --dataflow-traces --config /rules/express --max-memory 768 --jobs 2 " + root,
+		"0 --enable-interfile --dataflow-traces --config /rules/express --max-memory 1536 --jobs 2 " + root,
 	}; args != want {
 		t.Errorf("arguments %q, want %q", args, want)
 	}
@@ -162,6 +170,25 @@ func TestFlows(t *testing.T) {
 	}
 	if len(lines) != 4 || lines[2].Before != "four\n" || lines[2].After != "six\n" || lines[3].Before != "one\n" {
 		t.Fatalf("around: %+v", lines)
+	}
+}
+
+// The results matter more than the paths of their values.
+func TestTracesThatDoNotFit(t *testing.T) {
+	root := codeRoot(t, map[string]string{"app.js": "one\ntwo\n"})
+	js := outputJSON(root, []string{"app.js"}, "", hitJSON(root, "js-sqli", "app.js", 1, 1))
+	within := outputJSON(root, []string{"app.js"}, "", hitJSON(root, "express-xxe", "app.js", 1, 1))
+	between := outputJSON(root, []string{"app.js"}, "", hitJSON(root, "express-sqli", "app.js", 2, 1))
+	_, stdout, args := flowsRun{first: js, within: largeWithTraces + within, between: largeWithTraces + between, events: goodMemory}.run(t, root)
+	_, line, _ := Split([]byte(stdout))
+	f, err := ReadFlows(line)
+	if err != nil || !f.Done || len(f.Results) != 2 {
+		t.Fatalf("%+v, %v", f, err)
+	}
+	for _, a := range args {
+		if strings.Contains(a, "--dataflow-traces") {
+			t.Errorf("the last run still asks for them: %s", a)
+		}
 	}
 }
 

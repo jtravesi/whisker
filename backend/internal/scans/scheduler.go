@@ -138,6 +138,8 @@ type Finding struct {
 	SameAs *Identity
 	// Context is the code around it, or nil. For CategorySAST only.
 	Context *CodeContext
+	// Flow is how the value gets to it, or nil. For CategorySAST only.
+	Flow *Flow
 	// Dependency is set for CategorySCA only.
 	Dependency *Dependency
 	// SecretType is set for CategorySecrets only. The secret itself, and
@@ -159,6 +161,42 @@ type Identity struct {
 type CodeContext struct {
 	Before, After []string
 }
+
+// Flow is how a value gets from a request to a flaw in the code. It is plain
+// text, and not part of what identifies the flaw.
+type Flow struct {
+	// Steps start with one StepSource and end with one StepSink, with at most
+	// MaxFlowSteps StepMiddle between them.
+	Steps []FlowStep
+	// Params of the request that carry it, at most MaxFlowParams. None when
+	// the code does not say.
+	Params []FlowParam
+}
+
+// FlowStep is a line that the value goes through.
+type FlowStep struct {
+	Kind string
+	// File is relative to the code root.
+	File string
+	Line int
+	Code string
+}
+
+// Kinds of steps.
+const (
+	StepSource = "source"
+	StepMiddle = "step"
+	StepSink   = "sink"
+)
+
+// FlowParam is a parameter of a request, and its place there: one of
+// ParamPlaces.
+type FlowParam struct {
+	Name, Place string
+}
+
+// ParamPlaces are the parts of a request that have parameters.
+var ParamPlaces = []string{"query", "body", "path", "header", "cookie"}
 
 // HTTP is where a dynamic scan found something, and the request and response
 // that show it (F-013).
@@ -721,17 +759,14 @@ func (s *Scheduler) record(ctx context.Context, log *slog.Logger, job ToolJob, r
 			}
 		}
 		if out != nil && len(out.Findings) > 0 {
-			rows, evidence := findingRows(job, out.Findings, now)
-			if _, err := q.InsertFindings(octx, rows); err != nil {
+			if err := findingRows(job, out.Findings, now).insert(octx, q); err != nil {
 				return err
-			}
-			if len(evidence) > 0 {
-				if _, err := q.InsertFindingEvidence(octx, evidence); err != nil {
-					return err
-				}
 			}
 			if job.Target == nil {
 				if _, err := q.HideSecretLines(octx, job.ScanID); err != nil {
+					return err
+				}
+				if _, err := q.HideSecretSteps(octx, job.ScanID); err != nil {
 					return err
 				}
 			}
@@ -770,8 +805,38 @@ func stored[T any](v *T) ([]byte, error) {
 	return json.Marshal(v)
 }
 
-func findingRows(job ToolJob, fs []Finding, now time.Time) ([]sqlc.InsertFindingsParams, []sqlc.InsertFindingEvidenceParams) {
-	var evidence []sqlc.InsertFindingEvidenceParams
+// tables are the rows of some findings.
+type tables struct {
+	findings []sqlc.InsertFindingsParams
+	evidence []sqlc.InsertFindingEvidenceParams
+	flow     []sqlc.InsertFindingFlowParams
+	params   []sqlc.InsertFindingParamsParams
+}
+
+func (t tables) insert(ctx context.Context, q *sqlc.Queries) error {
+	if _, err := q.InsertFindings(ctx, t.findings); err != nil {
+		return err
+	}
+	if len(t.evidence) > 0 {
+		if _, err := q.InsertFindingEvidence(ctx, t.evidence); err != nil {
+			return err
+		}
+	}
+	if len(t.flow) > 0 {
+		if _, err := q.InsertFindingFlow(ctx, t.flow); err != nil {
+			return err
+		}
+	}
+	if len(t.params) > 0 {
+		if _, err := q.InsertFindingParams(ctx, t.params); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func findingRows(job ToolJob, fs []Finding, now time.Time) tables {
+	var out tables
 	rows := make([]sqlc.InsertFindingsParams, len(fs))
 	items := make([]vulns.Item, len(fs))
 	for i, f := range fs {
@@ -825,6 +890,16 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) ([]sqlc.InsertFinding
 				// Not nil, which would be stored as "not known".
 				r.ContextBefore, r.ContextAfter = append([]string{}, c.Before...), append([]string{}, c.After...)
 			}
+			if w := f.Flow; w != nil {
+				for j, s := range w.Steps {
+					out.flow = append(out.flow, sqlc.InsertFindingFlowParams{
+						FindingID: r.ID, Position: int32(j), Kind: s.Kind, FilePath: s.File, Line: int32(s.Line), Code: s.Code, //nolint:gosec // checked by CheckOutcome
+					})
+				}
+				for j, p := range w.Params {
+					out.params = append(out.params, sqlc.InsertFindingParamsParams{FindingID: r.ID, Position: int32(j), Name: p.Name, Place: p.Place}) //nolint:gosec // checked by CheckOutcome
+				}
+			}
 		case CategorySCA:
 			d := *f.Dependency
 			r.Package, r.InstalledVersion, r.Ecosystem = &d.Package, &d.InstalledVersion, &d.Ecosystem
@@ -839,7 +914,7 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) ([]sqlc.InsertFinding
 			if h.Param != "" {
 				r.Param = &h.Param
 			}
-			evidence = append(evidence, sqlc.InsertFindingEvidenceParams{
+			out.evidence = append(out.evidence, sqlc.InsertFindingEvidenceParams{
 				FindingID: r.ID, Evidence: h.Evidence,
 				Request: h.Request.Text, RequestCut: h.Request.Cut, RequestBinaryType: h.Request.BinaryType, RequestBinarySize: h.Request.BinarySize,
 				Response: h.Response.Text, ResponseCut: h.Response.Cut, ResponseBinaryType: h.Response.BinaryType, ResponseBinarySize: h.Response.BinarySize,
@@ -848,7 +923,8 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) ([]sqlc.InsertFinding
 			})
 		}
 	}
-	return rows, evidence
+	out.findings = rows
+	return out
 }
 
 // retry puts the job back after a failure outside the tool: Docker or the

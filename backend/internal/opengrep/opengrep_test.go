@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -266,6 +267,71 @@ func TestParseFlows(t *testing.T) {
 }
 
 // The rules that follow values never cost what the others found.
+// The path of a value is output of a tool too: a bad one is not kept, and the
+// finding is.
+func TestParsePathOfTheValue(t *testing.T) {
+	step := func(kind, path string, line int, code string) string {
+		b, err := json.Marshal(map[string]any{"k": kind, "p": path, "l": line, "c": code})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	source, sink := step("source", "/src/a.js", 1, "req.query.q"), step("sink", "/src/lib/b.js", 4, "run(x)")
+	parse := func(params string, steps ...string) *scans.Flow {
+		t.Helper()
+		r := strings.TrimSuffix(res("express-sqli", "/src/lib/b.js", 4, 1, 4, 9, "run(x)"), "}") +
+			`,"flow":{"steps":[` + strings.Join(steps, ",") + `],"params":[` + params + `]}}`
+		out, err := newTestTool(t).Parse(context.Background(), testJob(), jobResult(fakeOutput()+"\n"+`{"flows":{"done":true,"results":[`+r+`]}}`))
+		if err != nil || len(out.Findings) != 1 {
+			t.Fatalf("%+v, %v", out.Findings, err)
+		}
+		if err := scans.CheckOutcome(out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Findings[0].Flow
+	}
+	got := parse(`{"n":"q","in":"query"},{"n":"","in":"query"},{"n":"x","in":"moon"},{"n":"a\u0000","in":"body"},{"n":"<b>","in":"header"}`,
+		source, step("step", "/src/a.js", 2, "x = `\x00<b>`\nsecret"), sink)
+	want := &scans.Flow{
+		Steps: []scans.FlowStep{
+			{Kind: "source", File: "a.js", Line: 1, Code: "req.query.q"},
+			{Kind: "step", File: "a.js", Line: 2, Code: "x = `<b>`"},
+			{Kind: "sink", File: "lib/b.js", Line: 4, Code: "run(x)"},
+		},
+		Params: []scans.FlowParam{{Name: "q", Place: "query"}, {Name: "<b>", Place: "header"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+	many := make([]string, 30)
+	for i := range many {
+		many[i] = fmt.Sprintf(`{"n":"p%d","in":"body"}`, i)
+	}
+	if got := parse(strings.Join(many, ","), source, sink); got == nil || len(got.Params) != scans.MaxFlowParams {
+		t.Fatalf("many parameters: %+v", got)
+	}
+	middle := step("step", "/src/a.js", 2, "x")
+	for name, steps := range map[string][]string{
+		"none": nil, "only one": {source}, "no source": {middle, sink}, "no sink": {source, middle}, "backwards": {sink, source},
+		"two sources": {source, source, sink}, "unknown kind": {source, step("x", "/src/a.js", 2, "x"), sink},
+		"too many":     slices.Concat([]string{source}, slices.Repeat([]string{middle}, scans.MaxFlowSteps+1), []string{sink}),
+		"outside":      {source, step("step", "/etc/passwd", 2, "x"), sink},
+		"up":           {source, step("step", "/src/../etc/passwd", 2, "x"), sink},
+		"control":      {source, step("step", "/src/a\nb.js", 2, "x"), sink},
+		"line 0":       {source, step("step", "/src/a.js", 0, "x"), sink},
+		"a large line": {source, step("step", "/src/a.js", 1<<40, "x"), sink},
+	} {
+		if got := parse(`{"n":"q","in":"query"}`, steps...); got != nil {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	long := parse("", source, step("sink", "/src/a.js", 2, strings.Repeat("ñ", 5000)))
+	if long == nil || len(long.Steps[1].Code) > scans.MaxContextLine {
+		t.Errorf("long line: %+v", long)
+	}
+}
+
 func TestTooManyFlows(t *testing.T) {
 	hits := func(rule string, n int) string {
 		rs := make([]string, n)

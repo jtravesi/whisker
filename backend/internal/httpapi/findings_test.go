@@ -109,6 +109,10 @@ func (f *fakeFindings) Get(_ context.Context, _ auth.Principal, _, _ uuid.UUID) 
 	return findings.Detail{
 		Vulnerability: v, AttackPatterns: []taxonomy.AttackPattern{{ID: 35, Name: "Leverage Executable Code", Level: "Detailed"}},
 		Occurrences: []findings.Occurrence{{Scan: v.Last, Finding: v.Lead}}, OccurrencesTotal: 120,
+		Flow: &findings.Flow{
+			Steps:  []findings.FlowStep{{Kind: "source", File: "app/in.py", Line: 3, Hidden: true}, {Kind: "sink", File: "app/views.py", Line: 12, Code: "<b>"}},
+			Params: []findings.FlowParam{{Name: "q", Place: "query"}},
+		},
 		StatusComment: &findings.Comment{Text: "<i>why</i>", User: findings.User{ID: uuid.New(), Username: "ana", DisplayName: "Ana"}, At: time.Now()},
 		History: []findings.HistoryEntry{
 			{Kind: "status", At: time.Now(), User: &findings.User{Username: "ana"}, From: new("open"), To: new("accepted-risk"), Comment: new("<i>why</i>")},
@@ -293,6 +297,10 @@ func TestGetVulnerability(t *testing.T) {
 	if c := v.Location.Context; c == nil || !slices.Equal(c.Before, []string{"<b>", ""}) || c.After == nil || len(c.After) != 0 ||
 		!slices.Equal(c.HiddenLines, []int64{11}) || strings.Contains(rec.Body.String(), "<b>") {
 		t.Errorf("lines around: %+v", c)
+	}
+	if w := v.Location.DataFlow; w == nil || len(w.Steps) != 2 || w.Steps[0] != (DataFlowStep{Kind: "source", File: "app/in.py", Line: 3, Hidden: true}) ||
+		w.Steps[1] != (DataFlowStep{Kind: "sink", File: "app/views.py", Line: 12, Code: "<b>"}) || !slices.Equal(w.Parameters, []RequestParameter{{Name: "q", In: "query"}}) {
+		t.Errorf("path of the value: %+v", w)
 	}
 	if v.Occurrences[0].Location.Context != nil {
 		t.Error("an occurrence has the lines around")

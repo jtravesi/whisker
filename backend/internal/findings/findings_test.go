@@ -162,6 +162,20 @@ func (f *fixture) scanWith(project uuid.UUID, by auth.Principal, rows ...row) uu
 		if _, err := q.InsertFindings(f.ctx, params); err != nil {
 			return err
 		}
+		for i, r := range rows {
+			if r.rule != "tls" {
+				continue
+			}
+			if _, err := q.InsertFindingFlow(f.ctx, []sqlc.InsertFindingFlowParams{
+				{FindingID: params[i].ID, Position: 1, Kind: "sink", FilePath: r.file, Line: r.line, Code: "<b>x</b>"},
+				{FindingID: params[i].ID, Position: 0, Kind: "source", FilePath: "in.js", Line: 3, Code: "req.query.q"},
+			}); err != nil {
+				return err
+			}
+			if _, err := q.InsertFindingParams(f.ctx, []sqlc.InsertFindingParamsParams{{FindingID: params[i].ID, Name: "q", Place: "query"}}); err != nil {
+				return err
+			}
+		}
 		if _, err := vulns.Group(f.ctx, q, vulns.Job{ID: jobs[0].ID, ScanID: s.ID, ProjectID: project, Tool: "opengrep"}, now); err != nil {
 			return err
 		}
@@ -559,6 +573,13 @@ func TestCodeAroundNeedsAFinishedScan(t *testing.T) {
 	if c := f.get("tls").Lead.Context; c == nil || !slices.Equal(c.Before, []string{"before"}) || c.After == nil || len(c.After) != 0 || len(c.Hidden) != 0 {
 		t.Fatalf("got %+v", c)
 	}
+	if w := f.get("tls").Flow; w == nil || len(w.Steps) != 2 || w.Steps[0] != (findings.FlowStep{Kind: "source", File: "in.js", Line: 3, Code: "req.query.q"}) ||
+		w.Steps[1].Kind != "sink" || !slices.Equal(w.Params, []findings.FlowParam{{Name: "q", Place: "query"}}) {
+		t.Fatalf("path of the value: %+v", w)
+	}
+	if w := f.get("sqli").Flow; w != nil {
+		t.Fatalf("path of another finding: %+v", w)
+	}
 	if c := f.get("sqli").Lead.Context; c != nil {
 		t.Fatalf("not known, got %+v", c)
 	}
@@ -568,5 +589,8 @@ func TestCodeAroundNeedsAFinishedScan(t *testing.T) {
 	}
 	if c := f.get("tls").Lead.Context; c != nil {
 		t.Fatalf("shown while the scan runs: %+v", c)
+	}
+	if w := f.get("tls").Flow; w != nil {
+		t.Fatalf("shown while the scan runs: %+v", w)
 	}
 }

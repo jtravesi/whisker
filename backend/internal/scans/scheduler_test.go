@@ -330,6 +330,13 @@ func contextFindings(with bool) []Finding {
 		fs[i].File = "app/a.py"
 		if with {
 			fs[i].Context = &CodeContext{Before: []string{"b1", "b2", "b3"}, After: []string{"a1", "a2"}}
+			fs[i].Flow = &Flow{
+				Steps: []FlowStep{
+					{StepSource, "app/a.py", 2, "s2"}, {StepMiddle, "app/b.py", 2, "b2"}, {StepMiddle, "app/a.py", 5, "s5"},
+					{StepMiddle, "app/a.py", 9, "s9"}, {StepSink, "app/a.py", fs[i].StartLine, "sink"},
+				},
+				Params: []FlowParam{{"id", "path"}, {"q", "query"}},
+			}
 		}
 	}
 	fs[2].File = "app/b.py"
@@ -378,11 +385,41 @@ func TestSecretsAroundCodeAreHidden(t *testing.T) {
 			if !maps.Equal(got, want) {
 				t.Fatalf("got %v", got)
 			}
+			// The path of the value has the same secrets.
+			clear(got)
+			q := sqlc.New(f.pool)
+			for _, r := range f.findings(s.ID) {
+				if r.Category != "sast" {
+					continue
+				}
+				steps, err := q.ListFindingFlow(f.ctx, r.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				text := ""
+				for _, s := range steps {
+					if s.Hidden != (s.Code == "") {
+						t.Errorf("hidden: %+v", s)
+					}
+					text += fmt.Sprintf("%s %s:%d %q ", s.Kind, s.FilePath, s.Line, s.Code)
+				}
+				params, err := q.ListFindingParams(f.ctx, r.ID)
+				if err != nil || len(params) != 2 || params[0].Name != "id" || params[0].Place != "path" || params[1].Name != "q" {
+					t.Errorf("parameters: %+v, %v", params, err)
+				}
+				got[fmt.Sprintf("%s:%d", *r.FilePath, *r.StartLine)] = text
+			}
+			const path = `source app/a.py:2 "" step app/b.py:2 "b2" step app/a.py:5 "s5" step app/a.py:9 "" sink app/a.py:`
+			want = map[string]string{"app/a.py:6": path + `6 "" `, "app/a.py:12": path + `12 "sink" `, "app/b.py:6": path + `6 "" `}
+			if !maps.Equal(got, want) {
+				t.Fatalf("got %v", got)
+			}
 		})
 	}
 }
 
-// The lines around are not part of what identifies a vulnerability.
+// The lines around and the path of the value are not part of what identifies a
+// vulnerability.
 func TestContextDoesNotChangeTheFingerprint(t *testing.T) {
 	var got [2][]string
 	for i, out := range []string{"no context", "context"} {
@@ -415,19 +452,22 @@ func TestHideSecretLinesScales(t *testing.T) {
 		secret.File, secret.StartLine, secret.EndLine = code.File, 2*i+2, 2*i+2
 		fs = append(fs, code, secret)
 	}
-	rows, _ := findingRows(j, fs, f.clock)
+	rows := findingRows(j, fs, f.clock)
 	tx, err := f.pool.Begin(f.ctx) // never committed: they have no vulnerabilities
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(f.ctx) }()
-	if _, err := sqlc.New(tx).InsertFindings(f.ctx, rows); err != nil {
+	if err := rows.insert(f.ctx, sqlc.New(tx)); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
 	n, err := sqlc.New(tx).HideSecretLines(f.ctx, s.ID)
 	if err != nil || n < 10000 {
 		t.Fatalf("%d hidden, %v", n, err)
+	}
+	if n, err := sqlc.New(tx).HideSecretSteps(f.ctx, s.ID); err != nil || n < 10000 {
+		t.Fatalf("%d steps hidden, %v", n, err)
 	}
 	if took := time.Since(start); took > 20*time.Second {
 		t.Errorf("took %s", took)
@@ -444,8 +484,13 @@ func sampleDAST() Finding {
 	return f
 }
 
+func sampleFlow() *Flow {
+	return &Flow{Steps: []FlowStep{{StepSource, "a.js", 1, "req.query.q"}, {StepSink, "b.js", 2, "run(q)"}}, Params: []FlowParam{{"q", "query"}}}
+}
+
 func TestCheckOutcome(t *testing.T) {
 	ok := sampleFinding(0)
+	ok.Flow = sampleFlow()
 	if err := CheckOutcome(Outcome{Findings: []Finding{ok}}); err != nil {
 		t.Fatal(err)
 	}
@@ -473,10 +518,25 @@ func TestCheckOutcome(t *testing.T) {
 		"bad vector":        func(f *Finding) { f.CVSS40Vector = "CVSS:3.1/AV:N" },
 		"score over 10":     func(f *Finding) { f.CVSS31Score = 10.5 },
 		"line 0":            func(f *Finding) { f.StartLine = 0 },
-		"end before start":  func(f *Finding) { f.StartLine, f.EndLine = 5, 4 },
-		"column 0":          func(f *Finding) { f.EndCol = 0 },
-		"no tool version":   func(f *Finding) { f.ToolVersion = "" },
-		"long description":  func(f *Finding) { f.Description = strings.Repeat("d", MaxDescription+1) },
+		"path without a sink": func(f *Finding) {
+			f.Flow = &Flow{Steps: []FlowStep{{StepSource, "a.js", 1, ""}, {StepMiddle, "a.js", 1, ""}}}
+		},
+		"path of one step": func(f *Finding) { f.Flow = &Flow{Steps: []FlowStep{{StepSource, "a.js", 1, ""}}} },
+		"long path of a value": func(f *Finding) {
+			f.Flow = sampleFlow()
+			f.Flow.Steps = slices.Insert(f.Flow.Steps, 1, slices.Repeat([]FlowStep{{StepMiddle, "a.js", 1, ""}}, MaxFlowSteps+1)...)
+		},
+		"step outside":        func(f *Finding) { f.Flow = sampleFlow(); f.Flow.Steps[0].File = "../a.js" },
+		"step in line 0":      func(f *Finding) { f.Flow = sampleFlow(); f.Flow.Steps[0].Line = 0 },
+		"long step":           func(f *Finding) { f.Flow = sampleFlow(); f.Flow.Steps[0].Code = strings.Repeat("x", MaxContextLine+1) },
+		"line break in step":  func(f *Finding) { f.Flow = sampleFlow(); f.Flow.Steps[0].Code = "a\nb" },
+		"many parameters":     func(f *Finding) { f.Flow = sampleFlow(); f.Flow.Params = make([]FlowParam, MaxFlowParams+1) },
+		"parameter no name":   func(f *Finding) { f.Flow = sampleFlow(); f.Flow.Params = []FlowParam{{"", "query"}} },
+		"parameter elsewhere": func(f *Finding) { f.Flow = sampleFlow(); f.Flow.Params = []FlowParam{{"q", "file"}} },
+		"end before start":    func(f *Finding) { f.StartLine, f.EndLine = 5, 4 },
+		"column 0":            func(f *Finding) { f.EndCol = 0 },
+		"no tool version":     func(f *Finding) { f.ToolVersion = "" },
+		"long description":    func(f *Finding) { f.Description = strings.Repeat("d", MaxDescription+1) },
 	}
 	for name, mutate := range cases {
 		bad := ok
@@ -497,6 +557,7 @@ func TestCheckOutcome(t *testing.T) {
 		"no version":                {sampleSCA(), func(f *Finding) { f.Dependency = &Dependency{Package: "a", Ecosystem: "npm"} }},
 		"bad ecosystem":             {sampleSCA(), func(f *Finding) { f.Dependency = &Dependency{Package: "a", InstalledVersion: "1", Ecosystem: "<b>"} }},
 		"secret with lines around":  {sampleSecret(), func(f *Finding) { f.Context = &CodeContext{} }},
+		"secret with a path":        {sampleSecret(), func(f *Finding) { f.Flow = sampleFlow() }},
 		"secret with a snippet":     {sampleSecret(), func(f *Finding) { f.Snippet = "password = 1" }},
 		"secret without type":       {sampleSecret(), func(f *Finding) { f.SecretType = "" }},
 		"secret without line":       {sampleSecret(), func(f *Finding) { f.StartLine, f.EndLine = 0, 0 }},

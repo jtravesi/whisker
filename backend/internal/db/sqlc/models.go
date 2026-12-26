@@ -107,6 +107,23 @@ type FindingEvidence struct {
 	SessionLost        bool
 }
 
+type FindingFlow struct {
+	FindingID uuid.UUID
+	Position  int32
+	Kind      string
+	FilePath  string
+	Line      int32
+	Code      string
+	Hidden    bool
+}
+
+type FindingParam struct {
+	FindingID uuid.UUID
+	Position  int32
+	Name      string
+	Place     string
+}
+
 type LoginTest struct {
 	TestUserID uuid.UUID
 	ID         uuid.UUID
