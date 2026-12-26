@@ -96,6 +96,8 @@ services:
       # Encrypts MFA seeds and credentials of test users at rest (SEC-40). Generate with `make secret-key`.
       # The api refuses to start without it; compose stays usable (make down).
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
+      # The same as the worker's, to say how long a scan may take (F-008).
+      ZAP_TIMEOUT: ${ZAP_TIMEOUT:-4h}
     volumes:
       # Uploaded archives: the api writes them, the worker removes them.
       - uploads:/var/lib/whisker/uploads

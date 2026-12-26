@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 
-import { Button, Notice } from "../../components/ui.tsx";
+import { Button, Chip, cx, Notice } from "../../components/ui.tsx";
+import { useNow } from "../../components/useNow.ts";
 import { formatDate } from "../projects/format.ts";
 import { Select } from "../projects/parts.tsx";
 import { useTarget } from "../targets/api.ts";
 import { sameTarget } from "../targets/format.ts";
 import { ScopeView } from "../targets/parts.tsx";
+import type { Method } from "../testusers/format.ts";
 import a from "../users/admin.module.css";
 import { BLOCKED_PAGE, useBlockedRequests } from "./api.ts";
 import {
@@ -18,7 +20,7 @@ import {
   PHASE_LABELS,
   phasesOf,
   phaseText,
-  ZAP_KIND,
+  zapKind,
   type BlockedReason,
   type Scan,
   type ScanIntensity,
@@ -26,6 +28,7 @@ import {
 } from "./format.ts";
 import { JobFrame, Spinner } from "./parts.tsx";
 import s from "./scans.module.css";
+import { sessionText, signInFailure } from "./session.ts";
 
 // The parts of a black box scan's page (F-007, design: ScanDetail03). The
 // URLs come from the scanned application: plain text, never links (SEC-16).
@@ -41,14 +44,53 @@ function Figure({ n, label }: { n: number; label: string }) {
   );
 }
 
-/** What ZAP has done so far, or did (design: ScanDetail03, ZAP card). */
-export function ZapCard({ job, intensity }: { job: ScanJob; intensity: ScanIntensity }) {
-  const phases = phasesOf(intensity);
+/** How the session of a gray box scan goes (design: ScanDetail04). */
+function SessionBox({ job, method }: { job: ScanJob; method: Method }) {
+  const now = useNow();
+  const text =
+    job.session && job.fail_reason !== "sign_in_failed"
+      ? sessionText(job.session, method, job.status === "running", now)
+      : null;
+  if (!text) return null;
+  return (
+    <div className={s.session}>
+      <span className={s.sessionState} aria-live="polite">
+        Session{" "}
+        <Chip tone={text.tone} icon={text.icon}>
+          {text.state}
+        </Chip>
+      </span>
+      {text.line && <span className={s.sessionLine}>{text.line}</span>}
+    </div>
+  );
+}
+
+/**
+ * What ZAP has done so far, or did (designs: ScanDetail03, ZAP card, and
+ * ScanDetail04).
+ */
+export function ZapCard({
+  job,
+  intensity,
+  user,
+  loginTest,
+}: {
+  job: ScanJob;
+  intensity: ScanIntensity;
+  /** Who it signs in as. */
+  user?: Scan["test_user"];
+  /** Where to test the login of that user, for who can. */
+  loginTest?: string | null;
+}) {
+  const navigate = useNavigate();
+  const phases = phasesOf(intensity, user !== undefined);
   const at = job.phase ? phases.indexOf(job.phase) : -1;
+  const problem = user && job.sign_in_problem && signInFailure(job.sign_in_problem, user);
   const failure = job.status === "failed" && job.fail_reason ? JOB_FAILURES[job.fail_reason] : null;
+  const notSignedIn = job.fail_reason === "sign_in_failed";
   const progress = job.phase !== undefined || (job.requests?.sent ?? 0) > 0;
   return (
-    <JobFrame job={job} kind={ZAP_KIND[intensity]}>
+    <JobFrame job={job} kind={zapKind(intensity, user !== undefined)}>
       {job.status === "queued" && (
         <span className={s.jobNote}>
           Waiting for a free worker. Scans of the same target take turns.
@@ -56,30 +98,50 @@ export function ZapCard({ job, intensity }: { job: ScanJob; intensity: ScanInten
       )}
       {job.status === "failed" && (
         <div className={s.failure}>
-          <span className={s.failureLabel}>{failure?.label ?? "Failed"}</span>
-          <span className={s.jobNote}>
-            {job.fail_reason === "timeout"
-              ? `Stopped at the time limit${phaseText(job.phase)}.`
-              : failure?.hint}
-            {!job.partial && " No findings."}
+          <span className={s.failureLabel}>{problem?.label ?? failure?.label ?? "Failed"}</span>
+          <span className={cx(s.jobNote, s.anywhere)}>
+            {problem?.text ??
+              (job.fail_reason === "timeout"
+                ? `Stopped at the time limit${phaseText(job.phase)}.`
+                : failure?.hint)}
+            {!problem && !job.partial && " No findings."}
           </span>
+          {notSignedIn && loginTest && (
+            <div className={s.row}>
+              <Button
+                variant="secondary"
+                icon="play"
+                className={s.smallButton}
+                onClick={() => void navigate(loginTest)}
+              >
+                Run the login test
+              </Button>
+            </div>
+          )}
         </div>
       )}
       {job.status === "cancelled" && (
         <span className={s.jobNote}>Stopped before it finished. No findings from this tool.</span>
       )}
+      {user && <SessionBox job={job} method={user.method} />}
       {progress && (
         <div className={s.jobRunning}>
-          <div className={s.figures}>
-            <Figure n={job.urls ?? 0} label="URLs found" />
-            <Figure n={job.requests?.sent ?? 0} label="Requests sent" />
-            <Figure n={job.requests?.blocked ?? 0} label="Requests blocked" />
-          </div>
+          {!notSignedIn && (
+            <div className={s.figures}>
+              <Figure n={job.urls ?? 0} label="URLs found" />
+              <Figure n={job.requests?.sent ?? 0} label="Requests sent" />
+              <Figure n={job.requests?.blocked ?? 0} label="Requests blocked" />
+            </div>
+          )}
           <div className={s.phases}>
             {phases.map((phase, i) =>
               job.status === "done" || i < at ? (
                 <span key={phase} className={s.phaseDone}>
                   ✓ {PHASE_LABELS[phase]}
+                </span>
+              ) : user && job.status === "failed" && i === at ? (
+                <span key={phase} className={s.phaseFailed}>
+                  ✕ {PHASE_LABELS[phase]}
                 </span>
               ) : (
                 <span key={phase}>{PHASE_LABELS[phase]}</span>
@@ -130,11 +192,14 @@ export function ScopeUsed({
   projectName,
   target,
   launchedAt,
+  signsIn,
 }: {
   projectId: string;
   projectName: string;
   target: Target;
   launchedAt: string;
+  /** It uses the sign-in hosts too. */
+  signsIn: boolean;
 }) {
   const now = useTarget(projectId, target.id);
   const { recorded_by: by, recorded_at: at } = target.authorisation;
@@ -149,10 +214,11 @@ export function ScopeUsed({
         </span>
       </div>
       <Notice tone="info" icon="info">
-        The scope at launch, {formatDateTime(launchedAt).replace("Today", "today")}.{" "}
+        The scope{signsIn && " and sign-in hosts"} at launch,{" "}
+        {formatDateTime(launchedAt).replace("Today", "today")}.{" "}
         {now.data === null && "The target was deleted later; this scan is not affected."}
         {now.data &&
-          !sameTarget(now.data, target) &&
+          !sameTarget(now.data, target, signsIn) &&
           "The target was edited later; this scan is not affected. "}
         {now.data && (
           <Link to={`/projects/${projectName}/targets/${target.id}`}>Current target</Link>

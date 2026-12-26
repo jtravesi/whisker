@@ -206,6 +206,20 @@ type TokenItem struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
+// TokenExpiry is when the first of the pasted tokens ends, if they say so.
+func (s Settings) TokenExpiry() *time.Time {
+	if s.Tokens == nil {
+		return nil
+	}
+	var first *time.Time
+	for _, i := range s.Tokens.Items {
+		if i.ExpiresAt != nil && (first == nil || i.ExpiresAt.Before(*first)) {
+			first = i.ExpiresAt
+		}
+	}
+	return first
+}
+
 // Script is what is known of a recorded script, which is a credential.
 type Script struct {
 	FileName   string `json:"file_name"`

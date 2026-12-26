@@ -45,7 +45,8 @@ export const TOOL_LIST: ScanToolInfo[] = [
     database_updated_at: "2026-12-19T06:00:00Z",
   },
   { tool: "trivy-secrets", mode: "sast", available: true },
-  { tool: "zap", mode: "black_box", available: true },
+  { tool: "zap", mode: "black_box", available: true, time_limit_seconds: 7200 },
+  { tool: "zap", mode: "gray_box", available: true, time_limit_seconds: 7200 },
 ];
 
 export function scaJob(overrides: Overrides<ScanJob> = {}): ScanJob {
@@ -110,6 +111,19 @@ export function targetScan(overrides: Overrides<Scan> = {}): Scan {
     intensity: "passive",
     tools: ["zap"],
     jobs: [job({ tool: "zap", findings: 6, files: undefined })],
+    ...overrides,
+  });
+}
+
+/** A gray box scan, signed in as Customer. */
+export function grayScan(overrides: Overrides<Scan> = {}): Scan {
+  return targetScan({
+    mode: "gray_box",
+    test_user: {
+      id: "7a1c2b1e-0000-4000-8000-0000000000e1",
+      name: "Customer",
+      method: "login_page",
+    },
     ...overrides,
   });
 }

@@ -6,7 +6,6 @@ import { Button, cx, Notice } from "../components/ui.tsx";
 import { canAnalyse, canManage, errorCode, isArchived } from "../features/projects/format.ts";
 import { useProjectContext } from "../features/projects/ProjectLayout.tsx";
 import { useProjectCode, useRefreshScans, useScanTools } from "../features/scans/api.ts";
-import { BlackBoxForm, Choice } from "../features/scans/BlackBoxForm.tsx";
 import {
   isUsable,
   MODE_LABELS,
@@ -18,10 +17,11 @@ import {
   type ScanTool,
 } from "../features/scans/format.ts";
 import s from "../features/scans/scans.module.css";
+import { Choice, TargetForm } from "../features/scans/TargetForm.tsx";
 import { UploadPanel, useUploadFlow } from "../features/scans/UploadPanel.tsx";
 
 /**
- * New scan (designs: ScanNew, 0.1 frame, and ScanNew03): the mode, what it
+ * New scan (designs: ScanNew, 0.1 frame, ScanNew03 and 04): the mode, what it
  * scans, its tools and the launch bar. Analysts and above, on active projects.
  */
 export function ScanNewPage() {
@@ -62,7 +62,7 @@ function NewScanForm({
   const [params] = useSearchParams();
   const wanted = params.get("target");
   // The code panel's state is here, so that an upload goes on while the
-  // other mode is open.
+  // other modes are open.
   const [mode, setMode] = useState<ScanMode>(wanted ? "black_box" : "sast");
   const refresh = useRefreshScans(projectId);
   const code = useProjectCode(projectId);
@@ -121,7 +121,7 @@ function NewScanForm({
   const modes = (
     <fieldset className={s.choices}>
       <legend>Mode</legend>
-      <div className={s.choiceGrid}>
+      <div className={cx(s.choiceGrid, s.three)}>
         <Choice
           name="mode"
           icon="code"
@@ -140,14 +140,24 @@ function NewScanForm({
         >
           A target URL. ZAP, no login.
         </Choice>
+        <Choice
+          name="mode"
+          icon="users"
+          title={MODE_LABELS.gray_box}
+          checked={mode === "gray_box"}
+          onChoose={() => setMode("gray_box")}
+        >
+          A target and a test user. ZAP signs in first.
+        </Choice>
       </div>
     </fieldset>
   );
-  if (mode === "black_box") {
+  if (mode !== "sast") {
     return (
       <>
         {modes}
-        <BlackBoxForm
+        <TargetForm
+          mode={mode}
           projectId={projectId}
           projectName={projectName}
           manager={manager}

@@ -279,7 +279,7 @@ func toTestUser(u testusers.TestUser) TestUser {
 }
 
 // ListTestUsers returns the test users of a target, without their settings:
-// Viewers and Analysts must not see them.
+// Viewers and Analysts must not see them, but for when they stop working.
 func (s *Server) ListTestUsers(ctx context.Context, req ListTestUsersRequestObject) (ListTestUsersResponseObject, error) {
 	p, err := principal(ctx)
 	if err != nil {
@@ -294,7 +294,14 @@ func (s *Server) ListTestUsers(ctx context.Context, req ListTestUsersRequestObje
 	}
 	out := make([]TestUserSummary, 0, len(us))
 	for _, u := range us {
-		s := TestUserSummary{Id: u.ID, Name: u.Name, Method: SignInMethod(u.Method), CredentialsReadable: u.Readable, InUse: u.InUse}
+		s := TestUserSummary{Id: u.ID, Name: u.Name, Method: SignInMethod(u.Method), Version: u.Version, CredentialsReadable: u.Readable}
+		if by := u.UsedBy; by != nil {
+			s.InUseBy = &TestUserScan{Id: by.ID, Number: int(by.Number), Status: ScanStatus(by.Status)}
+		}
+		s.TokenExpiresAt = u.Settings.TokenExpiry()
+		if c := u.Settings.Certificate; c != nil {
+			s.CertificateExpiresAt = &c.NotAfter
+		}
 		if l := u.LastTest; l != nil {
 			s.LastLoginTest = &struct {
 				At     time.Time       `json:"at"`

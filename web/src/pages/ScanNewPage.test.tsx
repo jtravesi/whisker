@@ -6,11 +6,13 @@ import { setSession } from "../api/client.ts";
 import type { Project } from "../features/projects/format.ts";
 import type { CodeUpload } from "../features/scans/format.ts";
 import type { Target } from "../features/targets/format.ts";
+import type { TestUserSummary } from "../features/testusers/format.ts";
 import { adminUser, fakeApi } from "../test/fakeApi.ts";
 import { project, PROJECT_ID, regularUser, stubDialogs } from "../test/projects.ts";
 import { renderApp } from "../test/render.tsx";
 import {
   FakeXHR,
+  grayScan,
   projectCode,
   scan,
   SCAN_ID,
@@ -20,6 +22,7 @@ import {
   UPLOAD_ID,
 } from "../test/scans.ts";
 import { authorisation, host, privateHost, target, TARGET_ID } from "../test/targets.ts";
+import { loginTest, TEST_USER_ID, testUserSummary } from "../test/testusers.ts";
 
 stubDialogs();
 
@@ -542,5 +545,306 @@ describe("New black box scan", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(text);
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     expect(launchButton().disabled).toBe(false);
+  });
+});
+
+describe("New gray box scan", () => {
+  const authorised = { authorisation_state: "authorised", authorisation: authorisation() } as const;
+  const analyst = project({ my_role: "analyst" });
+  const users = `${base}/targets/${TARGET_ID}/test-users`;
+  const USER = `${users}/${TEST_USER_ID}`;
+  function open(p: Project, list: TestUserSummary[], t = target(authorised), extra = {}) {
+    const view = setup(p, {
+      search: `?target=${TARGET_ID}`,
+      extra: {
+        [`GET ${base}/targets`]: () => ({ status: 200, body: { targets: [t] } }),
+        [`GET ${users}`]: () => ({ status: 200, body: { test_users: list } }),
+        [`GET ${USER}/login-test`]: () => ({ status: 200, body: loginTest() }),
+        [`POST ${base}/scans`]: () => ({ status: 201, body: grayScan({ status: "queued" }) }),
+        ...extra,
+      },
+    });
+    return {
+      ...view,
+      launches: () =>
+        view.api.calls.filter((c) => c.method === "POST" && c.path === `${base}/scans`),
+    };
+  }
+  const gray = async (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(await screen.findByRole("radio", { name: "Gray box" }));
+  const section = async () => within(await screen.findByRole("region", { name: "Test user" }));
+  const box = () => screen.getByRole("checkbox") as HTMLInputElement;
+  const other = testUserSummary({ id: "e2", name: "Admin", method: "login_request" });
+  const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+  it("launches as the test user that was chosen", async () => {
+    const { user, launches } = open(analyst, [testUserSummary(), other]);
+    await gray(user);
+    const s = await section();
+    expect(s.getByText("Login test passed")).toBeTruthy();
+    expect(screen.getByText("Gray box · Passive · staging.example.com as Customer")).toBeTruthy();
+    await user.selectOptions(s.getByRole("combobox", { name: "Sign in as" }), "e2");
+    expect(
+      screen.getByText("Signs in as Admin, then crawl and passive scan · set by the intensity."),
+    ).toBeTruthy();
+    await user.click(launchButton());
+    await waitFor(() => expect(launches()).toHaveLength(1));
+    expect(launches()[0]?.body).toEqual({
+      mode: "gray_box",
+      test_user_id: "e2",
+      test_user_version: 3,
+      target_id: TARGET_ID,
+      target_version: 1,
+      intensity: "passive",
+      tools: ["zap"],
+    });
+  });
+
+  it("asks to confirm Full for that user, not for another one nor for black box", async () => {
+    const { user } = open(project(), [testUserSummary(), other]);
+    await gray(user);
+    const s = await section();
+    await user.click(screen.getByRole("radio", { name: "Full" }));
+    const alert = screen.getByRole("alert").textContent;
+    expect(alert).toContain("Full acts as Customer.");
+    expect(alert).toContain("Now excluded: /logout.");
+    expect(screen.getByRole("link", { name: "Edit excluded paths" }).getAttribute("href")).toBe(
+      `/projects/acme-webshop/targets/${TARGET_ID}/edit`,
+    );
+    expect(launchButton().disabled).toBe(true);
+    await user.click(box());
+    expect(launchButton().disabled).toBe(false);
+    await user.selectOptions(s.getByRole("combobox", { name: "Sign in as" }), "e2");
+    expect(box().checked).toBe(false);
+    await user.click(box());
+    await user.click(screen.getByRole("radio", { name: "Black box" }));
+    expect(box().checked).toBe(false);
+    expect(screen.getByRole("alert").textContent).toContain("Full sends real attacks.");
+    expect(launchButton().disabled).toBe(true);
+  });
+
+  it.each([
+    ["a Manager", project(), /Add one in Targets › staging-shop\./, true],
+    ["an Analyst", analyst, /A Manager of this project adds test users in Targets\./, false],
+  ])("without test users, says who adds them: %s", async (_, p, text, link) => {
+    const { user } = open(p, []);
+    await gray(user);
+    const s = await section();
+    expect(s.getByText("No test users on this target").parentElement?.textContent).toMatch(text);
+    expect(s.queryByRole("link") !== null).toBe(link);
+    expect(launchButton().disabled).toBe(true);
+  });
+
+  const tested = (status: "failed" | "not_confirmed") => ({
+    last_login_test: { status, by: "jdoe", at: "2026-12-04T10:14:18Z" },
+  });
+  it.each<[string, Partial<TestUserSummary>, string, string]>([
+    [
+      "not tested",
+      { last_login_test: undefined } as object,
+      "Not tested since the last change. Run the login test; gray box scans need a passed test.",
+      "Not tested since the last change. Run the login test; gray box scans need a passed test.",
+    ],
+    [
+      "not confirmed",
+      tested("not_confirmed"),
+      "Not confirmed. Nothing tells whether the account is signed in. Set how to know it is signed in.",
+      "Not confirmed. Nothing tells whether the account is signed in. A Manager of this project must set how to know it is signed in.",
+    ],
+    [
+      "failed",
+      tested("failed"),
+      "Last login test failed: credentials refused. Edit test user, then test again.",
+      "Last login test failed: credentials refused. A Manager of this project must fix the test user.",
+    ],
+    [
+      "unreadable credentials",
+      { credentials_readable: false },
+      "The credentials of Customer cannot be read. The key of whisker changed since they were typed. Type them again.",
+      "The credentials of Customer cannot be read. The key of whisker changed since they were typed. A Manager of this project must type them again.",
+    ],
+    [
+      "an expired certificate",
+      { certificate_expires_at: soon(-60) },
+      "The client certificate of Customer has expired. Replace the certificate.",
+      "The client certificate of Customer has expired. A Manager of this project must replace it.",
+    ],
+  ])("does not launch with a test user that is: %s", async (_, state, manager, analystText) => {
+    for (const [p, text] of [
+      [project(), manager],
+      [analyst, analystText],
+    ] as const) {
+      const { user, unmount } = open(p, [testUserSummary(state)], undefined, {
+        [`GET ${USER}/login-test`]: () => ({
+          status: 200,
+          body: loginTest({ status: "failed", reason: "credentials_refused" }),
+        }),
+      });
+      await gray(user);
+      const s = await section();
+      await waitFor(() => {
+        const notices = [...s.queryAllByRole("status"), ...s.queryAllByRole("alert")];
+        expect(notices.map((n) => n.textContent)).toContain(text);
+      });
+      expect(launchButton().disabled).toBe(true);
+      unmount();
+    }
+  });
+
+  it("warns about a token that ends before the scan may, without stopping it", async () => {
+    const token = { method: "token", token_expires_at: soon(50.5) } as const;
+    const { user, router } = open(project(), [testUserSummary(token)]);
+    await gray(user);
+    const s = await section();
+    expect(
+      (await s.findByText(/^The token expires .* in 50 min\.$/)).parentElement?.textContent,
+    ).toMatch(
+      /Scans stop after 2 h, and whisker cannot renew a pasted token. The scan may lose the session/,
+    );
+    expect(launchButton().disabled).toBe(false);
+    await user.click(s.getByRole("button", { name: "Paste a new token" }));
+    expect(router.state.location.pathname).toContain(`/test-users/${TEST_USER_ID}/edit`);
+    expect(router.state.location.state).toEqual({ fix: "credentials" });
+  });
+
+  it("does not warn about one that lasts longer", async () => {
+    const { user } = open(project(), [
+      testUserSummary({ method: "token", token_expires_at: soon(180) }),
+    ]);
+    await gray(user);
+    await section();
+    expect(screen.queryByText(/The scan may lose the session/)).toBeNull();
+  });
+
+  it("says that a method without a browser may not reach the pages behind the login", async () => {
+    const { user, router } = open(project(), [testUserSummary({ method: "login_request" })]);
+    await gray(user);
+    const s = await section();
+    expect(
+      (await s.findByText("The scan may miss the pages behind the login.")).parentElement
+        ?.textContent,
+    ).toMatch(/Login request signs in without a browser/);
+    expect(launchButton().disabled).toBe(false);
+    await user.click(s.getByRole("button", { name: "change the method to Login page" }));
+    expect(router.state.location.pathname).toContain(`/test-users/${TEST_USER_ID}/edit`);
+  });
+
+  it("tells who can change the method, and nothing when it signs in with a browser", async () => {
+    const { user, unmount } = open(analyst, [testUserSummary({ method: "oauth2" })]);
+    await gray(user);
+    const s = await section();
+    expect(
+      await s.findByText(/a Manager of this project can change the method to Login page/),
+    ).toBeTruthy();
+    unmount();
+    const other = open(project(), [testUserSummary({ method: "login_page" })]);
+    await gray(other.user);
+    await section();
+    expect(screen.queryByText("The scan may miss the pages behind the login.")).toBeNull();
+  });
+
+  it("tests the login here", async () => {
+    let now = testUserSummary();
+    delete now.last_login_test;
+    const { user } = open(analyst, [], undefined, {
+      [`GET ${users}`]: () => ({ status: 200, body: { test_users: [now] } }),
+      [`POST ${USER}/login-test`]: () => {
+        now = testUserSummary();
+        return { status: 201, body: loginTest() };
+      },
+    });
+    await gray(user);
+    const s = await section();
+    await user.click(s.getByRole("button", { name: "Test login" }));
+    const panel = await screen.findByRole("dialog", { name: "Login test · Customer" });
+    await user.click(await within(panel).findByRole("button", { name: "Close" }));
+    expect(s.getByText("Login test passed")).toBeTruthy();
+    expect(launchButton().disabled).toBe(false);
+  });
+
+  it("does not test the login while a scan uses the test user, but can launch", async () => {
+    const in_use_by = { id: "s26", number: 26, status: "running" } as const;
+    const { user } = open(project(), [testUserSummary({ in_use_by })]);
+    await gray(user);
+    const s = await section();
+    expect((s.getByRole("button", { name: "Test login" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(s.getByRole("link", { name: "scan #26" }).getAttribute("href")).toBe(
+      "/projects/acme-webshop/scans/s26",
+    );
+    expect(launchButton().disabled).toBe(false);
+  });
+
+  it("does not offer to change it while a scan uses it", async () => {
+    const { user } = open(project(), [
+      testUserSummary({
+        method: "token",
+        token_expires_at: soon(50),
+        in_use_by: { id: "s26", number: 26, status: "running" },
+      }),
+    ]);
+    await gray(user);
+    const s = await section();
+    expect(s.getByText(/The scan may lose the session/)).toBeTruthy();
+    expect(s.queryByRole("button", { name: "Paste a new token" })).toBeNull();
+  });
+
+  it("asks to confirm Full again when the test user becomes another account", async () => {
+    let now = testUserSummary();
+    const { user } = open(analyst, [], undefined, {
+      [`GET ${users}`]: () => ({ status: 200, body: { test_users: [now] } }),
+      [`POST ${base}/scans`]: () => {
+        now = testUserSummary({ version: 4 });
+        return { status: 409, body: { error: "test_user_changed" } };
+      },
+    });
+    await gray(user);
+    await section();
+    await user.click(screen.getByRole("radio", { name: "Full" }));
+    await user.click(box());
+    await user.click(launchButton());
+    expect(await screen.findByText(/^The test user changed while this page was open/)).toBeTruthy();
+    await waitFor(() => expect(box().checked).toBe(false));
+    expect(launchButton().disabled).toBe(true);
+  });
+
+  it("says that a login test did not start only for its test user", async () => {
+    const { user } = open(analyst, [testUserSummary(), other], undefined, {
+      [`POST ${USER}/login-test`]: () => ({ status: 409, body: { error: "test_user_outdated" } }),
+    });
+    await gray(user);
+    const s = await section();
+    await user.click(s.getByRole("button", { name: "Test login" }));
+    const text = /^The target has changed since the credentials were typed/;
+    expect(await s.findByText(text)).toBeTruthy();
+    await user.selectOptions(s.getByRole("combobox", { name: "Sign in as" }), "e2");
+    expect(s.queryByText(text)).toBeNull();
+  });
+
+  it("needs the sign-in hosts approved, which black box does not", async () => {
+    const t = target({ ...authorised, sign_in_hosts: [privateHost("pending")] });
+    const { user } = open(project(), [testUserSummary()], t);
+    await screen.findByText("Black box · Passive · staging.example.com");
+    expect(launchButton().disabled).toBe(false);
+    expect(screen.queryByText(/Waiting for an admin/)).toBeNull();
+    await gray(user);
+    await section();
+    expect(screen.getByText(/Waiting for an admin/)).toBeTruthy();
+    expect(launchButton().disabled).toBe(true);
+  });
+
+  it("says why the API refused it, and not in the other mode", async () => {
+    const { user } = open(project(), [testUserSummary()], undefined, {
+      [`POST ${base}/scans`]: () => ({ status: 409, body: { error: "login_test_not_passed" } }),
+    });
+    await gray(user);
+    await section();
+    await user.click(launchButton());
+    expect(
+      await screen.findByText(/The last login test of this test user is not passed/),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "Black box" }));
+    expect(screen.queryByText(/The last login test of this test user/)).toBeNull();
   });
 });

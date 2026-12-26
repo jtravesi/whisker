@@ -47,7 +47,7 @@ Work is organised by versions, from 0.1 to the 1.0 release. Each version lists t
 - [x] Two test users for each target, with encrypted credentials, and sign-in hosts (F-008)
 - [x] Sign-in methods: login page, login request, OAuth 2.0, HTTP authentication, token or cookie, client certificate, and recorded script, with TOTP (F-008)
 - [x] Login test (F-008)
-- [ ] Gray box scans that keep their session (F-008)
+- [x] Gray box scans that keep their session (F-008)
 
 ### 0.5 · White box and first stack (JavaScript/TypeScript)
 - [x] Claude Design: correlated finding view, code ↔ HTTP side by side (iteration 1d)

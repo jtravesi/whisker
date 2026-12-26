@@ -217,9 +217,11 @@ type Launch struct {
 	UploadID   *uuid.UUID
 	TargetID   *uuid.UUID
 	TestUserID *uuid.UUID
-	// TargetVersion is the one the person saw; nil accepts any.
-	TargetVersion *int32
-	Intensity     string
+	// TargetVersion and TestUserVersion are those the person saw; nil accepts
+	// any.
+	TargetVersion   *int32
+	TestUserVersion *int32
+	Intensity       string
 	// AcceptChanges: the person accepts that data in the target may change.
 	AcceptChanges bool
 	Tools         []string
@@ -230,6 +232,8 @@ type Config struct {
 	// Available lists the tools the worker runs on code, and OnTargets those
 	// it runs on targets. A scan asking for any other is refused.
 	Available, OnTargets []string
+	// TargetTimeLimit is how long a scan of a target may take.
+	TargetTimeLimit time.Duration
 	// NeedDatabase lists the tools that need the vulnerability database:
 	// refused until there is one (F-005).
 	NeedDatabase []string
@@ -248,6 +252,8 @@ type ToolInfo struct {
 	// DatabaseUpdatedAt is the database's publication date, for tools
 	// that use it.
 	DatabaseUpdatedAt *time.Time
+	// TimeLimit of the scans of targets.
+	TimeLimit time.Duration
 }
 
 // Service implements the api side of scans.
@@ -272,11 +278,11 @@ func (s *Service) validate(l Launch) error {
 	available := s.cfg.Available
 	switch l.Mode {
 	case ModeSAST:
-		if l.UploadID == nil || l.TargetID != nil || l.TestUserID != nil || l.TargetVersion != nil || l.Intensity != "" || l.AcceptChanges {
+		if l.UploadID == nil || l.TargetID != nil || l.TestUserID != nil || l.TargetVersion != nil || l.TestUserVersion != nil || l.Intensity != "" || l.AcceptChanges {
 			return ErrInvalid
 		}
 	case ModeBlackBox, ModeGrayBox:
-		if (l.TestUserID != nil) != (l.Mode == ModeGrayBox) || l.Mode == ModeGrayBox && s.cfg.Box == nil {
+		if (l.TestUserID != nil) != (l.Mode == ModeGrayBox) || l.Mode == ModeGrayBox && s.cfg.Box == nil || l.TestUserVersion != nil && l.TestUserID == nil {
 			return ErrInvalid
 		}
 		if l.TargetID == nil || l.UploadID != nil || (l.Intensity != IntensityPassive && l.Intensity != IntensityFull) {
@@ -330,7 +336,7 @@ func (s *Service) tools(ctx context.Context, q *sqlc.Queries) ([]ToolInfo, error
 	}
 	for _, mode := range []string{ModeBlackBox, ModeGrayBox} {
 		for _, name := range s.cfg.OnTargets {
-			out = append(out, ToolInfo{Name: name, Mode: mode})
+			out = append(out, ToolInfo{Name: name, Mode: mode, TimeLimit: s.cfg.TargetTimeLimit})
 		}
 	}
 	return out, nil
@@ -448,6 +454,9 @@ func (s *Service) useTarget(ctx context.Context, q *sqlc.Queries, scan *sqlc.Cre
 		u, err := s.useTestUser(ctx, q, t, *l.TestUserID, scan.Now)
 		if err != nil {
 			return nil, err
+		}
+		if l.TestUserVersion != nil && *l.TestUserVersion != u.Version {
+			return nil, testusers.ErrChanged
 		}
 		if l.Intensity == IntensityPassive {
 			if target.SignInRequests, err = testusers.SignInRequests(ctx, q, u.ID); err != nil {

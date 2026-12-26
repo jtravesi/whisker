@@ -1580,9 +1580,30 @@ export interface components {
          * @enum {string}
          */
         SignInMethod: "login_page" | "login_request" | "oauth2" | "http_auth" | "token" | "client_certificate" | "recorded_script";
+        /** @description The first scan that uses a test user: one that is queued or running, or that was cancelled and has not stopped yet. Until it ends, the test user cannot be edited, deleted or tested. */
+        TestUserScan: {
+            /** Format: uuid */
+            id: string;
+            number: number;
+            status: components["schemas"]["ScanStatus"];
+        };
         TestUserSummary: {
-            /** @description A scan that uses it is queued or running: until it ends, it cannot be edited, deleted or tested */
-            in_use: boolean;
+            /**
+             * Format: int32
+             * @description Grows with every edit
+             */
+            version: number;
+            in_use_by?: components["schemas"]["TestUserScan"];
+            /**
+             * Format: date-time
+             * @description When the first of its pasted tokens ends, if they say so. whisker cannot renew them.
+             */
+            token_expires_at?: string;
+            /**
+             * Format: date-time
+             * @description When its client certificate expires, if it has one
+             */
+            certificate_expires_at?: string;
             /** Format: uuid */
             id: string;
             name: string;
@@ -2039,6 +2060,8 @@ export interface components {
              * @description When the vulnerability database the tool uses was published (`trivy-sca`)
              */
             database_updated_at?: string;
+            /** @description How long a scan of a target may take, for the tools that scan them */
+            time_limit_seconds?: number;
         };
         ScanToolList: {
             tools: components["schemas"]["ScanToolInfo"][];
@@ -2092,6 +2115,11 @@ export interface components {
              * @description Who the scan signs in as, for `gray_box`, which needs it, and only for it
              */
             test_user_id?: string;
+            /**
+             * Format: int32
+             * @description The version of the test user the person saw, only with `test_user_id`. Refused with `test_user_changed` if it is another. Without it, the scan uses the current one.
+             */
+            test_user_version?: number;
             /** @description Only with `target_id`. Without it, `passive`. */
             intensity?: components["schemas"]["ScanIntensity"];
             /** @description The person confirms that data in the target can change, and in a `gray_box` scan also the test user's own account. A `full` scan without it is refused with `confirmation_required`. */
@@ -2858,7 +2886,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `target_not_authorised`, `target_not_checked`, `target_changed`, `address_not_approved`, `login_test_not_passed`, `test_user_outdated`, `credentials_unreadable`, `certificate_expired`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is no longer waiting, or no longer approved). */
+        /** @description The change conflicts with the current state. Codes: `username_taken`, `mfa_already_enabled`, `self_lockout`, `last_mfa_admin`, `name_taken`, `archived`, `not_archived`, `last_manager`, `already_member`, `upload_unavailable` (the upload was rejected or its code deleted), `upload_used` (another scan uses the upload), `tool_unavailable`, `target_not_authorised`, `target_not_checked`, `target_changed`, `address_not_approved`, `login_test_not_passed`, `test_user_changed`, `test_user_outdated`, `credentials_unreadable`, `certificate_expired`, `scan_finished`, `status_changed`, `texts_changed`, `vector_changed`, `cvss_version_changed`, `address_changed` (the private address is no longer waiting, or no longer approved). */
         Conflict: {
             headers: {
                 [name: string]: unknown;

@@ -34,6 +34,9 @@ type Config struct {
 	// see RequireSecretsKey.
 	SecretsKey SecretKey
 	Uploads    Uploads
+	// ZapTimeout is how long a scan of a target may take (F-007). The worker
+	// applies it, and the api says it to whoever launches one.
+	ZapTimeout time.Duration
 }
 
 // Uploads holds where uploaded archives are stored and the limits they must
@@ -245,6 +248,8 @@ func Load(getenv func(string) string) (Config, error) {
 	if idleOK && absOK && cfg.Session.AbsoluteTimeout < cfg.Session.IdleTimeout {
 		errs = append(errs, errors.New("SESSION_ABSOLUTE_TIMEOUT must not be shorter than SESSION_IDLE_TIMEOUT"))
 	}
+
+	cfg.ZapTimeout = zapTimeout(get, &errs)
 
 	for _, field := range strings.FieldsFunc(get("TRUSTED_PROXIES", ""), func(r rune) bool { return r == ',' || r == ' ' }) {
 		prefix, err := netip.ParsePrefix(field)

@@ -47,10 +47,14 @@ func page(w http.ResponseWriter, format string, args ...any) {
 func handler(outside string, a *accounts) http.Handler {
 	mux := http.NewServeMux()
 	a.routes(mux)
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "basket", Value: "c2VjcmV0LWJhc2tldA"}) // no HttpOnly, no SameSite
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprint(w, index)
+		body := index
+		if _, ok := a.user(r); ok {
+			body = strings.Replace(body, "<h1>Shop</h1>", `<h1>Shop</h1> <a href="/members/">Members</a>`, 1)
+		}
+		_, _ = fmt.Fprint(w, body)
 	})
 	mux.HandleFunc("GET /app.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")

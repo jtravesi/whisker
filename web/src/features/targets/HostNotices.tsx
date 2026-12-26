@@ -14,19 +14,20 @@ export function HostNotices({
   projectId,
   target,
   editable,
-  launching = false,
+  launching,
 }: {
   projectId: string;
   target: Target;
   editable: boolean;
-  /** On New scan, where they are why it cannot launch. */
-  launching?: boolean;
+  /** The scan that they stop, on New scan. */
+  launching?: "black_box" | "gray_box";
 }) {
   const refresh = useRefreshTargets();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Black box scans do not use the sign-in hosts, so they do not stop one.
-  const hosts = launching ? target.hosts : [...target.hosts, ...target.sign_in_hosts];
+  const hosts =
+    launching === "black_box" ? target.hosts : [...target.hosts, ...target.sign_in_hosts];
   const unchecked = target.hosts.some((h) => h.status === "unchecked");
   const unresolved = hosts.filter((h) => h.status === "unresolved");
   const pending = hosts.filter((h) => h.approval === "pending");

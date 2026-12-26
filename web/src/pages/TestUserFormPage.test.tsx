@@ -104,6 +104,24 @@ describe("Test users of a target", () => {
     expect(api.calls.some((c) => c.path === one)).toBe(false);
   });
 
+  it.each([
+    ["running", "running"],
+    ["cancelled", "stopping"],
+  ] as const)("cannot change one that a scan uses, and says which: %s", async (status, text) => {
+    const busy = { ...testUser(), in_use_by: { id: "s26", number: 26, status } };
+    setup("", { users: [busy] });
+    const list = within(await panel());
+    expect(await list.findByText("In use · scan #26")).toBeTruthy();
+    expect(list.getByText(/^Customer:/).parentElement?.textContent).toBe(
+      `Customer: In use by scan #26 (${text}). Test login, Edit and Delete return when it ends.`,
+    );
+    for (const name of ["Test login as Customer", "Edit Customer", "Delete Customer"])
+      expect(list.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+    expect(list.getByRole("link", { name: "scan #26" }).getAttribute("href")).toBe(
+      "/projects/acme-webshop/scans/s26",
+    );
+  });
+
   it("says who adds them when there are none", async () => {
     setup("", { users: [], p: project({ my_role: "viewer" }) });
     expect(await screen.findByText("A Manager of this project adds them.")).toBeTruthy();
@@ -201,6 +219,23 @@ describe("New test user", () => {
       },
       credentials: { step_values: ["acme"] },
     });
+  });
+
+  it("suggests Login page for the methods that sign in without a browser", async () => {
+    const { user } = setup(NEW);
+    const text = /For a single-page app, use Login page/;
+    for (const [name, shown] of [
+      ["Login page", false],
+      ["Login request", true],
+      ["OAuth 2.0", true],
+      ["HTTP authentication", false],
+      ["Token or cookie", true],
+      ["Recorded script", false],
+      ["Client certificate", false],
+    ] as const) {
+      await user.click(await screen.findByRole("radio", { name }));
+      expect(screen.queryByText(text) !== null, name).toBe(shown);
+    }
   });
 
   it("sends a login request with its marks", async () => {

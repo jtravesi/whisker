@@ -65,12 +65,20 @@ type TestUser struct {
 
 	// LastTest is nil when it is not tested.
 	LastTest *LastTest
-	// InUse: a scan that signs in as it is queued or running.
-	InUse bool
+	// UsedBy is the first scan that signs in as it and has not ended, or nil.
+	UsedBy *UsedBy
 	// LastCode is the number of the last one-time code that was used.
 	LastCode int64
 
 	kinds map[signin.Kind]bool
+}
+
+// UsedBy is a scan that uses a test user. It can be cancelled already, while
+// its worker stops it.
+type UsedBy struct {
+	ID     uuid.UUID
+	Number int32
+	Status string
 }
 
 // LastTest is how the last login test goes, or ended.
@@ -215,10 +223,13 @@ func (s *Service) load(ctx context.Context, q *sqlc.Queries, targetID uuid.UUID,
 		t := r.TargetTestUser
 		out[i] = TestUser{
 			ID: t.ID, Name: t.Name, Method: signin.Method(t.Method), Readable: true, Version: t.Version,
-			CreatedBy: r.CreatedByUsername, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, InUse: r.InUse, LastCode: t.LastCode, kinds: map[signin.Kind]bool{},
+			CreatedBy: r.CreatedByUsername, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, LastCode: t.LastCode, kinds: map[signin.Kind]bool{},
 		}
 		if err := json.Unmarshal(t.Settings, &out[i].Settings); err != nil {
 			return nil, fmt.Errorf("settings of a test user: %w", err)
+		}
+		if r.ScanID != nil && r.ScanNumber != nil && r.ScanStatus != nil {
+			out[i].UsedBy = &UsedBy{ID: *r.ScanID, Number: *r.ScanNumber, Status: *r.ScanStatus}
 		}
 		if r.LoginTestStatus != nil && r.LoginTestBy != nil && r.LoginTestAskedAt != nil {
 			out[i].LastTest = &LastTest{Status: *r.LoginTestStatus, By: *r.LoginTestBy, At: *r.LoginTestAskedAt}
@@ -384,7 +395,7 @@ func (s *Service) Update(ctx context.Context, p auth.Principal, projectID, targe
 		if cur.Version != version {
 			return ErrChanged
 		}
-		if cur.InUse {
+		if cur.UsedBy != nil {
 			return ErrInUse
 		}
 		r, err := in.Normalise(st, cert, &signin.Saved{Method: cur.Method, Settings: cur.Settings, Kinds: cur.kinds})
@@ -481,7 +492,7 @@ func (s *Service) Delete(ctx context.Context, p auth.Principal, projectID, targe
 		if err != nil {
 			return err
 		}
-		if u.InUse {
+		if u.UsedBy != nil {
 			return ErrInUse
 		}
 		if _, err := targets.DropLoginTests(ctx, q, p, a, targets.LoginTests{Target: targetID, TestUser: &id}, s.now(), meta); err != nil {

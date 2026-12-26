@@ -111,6 +111,16 @@ export async function newPage(browser: Browser): Promise<Page> {
 
 /** The scan that users-black-box.spec.ts starts and users-shop.spec.ts checks. */
 export const blackBox = { project: "", scan: "" };
+/** The same as a test user: users-login-test.spec.ts starts it. */
+export const grayBox = { scan: "" };
+
+/** A screenshot of the window in each theme. */
+export async function shots(page: Page, name: string) {
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await shot(page, `${name}-${theme}`);
+  }
+}
 
 /** Calls the API as the person of a page, and checks the status of the answer. */
 export async function sender(page: Page) {

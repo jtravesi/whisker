@@ -729,8 +729,8 @@ func (k *Keeper) serve(w http.ResponseWriter, r *http.Request, u *url.URL) {
 		refuse(w, http.StatusForbidden, why)
 		return
 	}
-	// deaths is how many times the session ended with this request. After two
-	// it may be why, so it is sent with no other at the same time.
+	// deaths is how many times the session ended while this request was sent.
+	// After two it may be why, so it is sent with no other at the same time.
 	deaths := 0
 	for try := 1; ; try++ {
 		t, err := k.current(r.Context())
@@ -781,7 +781,9 @@ func (k *Keeper) serve(w http.ResponseWriter, r *http.Request, u *url.URL) {
 				case solo && v == dead:
 					k.blame(r.Method, u, body)
 				case again && try < maxAgain && len(body) <= maxBody:
-					if v == dead {
+					// Also when another request noticed it first: this one may
+					// be why all the same.
+					if v != alive {
 						deaths++
 					}
 					free()

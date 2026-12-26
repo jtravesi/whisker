@@ -148,7 +148,7 @@ func (s *Service) Start(ctx context.Context, p auth.Principal, projectID, target
 				return ErrActive
 			}
 		}
-		if u.InUse {
+		if u.UsedBy != nil {
 			// It could end the session of the scan, or use the same code.
 			return testusers.ErrInUse
 		}

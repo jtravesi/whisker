@@ -118,8 +118,8 @@ describe.each([
     ]);
     expect(links(await region("Open by tool"))[0]).toEqual(["Opengrep 9", `${list}?tool=opengrep`]);
     expect(links(await region("Open by scan mode"))).toEqual([
-      ["SAST only 12", `${list}?category=sast&category=sca&category=secrets`],
-      ["Black box 3", `${list}?category=dast`],
+      ["SAST only 12", `${list}?mode=sast`],
+      ["Black box 3", `${list}?mode=black_box`],
     ]);
     const cards = within(screen.getByLabelText("Open vulnerabilities by severity"));
     expect(cards.getByRole("link", { name: "Critical: 1,200" }).getAttribute("href")).toBe(
@@ -132,6 +132,19 @@ describe.each([
       "1",
       "0",
     ]);
+  });
+
+  it("says that one found in two modes counts in both", async () => {
+    const modes: Dashboard["modes"] = [
+      { mode: "black_box", count: 800 },
+      { mode: "gray_box", count: 900 },
+    ];
+    setup(path, { counts: () => ({ ...COUNTS, modes }) });
+    const panel = await region("Open by scan mode");
+    expect(links(panel)[1]).toEqual(["Gray box 900", `${list}?mode=gray_box`]);
+    expect(
+      panel.getByText(/The bars do not add up to the 1,206 open vulnerabilities/),
+    ).toBeTruthy();
   });
 
   it("asks for the 5 newest scans and links to all", async () => {

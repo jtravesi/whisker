@@ -122,7 +122,7 @@ func LoadJobs(getenv func(string) string) (Jobs, error) {
 			ScansVolume:    get("GATEWAY_SCANS_VOLUME", "whisker_gateway-scans"),
 		},
 	}
-	j.Zap.Timeout = duration(get, &errs, "ZAP_TIMEOUT", "4h", 5*time.Minute, 24*time.Hour)
+	j.Zap.Timeout = zapTimeout(get, &errs)
 	j.Zap.CrawlTimeout = duration(get, &errs, "ZAP_CRAWL_TIMEOUT", "30m", time.Minute, 12*time.Hour)
 	if j.Zap.Timeout > 0 && j.Zap.CrawlTimeout >= j.Zap.Timeout {
 		errs = append(errs, errors.New("ZAP_CRAWL_TIMEOUT must be shorter than ZAP_TIMEOUT"))
@@ -211,6 +211,10 @@ func duration(get func(key, def string) string, errs *[]error, key, def string, 
 		return 0
 	}
 	return d
+}
+
+func zapTimeout(get func(key, def string) string, errs *[]error) time.Duration {
+	return duration(get, errs, "ZAP_TIMEOUT", "4h", 5*time.Minute, 24*time.Hour)
 }
 
 // Proxy holds the dockerproxy service settings (SEC-12).

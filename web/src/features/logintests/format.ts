@@ -4,7 +4,7 @@
 
 import type { components } from "../../api/schema.gen.ts";
 import { errorCode } from "../projects/format.ts";
-import { blockedReasonText } from "../scans/format.ts";
+import { blockedReasonText, formatSeconds } from "../scans/format.ts";
 import { hostsReady, hostText, type Target } from "../targets/format.ts";
 import type { Host } from "../targets/scope.ts";
 import type { Method } from "../testusers/format.ts";
@@ -41,10 +41,8 @@ export const STATE_LABELS: Record<Step["state"], string> = {
 export const secondsText = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 /** How long the whole test took: "18 s", "1 min 5 s". */
-export function tookText(from: string, to: string): string {
-  const s = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
-}
+export const tookText = (from: string, to: string) =>
+  formatSeconds(Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000)));
 
 /** "0:42", "3:00". */
 export function clockText(seconds: number): string {
@@ -91,8 +89,14 @@ const quoted = (text: string) => `“${text.replace(/[.\s]+$/, "")}”`;
 const said = (detail: string | undefined, otherwise: string) =>
   detail ? `The page answered ${quoted(detail)}.` : otherwise;
 
+/** What a login test, or a scan that could not sign in, says about why. */
+export type Outcome = Pick<
+  LoginTest,
+  "reason" | "detail" | "url" | "connection_problem" | "position" | "host" | "time_limit_seconds"
+> & { steps: Pick<Step, "step" | "state">[] };
+
 /** Why a request did not reach the target. */
-function connectionText(t: LoginTest): { text: string; todo: string } {
+function connectionText(t: Outcome): { text: string; todo: string } {
   const where = t.url ?? "The page";
   const check = "Check that the target is up and that the URL is right.";
   switch (t.connection_problem) {
@@ -145,7 +149,7 @@ const signedInCheck = (method: Method) =>
     : "Set a page and a text that only shows when signed in. In a single-page app, use an address of its API that says who is signed in, and the user name as the text.";
 
 /** What to say about a test that failed or was not confirmed, and how to fix it. */
-export function explain(t: LoginTest, method: Method): Explanation {
+export function explain(t: Outcome, method: Method): Explanation {
   // Without one of its hosts, what the page said may be wrong.
   if (t.connection_problem === "address_not_allowed" && t.reason !== "page_not_reached")
     return {
@@ -249,7 +253,7 @@ export function explain(t: LoginTest, method: Method): Explanation {
     case "timeout":
       return {
         title: "Timeout",
-        text: `The test stopped at the ${Math.round(t.time_limit_seconds / 60)} minute limit.`,
+        text: `Signing in did not end before the ${Math.round(t.time_limit_seconds / 60)} minute limit.`,
         todo: "Remove Wait steps that are too long, or check that the target is not slow.",
         managers: true,
       };
@@ -277,6 +281,22 @@ export function explain(t: LoginTest, method: Method): Explanation {
         todo: "Test again once an admin approves it in Users › Private addresses.",
         managers: false,
       };
+    case "certificate_expired":
+      return {
+        title: "Certificate expired",
+        text: "The client certificate has expired.",
+        todo: "Replace the certificate.",
+        fix: { label: "Replace certificate", to: "certificate" },
+        managers: true,
+      };
+    case "credentials_unreadable":
+      return {
+        title: "Credentials cannot be read",
+        text: "The key of whisker changed since they were typed.",
+        todo: "Type them again.",
+        fix: { label: "Replace credentials", to: "credentials" },
+        managers: true,
+      };
     default: // tool_error
       return {
         title: "whisker could not finish the test",
@@ -287,7 +307,7 @@ export function explain(t: LoginTest, method: Method): Explanation {
   }
 }
 
-function missingField(t: LoginTest, method: Method): Pick<Explanation, "text" | "todo" | "fix"> {
+function missingField(t: Outcome, method: Method): Pick<Explanation, "text" | "todo" | "fix"> {
   const answered = t.detail ? ` ${said(t.detail, "")}` : "";
   const n = (t.position ?? 0) + 1;
   if (method === "recorded_script")
@@ -373,6 +393,7 @@ const ERRORS: Record<string, string> = {
     "The target has changed since the credentials were typed. A Manager must type them again.",
   credentials_unreadable:
     "The credentials cannot be read, because the key of whisker changed. A Manager must type them again.",
+  test_user_in_use: "A scan is using this test user. Test its login when the scan ends.",
   certificate_expired: "The client certificate has expired. A Manager must replace it.",
   "not found": "This test user does not exist any more.",
 };

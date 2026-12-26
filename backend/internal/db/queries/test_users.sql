@@ -5,16 +5,19 @@
 -- it until its worker stops the job, or says nothing for a while.
 -- name: ListTestUsers :many
 SELECT sqlc.embed(t), u.username AS created_by_username,
-       EXISTS (
-           SELECT 1 FROM scans g WHERE g.test_user_id = t.id AND (g.status IN ('queued', 'running') OR EXISTS (
-               SELECT 1 FROM scan_jobs j WHERE j.scan_id = g.id AND j.status = 'cancelled' AND j.seen_at >= sqlc.arg(unseen_since)::timestamptz
-           ))
-       )::bool AS in_use,
+       g.id AS scan_id, g.number AS scan_number, g.status AS scan_status,
        l.status AS login_test_status, s.username AS login_test_by, l.created_at AS login_test_asked_at, l.finished_at AS login_test_ended_at
 FROM target_test_users t
 JOIN users u ON u.id = t.created_by
 LEFT JOIN login_tests l ON l.test_user_id = t.id
 LEFT JOIN users s ON s.id = l.started_by
+LEFT JOIN scans g ON g.id = (
+    SELECT x.id FROM scans x
+    WHERE x.test_user_id = t.id AND (x.status IN ('queued', 'running') OR EXISTS (
+        SELECT 1 FROM scan_jobs j WHERE j.scan_id = x.id AND j.status = 'cancelled' AND j.seen_at >= sqlc.arg(unseen_since)::timestamptz
+    ))
+    ORDER BY x.number LIMIT 1
+)
 WHERE t.target_id = @target_id
   AND (sqlc.narg(id)::uuid IS NULL OR t.id = sqlc.narg(id)::uuid)
 ORDER BY t.slot;

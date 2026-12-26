@@ -256,7 +256,8 @@ func (a *accounts) routes(mux *http.ServeMux) {
 <a href="/login">Change user</a> <a href="/logout">Sign out</a><form action="/members/note" method="post"><input name="text" value="nice"><input type="submit"></form>`)
 	}))
 	mux.HandleFunc("GET /members/orders/{id}", member(func(w http.ResponseWriter, r *http.Request) {
-		page(w, "<p>Order %s</p>", html.EscapeString(r.PathValue("id")))
+		// An internal address, which a passive scan finds.
+		page(w, "<p>Order %s</p><p>Served by 10.20.30.40</p>", html.EscapeString(r.PathValue("id")))
 	}))
 	mux.HandleFunc("GET /members/find", member(func(w http.ResponseWriter, r *http.Request) {
 		page(w, "<p>Found %s</p>", r.URL.Query().Get("q"))

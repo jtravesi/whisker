@@ -73,6 +73,7 @@ func scanError(err error) (scanErrorResponse, bool) {
 		{targets.ErrChanged, http.StatusConflict, "target_changed"},
 		{targets.ErrNotChecked, http.StatusConflict, "target_not_checked"},
 		{targets.ErrNotApproved, http.StatusConflict, "address_not_approved"},
+		{testusers.ErrChanged, http.StatusConflict, "test_user_changed"},
 		{scans.ErrLoginTest, http.StatusConflict, "login_test_not_passed"},
 		{testusers.ErrNotFound, http.StatusNotFound, "not found"},
 		{testusers.ErrOutdated, http.StatusConflict, "test_user_outdated"},
@@ -222,6 +223,9 @@ func (s *Server) ListScanTools(ctx context.Context, _ ListScanToolsRequestObject
 		if t.DatabaseMissing {
 			info.Reason = new(DatabaseMissing)
 		}
+		if t.TimeLimit > 0 {
+			info.TimeLimitSeconds = new(int(t.TimeLimit / time.Second))
+		}
 		out = append(out, info)
 	}
 	return ListScanTools200JSONResponse{Tools: out}, nil
@@ -237,7 +241,7 @@ func (s *Server) LaunchScan(ctx context.Context, req LaunchScanRequestObject) (L
 		return scanErrorResponse{status: http.StatusBadRequest, code: "invalid request"}, nil
 	}
 	l := scans.Launch{
-		Mode: string(req.Body.Mode), UploadID: req.Body.UploadId, TargetID: req.Body.TargetId, TestUserID: req.Body.TestUserId, TargetVersion: req.Body.TargetVersion, Tools: make([]string, 0, len(req.Body.Tools)),
+		Mode: string(req.Body.Mode), UploadID: req.Body.UploadId, TargetID: req.Body.TargetId, TestUserID: req.Body.TestUserId, TargetVersion: req.Body.TargetVersion, TestUserVersion: req.Body.TestUserVersion, Tools: make([]string, 0, len(req.Body.Tools)),
 		AcceptChanges: req.Body.AcceptDataChanges != nil && *req.Body.AcceptDataChanges,
 	}
 	switch {

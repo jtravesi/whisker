@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../components/icons.tsx";
 import { SidePanel } from "../../components/SidePanel.tsx";
 import { Button, Chip, cx, Notice, SrOnly } from "../../components/ui.tsx";
+import { useNow } from "../../components/useNow.ts";
 import { useMembers } from "../projects/api.ts";
 import { memberName } from "../projects/format.ts";
 import { formatDateTime, hhmm } from "../scans/format.ts";
@@ -88,7 +89,7 @@ export function LoginTestPanel({
   user,
   editable,
   testable,
-  notReady,
+  notReady: targetNotReady,
   onFix,
   onClose,
 }: {
@@ -106,6 +107,9 @@ export function LoginTestPanel({
   onClose: () => void;
 }) {
   const path = { projectId, targetId: target.id, testUserId: user.id };
+  const notReady = user.in_use_by
+    ? "A scan is using this test user. It can be tested and edited when the scan ends."
+    : targetNotReady;
   const query = useLoginTest(path);
   const refresh = useRefreshLoginTests();
   const host = useAddSignInHost(projectId, target);
@@ -165,7 +169,11 @@ export function LoginTestPanel({
       <>
         {again}
         {test?.status === "passed" && <Button onClick={onClose}>Close</Button>}
-        {editable && fix && <Button onClick={() => onFix(fix.to)}>{fix.label}</Button>}
+        {editable && fix && (
+          <Button disabled={user.in_use_by !== undefined} onClick={() => onFix(fix.to)}>
+            {fix.label}
+          </Button>
+        )}
         {editable && addHost && (
           <Button
             icon="key"
@@ -274,11 +282,7 @@ function Head({ test }: { test: LoginTest }) {
 
 /** The time since it started. No percentage: nobody knows how long a login takes. */
 function Elapsed({ from, limit }: { from: string; limit: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow();
   // The clock of this computer may not be that of whisker.
   const seconds = Math.min((now - Date.parse(from)) / 1000, limit);
   return (

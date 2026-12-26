@@ -47,11 +47,12 @@ export const MODE_SHORT: Record<ScanMode, string> = {
 };
 
 export const INTENSITY_LABELS: Record<ScanIntensity, string> = { passive: "Passive", full: "Full" };
-/** What ZAP does, on its card (design: ScanDetail03) and on New scan (ScanNew03). */
-export const ZAP_KIND: Record<ScanIntensity, string> = {
-  passive: "Crawl and passive scan",
-  full: "Crawl, passive and active scan",
-};
+/** What ZAP does, on its card (designs: ScanDetail03, ScanDetail04). */
+export function zapKind(intensity: ScanIntensity, signsIn: boolean): string {
+  const steps = intensity === "full" ? "rawl, passive and active scan" : "rawl and passive scan";
+  return signsIn ? `Sign in, c${steps}` : `C${steps}`;
+}
+/** The same on New scan (designs: ScanNew03, ScanNew04). */
 export const ZAP_STEPS: Record<ScanIntensity, string> = {
   passive: "Crawl and passive scan",
   full: "Crawl, passive scan and active scan",
@@ -65,8 +66,13 @@ export const PHASE_LABELS: Record<ScanPhase, string> = {
 };
 
 /** The phases of a scan, in their order. */
-export function phasesOf(intensity: ScanIntensity): ScanPhase[] {
-  return intensity === "full" ? ["crawling", "passive", "active"] : ["crawling", "passive"];
+export function phasesOf(intensity: ScanIntensity, signsIn: boolean): ScanPhase[] {
+  return [
+    ...(signsIn ? (["signing_in"] as const) : []),
+    "crawling",
+    "passive",
+    ...(intensity === "full" ? (["active"] as const) : []),
+  ];
 }
 
 /** " during the active scan", to end a sentence; nothing before the first phase. */
@@ -279,6 +285,14 @@ export function formatDuration(fromIso: string, toIso: string): string {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
+/** "40 s", "2 min 5 s". */
+export function formatSeconds(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds >= 3600)
+    return `${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min`;
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
 /** "18:02", local time. */
 export function hhmm(d: Date): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -311,6 +325,16 @@ const ERRORS: Record<string, string> = {
   target_not_checked:
     "The hosts of this target have not been checked. A Manager must edit it and save it again.",
   address_not_approved: "This target has a private address without the approval of an admin.",
+  login_test_not_passed:
+    "The last login test of this test user is not passed. Test the login and launch again.",
+  test_user_changed:
+    "The test user changed while this page was open. This is how it is now: check it and launch again.",
+  test_user_outdated:
+    "The target has changed since the credentials of this test user were typed. A Manager must type them again.",
+  credentials_unreadable:
+    "The credentials of this test user cannot be read, because the key of whisker changed. A Manager must type them again.",
+  certificate_expired:
+    "The client certificate of this test user has expired. A Manager must replace it.",
   scan_finished: "This scan has already finished.",
   forbidden: "Your role in this project does not allow this.",
   "not found": "This scan or project no longer exists.",

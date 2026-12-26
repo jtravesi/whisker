@@ -1,24 +1,17 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-import { blackBox, newPage, openAsAdmin, sender, shot, watchCsp } from "./helpers.ts";
+import { blackBox, grayBox, newPage, openAsAdmin, sender, shots, watchCsp } from "./helpers.ts";
 
 // Signs in for real to the test application (tests/targets/shop), next to the
-// scan that users-black-box.spec.ts started. Its password is no secret.
+// scan that users-black-box.spec.ts started. Its password is no secret. Then a
+// scan signs in as that user, and users-shop.spec.ts checks how it ended.
 watchCsp();
 
 const right = 'Cor&rect "h0rse" +1%';
 const mistaken = "Not-The-Right-One-7";
 
-/** A screenshot of the window in each theme. */
-async function shots(page: Page, name: string) {
-  for (const theme of ["light", "dark"]) {
-    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
-    await shot(page, `${name}-${theme}`);
-  }
-}
-
 test("a login test says why it fails, and passes with the right password", async ({ browser }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
   const page = await newPage(browser);
   await openAsAdmin(page);
   const send = await sender(page);
@@ -81,8 +74,36 @@ test("a login test says why it fails, and passes with the right password", async
   await expect(panel).toHaveCount(0);
   await expect(row).toContainText("Not tested");
 
+  // New scan needs a passed test, and can run it.
+  await page.goto(`/projects/shop/scans/new?target=${found[0]?.id ?? ""}`);
+  await page.getByRole("radio", { name: "Gray box" }).check();
+  const launch = page.getByRole("button", { name: "Launch scan" });
+  await expect(page.getByText("Not tested since the last change.")).toBeVisible();
+  await expect(launch).toBeDisabled();
+  await shots(page, "scan-new-gray-not-tested");
+  await page.getByRole("button", { name: "Test login" }).click();
+  await panel.getByRole("button", { name: "Close", exact: true }).last().click(ended);
+  await expect(panel).toHaveCount(0);
+  await page.getByRole("radio", { name: "Full" }).check();
+  await expect(launch).toBeDisabled();
+  await page.getByRole("checkbox", { name: /delete data of Customer in localhost/ }).check();
+  await expect(launch).toBeEnabled();
+  await shots(page, "scan-new-gray-full");
+  await page.getByRole("radio", { name: "Passive" }).check();
+  await launch.click();
+  await expect(page.getByRole("heading", { name: "Scan #2" })).toBeVisible();
+  grayBox.scan = page.url().split("/").pop() ?? "";
+  await expect(page.getByRole("region", { name: "ZAP" })).toContainText(
+    "Sign in, crawl and passive scan",
+  );
+  await page.goto(`/projects/shop/targets/${found[0]?.id ?? ""}`);
+  await expect(row).toContainText("In use · scan #2");
+  await expect(page.getByRole("button", { name: "Edit Customer" })).toBeDisabled();
+  await shots(page, "target-in-use");
   const { test_users: list } = await send<{ test_users: { id: string }[] }>("GET", users, 200);
-  await send("DELETE", `${users}/${list[0]?.id ?? ""}`, 204);
+  expect(await send("DELETE", `${users}/${list[0]?.id ?? ""}`, 409)).toEqual({
+    error: "test_user_in_use",
+  });
   expect(leaks).toEqual([]);
   await page.context().close();
 });

@@ -22,6 +22,8 @@ describe("findings filters", () => {
       status: ["open", "fixed"],
       category: ["sast", "secrets"],
       tool: ["opengrep", "trivy-sca"],
+      mode: ["black_box", "gray_box"],
+      foundAs: ["user:Ana & Co", "nobody"],
       cwe: [79, 1321],
       owasp: ["A01", "A10"],
       cvss: "9.0-10",
@@ -65,6 +67,13 @@ describe("findings filters", () => {
       parse("severity=low&severity=x&severity=high&severity=low&status=closed&status=fixed"),
     ).toEqual({ ...NO_FILTERS, severity: ["high", "low"], status: ["fixed"] });
     expect(parse("cwe=89&cwe=0&cwe=79&cwe=89").cwe).toEqual([79, 89]);
+  });
+
+  it("takes who found them in a project's list only", () => {
+    const search = `found_as=nobody&found_as=user:Admin&found_as=nobody&found_as=Admin&found_as=user:&found_as=user:${"a".repeat(65)}`;
+    expect(parse(search).foundAs).toEqual(["nobody", "user:Admin"]);
+    expect(parseFilters(new URLSearchParams(search), true).foundAs).toEqual([]);
+    expect(isFiltered(parse(search))).toBe(true);
   });
 
   it("takes no more CWEs than the API", () => {

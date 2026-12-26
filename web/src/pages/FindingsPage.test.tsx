@@ -11,6 +11,7 @@ import { check, filterButton } from "../test/filters.ts";
 import {
   dependencyVulnerability,
   secretVulnerability,
+  targetVulnerability,
   vulnerability,
   vulnerabilityList,
 } from "../test/findings.ts";
@@ -58,6 +59,39 @@ function setup(
   const app = renderApp(path);
   return { api, ...app, user: userEvent.setup() };
 }
+
+it("says who found each one of a target, and filters by it and by mode", async () => {
+  const customer = { signed_in: true, test_user: "Customer" };
+  const list = {
+    ...vulnerabilityList([
+      targetVulnerability({ found_as: [{ signed_in: false }, customer] }),
+      vulnerability({ id: "v2" }),
+    ]),
+    found_as: [{ signed_in: false }, customer],
+  };
+  const { api, user, router } = setup(project(), [scan()], undefined, {
+    path: "/projects/acme-webshop/findings",
+    extra: { [`GET ${base}/vulnerabilities`]: () => ({ status: 200, body: list }) },
+  });
+  const table = within(await screen.findByRole("table"));
+  expect(table.getByRole("columnheader", { name: "Found as" })).toBeTruthy();
+  const row = within(table.getAllByRole("row")[1] as HTMLElement);
+  expect(row.getByText("Without signing in")).toBeTruthy();
+  expect(row.getByText("Customer")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Found as/ }));
+  await user.click(screen.getByRole("checkbox", { name: "Customer" }));
+  await user.click(screen.getByRole("button", { name: /^Mode/ }));
+  await user.click(screen.getByRole("checkbox", { name: "Gray box" }));
+  expect(router.state.location.search).toBe("?mode=gray_box&found_as=user%3ACustomer");
+  await waitFor(() => expect(api.calls.at(-1)?.search).toContain("mode=gray_box"));
+  expect(api.calls.at(-1)?.search).toContain("found_as=user%3ACustomer");
+});
+
+it("does not say who found them in a project without targets", async () => {
+  setup(project(), [scan()]);
+  await screen.findByRole("button", { name: /^Mode/ });
+  expect(screen.queryByText("Found as")).toBeNull();
+});
 
 /** The scan and offset of each list request; null is the open vulnerabilities. */
 const listCalls = (api: ReturnType<typeof fakeApi>) =>

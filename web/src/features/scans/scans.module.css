@@ -568,6 +568,19 @@ table td.num {
   grid-template-columns: 1fr 1fr;
   gap: 14px;
 }
+.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+/* The test user, its last login test and Test login (design: ScanNew04). */
+.signInAs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: flex-end;
+}
+.signInTest {
+  margin-left: auto;
+}
 .choice {
   display: flex;
   flex-direction: column;
@@ -706,6 +719,52 @@ table td.num {
 }
 .phaseDone {
   color: var(--color-success-fg);
+}
+.phaseFailed {
+  color: var(--color-danger-fg);
+}
+.targetColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+/* Nine facts, with names of any length. */
+.factsSignedIn {
+  display: flex;
+  flex-wrap: wrap;
+}
+.anywhere {
+  overflow-wrap: anywhere;
+}
+.testUser {
+  display: block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+/* The session of a gray box scan */
+.session {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  font-size: 13px;
+}
+.sessionState {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--color-muted);
+}
+.sessionLine {
+  color: var(--color-text-2);
 }
 .jobRunningText strong {
   color: var(--color-text);

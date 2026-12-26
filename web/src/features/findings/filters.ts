@@ -2,7 +2,7 @@
 // reloaded and shared (docs/specs.md, F-011, filters and search).
 
 import type { components } from "../../api/schema.gen.ts";
-import { TOOLS } from "../scans/format.ts";
+import { MODE_LABELS, TOOLS } from "../scans/format.ts";
 import {
   CATEGORY_LABELS,
   CVSS_LABELS,
@@ -24,6 +24,9 @@ export interface Filters {
   status: readonly Status[] | null;
   category: readonly Schemas["FindingCategory"][];
   tool: readonly Schemas["ScanTool"][];
+  mode: readonly Schemas["ScanMode"][];
+  /** Who found it: values of foundAsValue. In a project's list only. */
+  foundAs: readonly string[];
   cwe: readonly number[];
   owasp: readonly Schemas["OWASPCode"][];
   cvss: Schemas["CVSSRange"] | null;
@@ -38,6 +41,7 @@ export const MAX_QUERY = 200;
 const MAX_PAGE = 2000;
 const MAX_CWE = 2 ** 31 - 1;
 export const MAX_CWES = 50;
+export const MAX_FOUND_AS = 50;
 
 /** What is still to be solved. */
 const ACTIVE: readonly Status[] = ["open", "confirmed"];
@@ -49,6 +53,8 @@ export const NO_FILTERS: Filters = {
   status: null,
   category: [],
   tool: [],
+  mode: [],
+  foundAs: [],
   cwe: [],
   owasp: [],
   cvss: null,
@@ -83,6 +89,12 @@ function parseCwes(values: string[]): number[] {
   return [...new Set(ids)].slice(0, MAX_CWES).sort((x, y) => x - y);
 }
 
+/** "nobody" or "user:" and a name of up to 64 characters. */
+function parseFoundAs(values: string[]): string[] {
+  const valid = values.filter((v) => v === "nobody" || /^user:[^\0]{1,64}$/u.test(v));
+  return [...new Set(valid)].slice(0, MAX_FOUND_AS);
+}
+
 function positive(value: string | null, max: number): number | null {
   return value !== null && /^[1-9]\d*$/.test(value) && Number(value) <= max ? Number(value) : null;
 }
@@ -109,6 +121,8 @@ export function parseFilters(params: URLSearchParams, all = false): Filters {
     status: parseStatus(params.getAll("status")),
     category: manyOf(params.getAll("category"), CATEGORY_LABELS),
     tool: manyOf(params.getAll("tool"), TOOLS),
+    mode: manyOf(params.getAll("mode"), MODE_LABELS),
+    foundAs: all ? [] : parseFoundAs(params.getAll("found_as")),
     cwe: parseCwes(params.getAll("cwe")),
     owasp: manyOf(params.getAll("owasp"), OWASP_NAMES),
     cvss: oneOf(params.get("cvss"), CVSS_LABELS),
@@ -127,6 +141,8 @@ export function filterParams(f: Filters): [string, string][] {
     status: f.status?.length === 0 ? ["all"] : (f.status ?? []),
     category: f.category,
     tool: f.tool,
+    mode: f.mode,
+    found_as: f.foundAs,
     owasp: f.owasp,
     cvss: f.cvss ? [f.cvss] : [],
     scan: f.scan ? [f.scan] : [],

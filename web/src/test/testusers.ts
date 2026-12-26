@@ -1,6 +1,6 @@
 // Test user fixtures for component tests (shapes from docs/api/openapi.yaml).
 import type { LoginTest } from "../features/logintests/format.ts";
-import type { SavedCredential, TestUser } from "../features/testusers/format.ts";
+import type { SavedCredential, TestUser, TestUserSummary } from "../features/testusers/format.ts";
 
 export const TEST_USER_ID = "7a1c2b1e-0000-4000-8000-0000000000e1";
 
@@ -26,6 +26,19 @@ export function testUser(overrides: Partial<TestUser> = {}): TestUser {
     created_by: "jdoe",
     created_at: "2026-12-03T10:00:00Z",
     updated_at: "2026-12-03T10:00:00Z",
+    ...overrides,
+  };
+}
+
+/** It in the list of its target, with its login test passed. */
+export function testUserSummary(overrides: Partial<TestUserSummary> = {}): TestUserSummary {
+  return {
+    id: TEST_USER_ID,
+    name: "Customer",
+    method: "login_page",
+    version: 3,
+    credentials_readable: true,
+    last_login_test: { status: "passed", by: "srivera", at: "2026-12-04T10:14:18Z" },
     ...overrides,
   };
 }

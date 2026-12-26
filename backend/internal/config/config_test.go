@@ -39,6 +39,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DB.Host != "postgres" || cfg.DB.Port != 5432 || cfg.DB.SSLMode != "disable" {
 		t.Errorf("unexpected DB defaults: %+v", cfg.DB.LogValue())
 	}
+	if cfg.ZapTimeout != 4*time.Hour {
+		t.Errorf("ZapTimeout = %s", cfg.ZapTimeout)
+	}
 }
 
 func TestLoadMissingRequired(t *testing.T) {
@@ -59,6 +62,7 @@ func TestLoadInvalidValues(t *testing.T) {
 		"POSTGRES_PORT":    "70000",
 		"POSTGRES_SSLMODE": "maybe",
 		"HTTP_ADDR":        "8080",
+		"ZAP_TIMEOUT":      "25h",
 	}
 	for _, addr := range []string{"10.0.0.5:8080", "api:8080", ":0", ":99999"} {
 		cases["HTTP_ADDR="+addr] = addr

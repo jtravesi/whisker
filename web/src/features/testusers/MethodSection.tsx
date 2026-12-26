@@ -26,6 +26,7 @@ import {
   MAX_STEPS,
   MAX_TOKENS,
   METHODS,
+  signsInWithoutBrowser,
   STEP_LABELS,
   tokenExpiry,
   type StepAction,
@@ -48,6 +49,13 @@ export function MethodSection({ form, projectId }: { form: Form; projectId: stri
   const { title, hint } = METHODS[form.draft.method];
   return (
     <Section id="sign-in" title={title} hint={hint}>
+      {signsInWithoutBrowser(form.draft.method) && (
+        <Notice tone="info" icon="info">
+          <strong>For a single-page app, use Login page if you can.</strong> Many keep the session
+          in the browser, and this method signs in without one: gray box scans may miss the pages
+          behind the login.
+        </Notice>
+      )}
       {body(form, projectId)}
     </Section>
   );
