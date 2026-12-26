@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { version } from "../package.json";
 import { setSession } from "./api/client.ts";
+import { sourceOf } from "./layout/source.ts";
 import { adminUser, fakeApi } from "./test/fakeApi.ts";
 import { project } from "./test/projects.ts";
 import { renderApp } from "./test/render.tsx";
@@ -75,6 +76,39 @@ describe("version", () => {
     renderApp("/login");
     await screen.findByRole("heading", { name: "Sign in to whisker" });
     expect(screen.queryByText(`v${version}`, { exact: false })).toBeNull();
+  });
+});
+
+describe("source code link", () => {
+  const link = () => screen.findByRole("link", { name: /^Source code ?\(opens in a new tab\)$/ });
+
+  it("leads to the code of the version", async () => {
+    expect(sourceOf("0.5.0")).toBe("https://github.com/jtravesi/whisker/tree/v0.5.0");
+    expect(sourceOf("0.6.0-dev")).toBe("https://github.com/jtravesi/whisker/tree/main");
+    meReturns(adminUser);
+    renderApp("/account");
+    const a = await link();
+    expect(a.getAttribute("href")).toBe(sourceOf(version));
+    expect(a.getAttribute("target")).toBe("_blank");
+    expect(a.getAttribute("rel")).toBe("noopener");
+  });
+
+  it("leads to the address of a modified version", async () => {
+    meReturns({ ...adminUser, source_url: "https://git.example.com/fork" });
+    renderApp("/account");
+    expect((await link()).getAttribute("href")).toBe("https://git.example.com/fork");
+  });
+
+  it("is not on the sign-in page nor in the setup of an account", async () => {
+    meReturns(null);
+    const { unmount } = renderApp("/login");
+    await screen.findByRole("heading", { name: "Sign in to whisker" });
+    expect(screen.queryByText("Source code")).toBeNull();
+    unmount();
+    meReturns({ ...adminUser, restrictions: ["mfa_enrollment"] });
+    renderApp("/account");
+    await screen.findByText("Signed in as", { exact: false });
+    expect(screen.queryByText("Source code")).toBeNull();
   });
 });
 

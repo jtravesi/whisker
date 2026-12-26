@@ -40,6 +40,8 @@ type Server struct {
 	testUsers    TestUserService
 	loginTests   LoginTestService
 	loginLimiter *ipLimiter
+	// SourceURL is given with the session, if it is not empty (F-016).
+	SourceURL string
 }
 
 var _ StrictServerInterface = (*Server)(nil)

@@ -37,6 +37,9 @@ type Config struct {
 	// ZapTimeout is how long a scan of a target may take (F-007). The worker
 	// applies it, and the api says it to whoever launches one.
 	ZapTimeout time.Duration
+	// SourceURL is where the source code of a modified version is, for the
+	// link in the web (F-016). Empty: that of whisker.
+	SourceURL string
 }
 
 // Uploads holds where uploaded archives are stored and the limits they must
@@ -250,6 +253,16 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	cfg.ZapTimeout = zapTimeout(get, &errs)
+
+	if raw := get("SOURCE_URL", ""); raw != "" {
+		// Everyone who signs in sees it, so it cannot have a password.
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			errs = append(errs, errors.New("SOURCE_URL must be an http or https address, without a user name or password"))
+		} else {
+			cfg.SourceURL = u.String()
+		}
+	}
 
 	for _, field := range strings.FieldsFunc(get("TRUSTED_PROXIES", ""), func(r rune) bool { return r == ',' || r == ' ' }) {
 		prefix, err := netip.ParsePrefix(field)

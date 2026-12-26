@@ -98,6 +98,8 @@ services:
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
       # The same as the worker's, to say how long a scan may take (F-008).
       ZAP_TIMEOUT: ${ZAP_TIMEOUT:-4h}
+      # The "Source code" link of the web (F-016). Empty: whisker's repository.
+      SOURCE_URL: ${SOURCE_URL:-}
     volumes:
       # Uploaded archives: the api writes them, the worker removes them.
       - uploads:/var/lib/whisker/uploads

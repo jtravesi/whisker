@@ -379,6 +379,34 @@ func TestCurrentUser(t *testing.T) {
 	}
 }
 
+func TestSourceURL(t *testing.T) {
+	fa := &fakeAuth{loginP: alice, sessions: map[string]auth.Principal{"tok-root": restrictedAdmin}}
+	for _, want := range []string{"", "https://git.example.com/fork"} {
+		srv := NewServer(fa, nil, &fakeProjects{}, nil, nil, nil, nil, nil, nil, nil)
+		srv.SourceURL = want
+		h, err := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), srv, fa, RouterConfig{Projects: &fakeProjects{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var me CurrentUser
+		var login LoginResponse
+		for into, rec := range map[any]*httptest.ResponseRecorder{
+			&me: serve(h, http.MethodGet, "/api/v1/auth/me", "", withCookie("tok-root")),
+			&login: serve(h, http.MethodPost, "/api/v1/auth/login", `{"username":"alice","password":"pw"}`,
+				withHeader("Origin", "https://whisker.test"), withHeader("Sec-Fetch-Site", "same-origin")),
+		} {
+			if err := json.Unmarshal(rec.Body.Bytes(), into); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("%d %s, %v", rec.Code, rec.Body, err)
+			}
+		}
+		for _, u := range []CurrentUser{me, login.User} {
+			if u.Username == "" || (u.SourceUrl == nil) != (want == "") || u.SourceUrl != nil && *u.SourceUrl != want {
+				t.Errorf("with %q: %+v", want, u)
+			}
+		}
+	}
+}
+
 func TestLogoutRequiresCSRFToken(t *testing.T) {
 	cases := []struct {
 		name   string

@@ -490,3 +490,33 @@ func TestTrivyDBConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceURL(t *testing.T) {
+	const bad = "invalid"
+	for raw, want := range map[string]string{
+		"":                                       "",
+		" ":                                      "",
+		" https://git.example.com/fork/tree/v1 ": "https://git.example.com/fork/tree/v1",
+		"HTTP://git.example.com:8080":            "http://git.example.com:8080",
+		"git.example.com/fork":                   bad,
+		"javascript:alert(1)":                    bad,
+		"javascript://git.example.com/%0aalert(1)": bad,
+		"ftp://git.example.com/fork":               bad,
+		"//git.example.com/fork":                   bad,
+		"https:///fork":                            bad,
+		"https://:443/fork":                        bad,
+		"https://user:hunter2@git.example.com":     bad,
+		"https://git.example.com/\nfork":           bad,
+	} {
+		e := validEnv()
+		e["SOURCE_URL"] = raw
+		cfg, err := Load(env(e))
+		if want == bad {
+			if err == nil || !strings.Contains(err.Error(), "SOURCE_URL") || strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("%q: %v", raw, err)
+			}
+		} else if err != nil || cfg.SourceURL != want {
+			t.Errorf("%q: %q, %v", raw, cfg.SourceURL, err)
+		}
+	}
+}

@@ -59,6 +59,6 @@ Only scan applications you are authorised to test. Dynamic scans and exploitabil
 ## License
 Copyright (C) 2026 José Carlos Travesí del Águila
 
-whisker is free software under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You can use, study, change and share it. If you distribute it, or let other people use a version that you changed over a network, you have to offer them its source code under the same license.
+whisker is free software under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You can use, study, change and share it. If you distribute it, or let other people use a version that you changed over a network, you have to offer them its source code under the same license. The "Source code" link under the version leads to the code of whisker; if you changed it, set the address of yours in `SOURCE_URL` (see `.env.example`).
 
 Versions 0.1 to 0.3 were published under the MIT license, which still applies to them. The security tools that whisker runs keep their own licenses, listed in the [architecture](docs/architecture.md#4-tool-integrations).
