@@ -51,7 +51,7 @@ Work is organised by versions, from 0.1 to the 1.0 release. Each version lists t
 
 ### 0.5 · White box and first stack (JavaScript/TypeScript)
 - [x] Claude Design: correlated finding view, code ↔ HTTP side by side (iteration 1d)
-- [ ] Claude Design iteration: white box scans, possible relations, correlated findings in the lists, and the link to the source code
+- [x] Claude Design iteration 1g: white box scans, possible relations, correlated findings in the lists, and the link to the source code
 - [ ] Rule pack, data flow and route extraction for Express/Node (F-004)
 - [ ] White box scans, with the routes of the code given to ZAP (F-009)
 - [ ] Correlation SAST ↔ DAST (F-009)

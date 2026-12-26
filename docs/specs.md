@@ -562,6 +562,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - A Manager or Analyst launches a white box scan with an upload (F-003), a target and its intensity (F-007) and, optionally, one of the target's test users (F-008). Without a test user, ZAP scans as in black box; with one, as in gray box.
 - Opengrep and ZAP always run, because correlation needs both. Dependencies and secrets are chosen, and are on by default.
 - Everything that refuses a SAST, black box or gray box scan refuses this one too, with the same reasons and confirmations.
+- **Passive** sends no attacks, so ZAP can find almost none of the flaws that are correlated: only some open redirects. The screen says so and suggests Full. Passive is still the default, as in the other modes.
 - The screen says that the code must be the version that runs in the target. whisker cannot check it.
 - A scan with a test user does not attack the requests used to sign in (F-008), so a flaw in the login can only be correlated in a scan without one. The documentation for users says so.
 
@@ -576,7 +577,7 @@ Targets, their scope and their authorisation are in F-002. What a gray box scan 
 - They go through the `scope-gateway`, like all its traffic. Those outside the scope are not sent. Neither are those that sign out or, with a test user, those used to sign in.
 - **Passive** only requests `GET` routes. **Full** requests every route, with the parameters that the code reads. The screen says that routes that nothing links to are requested too, and that some applications change data even with `GET`.
 - The values are harmless ones, chosen by whisker: `1` for the parameters in the path. At most 1,000 routes are sent.
-- The scan page says how many routes the code has, how many were resolved, and how many ZAP received.
+- The scan page says how many routes the code has, how many were resolved, and how many ZAP received. For the others, it says why.
 
 **When two findings are the same flaw**
 
