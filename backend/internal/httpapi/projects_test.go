@@ -197,6 +197,7 @@ var projectSamples = map[string]struct{ query, body string }{
 	"GET /api/v1/projects/{projectId}/dashboard":                                                     {},
 	"GET /api/v1/projects/{projectId}/scans":                                                         {},
 	"GET /api/v1/projects/{projectId}/scans/{scanId}":                                                {},
+	"GET /api/v1/projects/{projectId}/scans/{scanId}/routes":                                         {},
 	"GET /api/v1/projects/{projectId}/scans/{scanId}/blocked-requests":                               {},
 	"POST /api/v1/projects/{projectId}/scans/{scanId}/cancel":                                        {},
 	"GET /api/v1/projects/{projectId}/vulnerabilities":                                               {},

@@ -144,7 +144,8 @@ func TestFlows(t *testing.T) {
 	}; args != want {
 		t.Errorf("arguments %q, want %q", args, want)
 	}
-	tool, line, around := Split([]byte(stdout))
+	parts := Split([]byte(stdout))
+	tool, line, around := parts.Tool, parts.Flows, parts.Around
 	if string(tool) != first {
 		t.Fatalf("the first run changed: %s", tool)
 	}
@@ -180,7 +181,7 @@ func TestTracesThatDoNotFit(t *testing.T) {
 	within := outputJSON(root, []string{"app.js"}, "", hitJSON(root, "express-xxe", "app.js", 1, 1))
 	between := outputJSON(root, []string{"app.js"}, "", hitJSON(root, "express-sqli", "app.js", 2, 1))
 	_, stdout, args := flowsRun{first: js, within: largeWithTraces + within, between: largeWithTraces + between, events: goodMemory}.run(t, root)
-	_, line, _ := Split([]byte(stdout))
+	line := Split([]byte(stdout)).Flows
 	f, err := ReadFlows(line)
 	if err != nil || !f.Done || len(f.Results) != 2 {
 		t.Fatalf("%+v, %v", f, err)
@@ -228,7 +229,7 @@ func TestIncompleteFlows(t *testing.T) {
 			if time.Since(start) > 30*time.Second {
 				t.Error("it did not stop in time")
 			}
-			_, line, _ := Split([]byte(stdout))
+			line := Split([]byte(stdout)).Flows
 			if c.noLine {
 				if line != nil {
 					t.Fatalf("line: %s", line)
@@ -247,9 +248,12 @@ func TestIncompleteFlows(t *testing.T) {
 func TestNoFilesWithFlows(t *testing.T) {
 	root := codeRoot(t, map[string]string{"app.py": "one\n"})
 	_, stdout, args := flowsRun{first: outputJSON(root, []string{"app.py"}, ""), within: "fails", events: goodMemory}.run(t, root)
-	_, line, _ := Split([]byte(stdout))
+	line := Split([]byte(stdout)).Flows
 	if f, err := ReadFlows(line); err != nil || !f.Done || args != [2]string{} {
 		t.Fatalf("flows: %+v, %v, runs %q", f, err, args)
+	}
+	if line := Split([]byte(stdout)).Routes; line != nil {
+		t.Fatalf("routes: %s", line)
 	}
 }
 
@@ -263,7 +267,7 @@ func TestMemoryOfTheFirstRun(t *testing.T) {
 	}
 	for _, events := range []string{"", "low 0\n"} {
 		_, stdout, _ := flowsRun{first: out, events: events}.run(t, root)
-		_, line, _ := Split([]byte(stdout))
+		line := Split([]byte(stdout)).Flows
 		if f, err := ReadFlows(line); err != nil || !f.Done || f.FirstInMemory {
 			t.Fatalf("%q: %+v, %v", events, f, err)
 		}

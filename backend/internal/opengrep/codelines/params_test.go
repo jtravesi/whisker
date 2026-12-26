@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jtravesi/whisker/backend/internal/opengrep/js"
 )
 
 // marked is code with the steps of a trace: <1 source|req.body> is the first
@@ -134,7 +136,7 @@ func TestParams(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			src, trace := marked(t, "/src/a.js", c.code)
 			var got []string
-			for _, p := range params(tokenize([]byte(src)), trace) {
+			for _, p := range params(js.Tokenize([]byte(src)), trace) {
 				got = append(got, p.Name+"@"+p.In)
 			}
 			if s := strings.Join(got, " "); s != c.want {
@@ -152,30 +154,8 @@ func TestTooManyParams(t *testing.T) {
 	}
 	b.WriteString(" + req.body['" + strings.Repeat("x", MaxParamName+1) + "']>)")
 	src, trace := marked(t, "/src/a.js", b.String())
-	if got := params(tokenize([]byte(src)), trace); len(got) != MaxParams || got[0].Name != "a0" {
+	if got := params(js.Tokenize([]byte(src)), trace); len(got) != MaxParams || got[0].Name != "a0" {
 		t.Fatalf("%v", got)
-	}
-}
-
-func TestTokenize(t *testing.T) {
-	src := "a.b /* x */ = 'c\\'d' // e\n" + "`f ${g({h: `i${j}`})} \\` k` / 2; x = /['\"/]\\//g.test(l) ? <p>Don't</p> : ñ"
-	var got []string
-	for _, x := range tokenize([]byte(src)) {
-		s := x.text
-		if x.kind == text {
-			s = "'" + s + "'"
-		}
-		if x.kind == pattern {
-			s = "REGEX"
-		}
-		if x.line {
-			s = "|" + s
-		}
-		got = append(got, s)
-	}
-	want := "|a . b = 'c\\'d' |` ${ g ( { h : ` ${ j } ` } ) } ` / 2 ; x = REGEX g . test ( l ) ? < p > Don ' t < / p > : ñ"
-	if s := strings.Join(got, " "); s != want {
-		t.Fatalf("got  %s\nwant %s", s, want)
 	}
 }
 
@@ -206,7 +186,7 @@ func TestSlowCode(t *testing.T) {
 					}
 				}
 			}
-			c := code(tokenize([]byte(strings.Replace(src, "CODE", body, 1))))
+			c := js.Tokenize([]byte(strings.Replace(src, "CODE", body, 1)))
 			params(c, trace)
 		}
 		if took := time.Since(one); took > 10*time.Second {
@@ -229,7 +209,7 @@ func FuzzParams(f *testing.F) {
 			trace[i].Kind = []string{kindSource, kindThrough, kindSink}[i]
 			trace[i].Location.Start.Offset, trace[i].Location.End.Offset = at[0], at[1]
 		}
-		for _, p := range params(tokenize([]byte(src)), trace) {
+		for _, p := range params(js.Tokenize([]byte(src)), trace) {
 			if !ValidParam(p) {
 				t.Fatalf("%+v", p)
 			}

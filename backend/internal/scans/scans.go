@@ -193,6 +193,8 @@ type Job struct {
 	DatabaseUpdatedAt *time.Time
 	// FlowsIncomplete: Opengrep did not follow values between files.
 	FlowsIncomplete bool
+	// Routes are the totals of the routes of the code, without the list.
+	Routes *Routes
 	// Partial: it ran out of time or lost its session, and Findings are what it
 	// had until then.
 	Partial bool
@@ -747,6 +749,9 @@ func attachJobs(ctx context.Context, q *sqlc.Queries, scans []Scan, ids []uuid.U
 		}
 		if j.RequestsSent != nil && j.RequestsBlocked != nil {
 			job.Requests = &Requests{Sent: *j.RequestsSent, Blocked: *j.RequestsBlocked}
+		}
+		if j.RoutesTotal != nil && j.RoutesResolved != nil {
+			job.Routes = &Routes{Total: int(*j.RoutesTotal), Resolved: int(*j.RoutesResolved), Partial: j.RoutesPartial}
 		}
 		if j.FilesScanned != nil && j.FilesSkipped != nil && j.FilesErrored != nil {
 			job.Files = &Files{Scanned: int(*j.FilesScanned), Skipped: int(*j.FilesSkipped), Errored: int(*j.FilesErrored)}

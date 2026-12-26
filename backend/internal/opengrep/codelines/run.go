@@ -12,10 +12,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/jtravesi/whisker/backend/internal/opengrep/routes"
 )
 
 // maxFile is the largest file that lines are read from. Opengrep skips
@@ -38,16 +41,20 @@ type Config struct {
 	// FlowRules is the folder of the rules that follow values, which run
 	// apart from the others. Empty: there are none.
 	FlowRules string
-	// FlowMemory is what they may use, in MiB, when they go between files.
+	// FlowMemory is what they may use, in MiB, when they go between files. It
+	// is also for the routes, after them.
 	FlowMemory int
 }
 
 // maxTime is the most time to spend on reading the code of the results.
 const maxTime = 30 * time.Second
 
+// routesTime is the most time to spend on the routes.
+const routesTime = 20 * time.Second
+
 // Run runs Opengrep with args and passes its output on as it comes. Then it
-// adds what the rules that follow values find, and the lines around all the
-// results. It returns the exit code of the first run. An error means that it
+// adds what the rules that follow values find, the lines around all the
+// results, and the routes of the code. It returns the exit code of the first run. An error means that it
 // did not run: what goes wrong with the rest is only logged, and the output
 // says whether those rules are missing.
 func Run(ctx context.Context, cfg Config, args []string, stdout, stderr io.Writer, log *slog.Logger) (int, error) {
@@ -99,13 +106,54 @@ func Run(ctx context.Context, cfg Config, args []string, stdout, stderr io.Write
 			out.Results = append(out.Results, f.Results...)
 		}
 	}
-	missing, err := add(cfg, out.Results, left, stdout)
+	n, missing, err := add(cfg, out.Results, left, stdout)
 	if err != nil {
 		log.Warn("no lines around the results", "error", err)
 	} else if missing > 0 {
 		log.Warn("results without the lines around them", "count", missing)
 	}
+	if err := addRoutes(cfg, out.Paths.Scanned, left-n, stdout); err != nil {
+		log.Warn("no routes of the code", "error", err)
+	}
 	return 0, nil
+}
+
+// addRoutes writes the line with the routes of the code in at most left bytes.
+// Without files that can have any, there is none.
+func addRoutes(cfg Config, scanned []string, left int, stdout io.Writer) error {
+	base := filepath.Clean(cfg.Root) + "/"
+	var files []string
+	for _, p := range scanned {
+		if rel, ok := strings.CutPrefix(p, base); ok && HasFlows(p) {
+			files = append(files, rel)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(cfg.Root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	// What it has left behind can go, before it needs more.
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(int64(cfg.FlowMemory) << 20))
+	found := routes.Find(files, func(p string) ([]byte, error) {
+		f, err := open(root, cfg.Root, base+p)
+		if err != nil {
+			return nil, err
+		}
+		return f.data, nil
+	}, soon(cfg, routesTime), cfg.FlowMemory<<20)
+	line, err := found.Encode(left - 1)
+	if err != nil {
+		return err
+	}
+	if line == nil {
+		return errors.New("no room left in the output")
+	}
+	_, err = stdout.Write(append([]byte("\n"), line...))
+	return err
 }
 
 // soon is when to stop reading the code, in at most some time.
@@ -155,17 +203,18 @@ func writeFlows(f Flows, left int, stdout io.Writer) (int, error) {
 	return len(line) + 1, nil
 }
 
-// add writes the line with the code around the results in at most left bytes,
-// and returns how many are not in it.
-func add(cfg Config, results []Result, left int, stdout io.Writer) (int, error) {
+// add writes the line with the code around the results in at most left bytes.
+// It returns how many it took, and how many results are not in it.
+func add(cfg Config, results []Result, left int, stdout io.Writer) (n, missing int, err error) {
 	// With the line break that ends the one before.
+	had := left
 	left -= 1 + len(prefix) + len(suffix)
 	if len(results) == 0 || left <= 0 {
-		return len(results), nil
+		return 0, len(results), nil
 	}
 	root, err := os.OpenRoot(cfg.Root)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer func() { _ = root.Close() }()
 
@@ -201,7 +250,7 @@ func add(cfg Config, results []Result, left int, stdout io.Writer) (int, error) 
 				Result: i, Before: f.lines(start-Lines, start-1), After: f.lines(end+1, end+Lines),
 			})
 			if err != nil {
-				return 0, err
+				return 0, 0, err // not reached: it is only text
 			}
 			if len(b)+1 > left {
 				continue
@@ -215,7 +264,7 @@ func add(cfg Config, results []Result, left int, stdout io.Writer) (int, error) 
 		}
 	}
 	_, _ = w.WriteString(suffix)
-	return len(results) - written, w.Flush()
+	return had - left, len(results) - written, w.Flush()
 }
 
 func encode(a Around) ([]byte, error) {

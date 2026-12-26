@@ -37,6 +37,21 @@ type fakeScans struct {
 	// request for blocked requests.
 	scan    *scans.Scan
 	blocked string
+	// routes has the last request for the routes of the code.
+	routes string
+}
+
+func (f *fakeScans) CodeRoutes(_ context.Context, _ auth.Principal, _, _ uuid.UUID, resolved *bool, limit, offset int32) (scans.RoutesPage, error) {
+	f.mu.Lock()
+	f.routes = fmt.Sprint(resolved != nil, resolved != nil && *resolved, limit, offset)
+	f.mu.Unlock()
+	return scans.RoutesPage{State: scans.RoutesAvailable, Total: 7, Routes: []scans.ListedRoute{
+		{Route: scans.Route{
+			Method: "GET", Path: "/a/:id<b>", File: "a.js", Line: 2, Code: []scans.CodeLines{{File: "x.js", From: 1, To: 2}, {File: "b.js", From: 3, To: 9}},
+			Params: []scans.FlowParam{{Name: "id", Place: "path"}},
+		}},
+		{Route: scans.Route{Method: "USE", File: "a.js", Line: 3, Reason: scans.RouteCode, Code: []scans.CodeLines{{File: "x.js", From: 1, To: 2}}}, Hidden: true},
+	}}, f.err
 }
 
 func (f *fakeScans) BlockedRequests(_ context.Context, _ auth.Principal, _, _ uuid.UUID, reasons []string, limit, offset int32) (scans.BlockedPage, error) {
@@ -416,6 +431,33 @@ func TestListBlockedRequests(t *testing.T) {
 		t.Errorf("asked for %s", w.fs.blocked)
 	}
 	for _, query := range []string{"?reason=x", "?limit=101", "?offset=1001"} {
+		if rec := serve(w.h, http.MethodGet, path+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", query, rec.Code)
+		}
+	}
+	w.fs.err = scans.ErrNotFound
+	if rec := serve(w.h, http.MethodGet, path, "", w.as("viewer")...); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown scan: %d", rec.Code)
+	}
+}
+
+func TestListScanRoutes(t *testing.T) {
+	w := newProjectWorld(t)
+	path := w.scansPath() + "/" + uuid.NewString() + "/routes"
+	rec := serve(w.h, http.MethodGet, path+"?resolved=false&limit=10&offset=20", "", w.as("viewer")...)
+	const want = `{"routes":[` +
+		`{"file":"a.js","handler":{"end_line":9,"file":"b.js","start_line":3},"line":2,"method":"GET","parameters":[{"in":"path","name":"id"}],"path":"/a/:id\u003cb\u003e","path_hidden":false},` +
+		`{"file":"a.js","line":3,"method":"USE","parameters":[],"path":"","path_hidden":true,"unresolved_reason":"code"}],"state":"available","total":7}`
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+		t.Fatalf("%d\n%s\nwant\n%s", rec.Code, got, want)
+	}
+	if w.fs.routes != "true false 10 20" {
+		t.Errorf("asked for %s", w.fs.routes)
+	}
+	if serve(w.h, http.MethodGet, path, "", w.as("viewer")...); w.fs.routes != "false false 50 0" {
+		t.Errorf("without a filter: %s", w.fs.routes)
+	}
+	for _, query := range []string{"?resolved=x", "?limit=101", "?offset=5001"} {
 		if rec := serve(w.h, http.MethodGet, path+query, "", w.as("viewer")...); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", query, rec.Code)
 		}

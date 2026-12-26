@@ -27,6 +27,7 @@ type ScanService interface {
 	Get(ctx context.Context, p auth.Principal, projectID, id uuid.UUID) (scans.Scan, error)
 	Cancel(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, meta auth.RequestMeta) (scans.Scan, error)
 	BlockedRequests(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, reasons []string, limit, offset int32) (scans.BlockedPage, error)
+	CodeRoutes(ctx context.Context, p auth.Principal, projectID, id uuid.UUID, resolved *bool, limit, offset int32) (scans.RoutesPage, error)
 }
 
 // scanErrorResponse implements the response interfaces of every scan
@@ -49,6 +50,10 @@ func (e scanErrorResponse) VisitGetScanResponse(w http.ResponseWriter) error    
 func (e scanErrorResponse) VisitCancelScanResponse(w http.ResponseWriter) error   { return e.visit(w) }
 
 func (e scanErrorResponse) VisitListBlockedRequestsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+
+func (e scanErrorResponse) VisitListScanRoutesResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }
 
@@ -151,6 +156,13 @@ func toScan(s scans.Scan) Scan {
 		job.Session, job.SignInProblem = toScanSession(j.Session), toSignInProblem(j.SignIn)
 		if j.FlowsIncomplete {
 			job.FlowsIncomplete = &j.FlowsIncomplete
+		}
+		if r := j.Routes; r != nil {
+			job.Routes = &struct {
+				Partial  bool  `json:"partial"`
+				Resolved int64 `json:"resolved"`
+				Total    int64 `json:"total"`
+			}{Partial: r.Partial, Resolved: int64(r.Resolved), Total: int64(r.Total)}
 		}
 		if j.Partial {
 			job.Partial = &j.Partial
@@ -372,6 +384,44 @@ func (s *Server) ListBlockedRequests(ctx context.Context, req ListBlockedRequest
 		out.Requests[i] = BlockedRequest{Method: r.Method, Url: r.URL, Reason: BlockedReason(r.Reason), Count: r.Count}
 	}
 	return ListBlockedRequests200JSONResponse(out), nil
+}
+
+// ListScanRoutes returns a page of the routes that the code of a scan declares.
+func (s *Server) ListScanRoutes(ctx context.Context, req ListScanRoutesRequestObject) (ListScanRoutesResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	limit, offset := pageOf(req.Params.Limit, req.Params.Offset)
+	page, err := s.scans.CodeRoutes(ctx, p, req.ProjectId, req.ScanId, req.Params.Resolved, limit, offset)
+	if r, ok := scanError(err); ok {
+		return r, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := ScanRouteList{Routes: make([]ScanRoute, len(page.Routes)), Total: page.Total, State: ScanRouteListState(page.State)}
+	for i, r := range page.Routes {
+		one := ScanRoute{
+			Method: ScanRouteMethod(r.Method), Path: r.Path, PathHidden: r.Hidden, File: r.File, Line: int64(r.Line),
+			Parameters: make([]RequestParameter, len(r.Params)),
+		}
+		for j, p := range r.Params {
+			one.Parameters[j] = RequestParameter{Name: p.Name, In: RequestParameterIn(p.Place)}
+		}
+		if r.Reason != "" {
+			one.UnresolvedReason = new(UnresolvedRouteReason(r.Reason))
+		} else if n := len(r.Code); n > 0 {
+			h := r.Code[n-1]
+			one.Handler = &struct {
+				EndLine   int64  `json:"end_line"`
+				File      string `json:"file"`
+				StartLine int64  `json:"start_line"`
+			}{File: h.File, StartLine: int64(h.From), EndLine: int64(h.To)}
+		}
+		out.Routes[i] = one
+	}
+	return ListScanRoutes200JSONResponse(out), nil
 }
 
 // GetScan returns one scan and its jobs.

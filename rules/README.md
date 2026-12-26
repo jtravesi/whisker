@@ -57,6 +57,6 @@ Those in `express/` have `mode: taint`: they say where a value enters (`pattern-
 ## Checks
 
 - `make gen` turns the rules into the table the worker embeds (`backend/internal/opengrep/rules.gen.json`) and fails on missing or unknown metadata, a CWE outside view 1450 or in another OWASP category, an invalid CVSS vector, a duplicate ID or a rule without a test file. Commit the regenerated table with the rule.
-- `make check` (or `make check-rules` alone) runs `opengrep --test` on every rule in the built image, with no network, and scans a small application whose values go from one file to another.
+- `make check` (or `make check-rules` alone) runs `opengrep --test` on every rule in the built image, with no network, and scans a small application whose values go from one file to another, and lists its routes.
 - `metavariable-pattern` is refused: Opengrep writes a temporary file for it, and the scan sandbox has a read-only root filesystem. Use `pattern-not` and `metavariable-regex` instead.
 - A finding's title, description, CWE, OWASP, confidence and CVSS always come from the rule, never from what Opengrep prints.

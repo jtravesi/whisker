@@ -26,6 +26,7 @@ const UPLOAD_POLL_MS = 2000;
 const TOOLS_POLL_MS = 10_000;
 
 type ScanList = components["schemas"]["ScanList"];
+type ScanRouteList = components["schemas"]["ScanRouteList"];
 type BlockedRequestList = components["schemas"]["BlockedRequestList"];
 type AllScanList = components["schemas"]["AllScanList"];
 
@@ -154,6 +155,35 @@ export function useBlockedRequests(
     placeholderData: keepPreviousData,
     refetchInterval: (q) =>
       isStopping(scan) && q.state.data?.reasons.length === 0 ? SCAN_POLL_MS : false,
+  });
+}
+
+/** Rows of a page of the routes of the code. */
+export const ROUTES_PAGE = 10;
+
+/** A page of the routes that the code of a scan declares: all, or by whether they are resolved. */
+export function useScanRoutes(scan: Scan, resolved: boolean | null, page: number) {
+  return useQuery({
+    queryKey: [...SCANS_KEY, scan.project_id, "routes", scan.id, resolved, page],
+    queryFn: async (): Promise<ScanRouteList> => {
+      const { data, response } = await api.GET(
+        "/api/v1/projects/{projectId}/scans/{scanId}/routes",
+        {
+          params: {
+            path: { projectId: scan.project_id, scanId: scan.id },
+            query: {
+              limit: ROUTES_PAGE,
+              offset: page * ROUTES_PAGE,
+              ...(resolved !== null && { resolved }),
+            },
+          },
+        },
+      );
+      if (!data) throw new Error(`GET routes failed: ${response.status}`);
+      return data;
+    },
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => (q.state.data?.state === "pending" ? SCAN_POLL_MS : false),
   });
 }
 

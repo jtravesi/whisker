@@ -219,6 +219,23 @@ type ScanJob struct {
 	Session           []byte
 	SignIn            []byte
 	FlowsIncomplete   bool
+	RoutesTotal       *int32
+	RoutesResolved    *int32
+	RoutesPartial     bool
+}
+
+type ScanRoute struct {
+	ScanID   uuid.UUID
+	Position int32
+	Method   string
+	Path     string
+	Hidden   bool
+	FilePath string
+	Line     int32
+	Reason   *string
+	Code     []byte
+	Texts    []byte
+	Params   []byte
 }
 
 type Session struct {

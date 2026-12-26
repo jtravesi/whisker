@@ -59,6 +59,11 @@ func CheckOutcome(out Outcome) error {
 	if m := out.Manifests; m != nil && (*m < 0 || *m > math.MaxInt32) {
 		return fmt.Errorf("manifest count %d out of range", *m)
 	}
+	if out.Routes != nil {
+		if err := checkRoutes(*out.Routes); err != nil {
+			return err
+		}
+	}
 	for i, f := range out.Findings {
 		if err := checkFinding(f); err != nil {
 			return fmt.Errorf("finding %d (%s): %w", i, f.RuleID, err)
@@ -67,17 +72,19 @@ func CheckOutcome(out Outcome) error {
 	return nil
 }
 
-func checkFinding(f Finding) error {
-	text := func(name, v string, minLen, maxLen int) error {
-		n := utf8.RuneCountInString(v)
-		switch {
-		case !utf8.ValidString(v) || strings.ContainsRune(v, 0):
-			return fmt.Errorf("%s is not valid text", name)
-		case n < minLen || n > maxLen:
-			return fmt.Errorf("%s has %d characters, want %d to %d", name, n, minLen, maxLen)
-		}
-		return nil
+func checkText(name, v string, minLen, maxLen int) error {
+	n := utf8.RuneCountInString(v)
+	switch {
+	case !utf8.ValidString(v) || strings.ContainsRune(v, 0):
+		return fmt.Errorf("%s is not valid text", name)
+	case n < minLen || n > maxLen:
+		return fmt.Errorf("%s has %d characters, want %d to %d", name, n, minLen, maxLen)
 	}
+	return nil
+}
+
+func checkFinding(f Finding) error {
+	text := checkText
 	if err := errors.Join(
 		text("tool version", f.ToolVersion, 1, MaxToolVersion),
 		text("rule ID", f.RuleID, 1, MaxRuleID),
@@ -186,14 +193,18 @@ func checkFlow(w Flow, text func(name, v string, minLen, maxLen int) error) erro
 		}
 	}
 	for _, p := range w.Params {
-		if !slices.Contains(ParamPlaces, p.Place) {
-			return errors.New("bad place of a parameter")
-		}
-		if err := text("parameter", p.Name, 1, MaxParam); err != nil {
+		if err := checkParam(p); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func checkParam(p FlowParam) error {
+	if !slices.Contains(ParamPlaces, p.Place) {
+		return errors.New("bad place of a parameter")
+	}
+	return checkText("parameter", p.Name, 1, MaxParam)
 }
 
 func checkHTTP(h HTTP, text func(name, v string, minLen, maxLen int) error) error {

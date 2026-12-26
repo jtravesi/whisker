@@ -247,6 +247,7 @@ ORDER BY host, port, address;
 UPDATE scan_jobs SET status = @status, fail_reason = sqlc.narg(fail_reason), findings = sqlc.narg(findings),
     files_scanned = sqlc.narg(files_scanned), files_skipped = sqlc.narg(files_skipped),
     files_errored = sqlc.narg(files_errored), flows_incomplete = @flows_incomplete,
+    routes_total = sqlc.narg(routes_total), routes_resolved = sqlc.narg(routes_resolved), routes_partial = @routes_partial,
     manifests = sqlc.narg(manifests), database_updated_at = sqlc.narg(database_updated_at),
     partial = @partial, urls = COALESCE(sqlc.narg(urls), urls),
     session = COALESCE(sqlc.narg(session), session), sign_in = sqlc.narg(sign_in),

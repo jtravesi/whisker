@@ -37,6 +37,13 @@ var want = []string{
 	"js-sqli-string-building services/users.js:10",
 }
 
+// wantRoutes are its routes, with the code that handles each one.
+var wantRoutes = []string{
+	"GET /users server.js:7 > server.js:7-9 name@query",
+	"GET /items/:id server.js:10 > routes/items.ts:5-7 id@path",
+	"GET /safe server.js:11 > server.js:11-13",
+}
+
 func main() {
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, "usage: opengrepcheck args|verify")
@@ -78,7 +85,7 @@ func verify() error {
 	if err != nil {
 		return err
 	}
-	_, line, _ := codelines.Split(out)
+	line := codelines.Split(out).Flows
 	if line == nil {
 		return errors.New("nothing about the rules that follow values")
 	}
@@ -127,5 +134,23 @@ func verify() error {
 		return fmt.Errorf("found:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 	fmt.Printf("values followed between files: %d findings\n", len(got))
+	if res.Routes == nil {
+		return errors.New("no routes")
+	}
+	got = nil
+	for _, r := range res.Routes.List {
+		s := fmt.Sprintf("%s %s %s:%d", r.Method, r.Path, r.File, r.Line)
+		for _, c := range r.Code {
+			s += fmt.Sprintf(" > %s:%d-%d", c.File, c.From, c.To)
+		}
+		for _, p := range r.Params {
+			s += " " + p.Name + "@" + p.Place
+		}
+		got = append(got, s)
+	}
+	if n := len(wantRoutes); !slices.Equal(got, wantRoutes) || res.Routes.Total != n || res.Routes.Resolved != n || res.Routes.Partial {
+		return fmt.Errorf("routes: %+v\nwant:\n  %s", res.Routes, strings.Join(wantRoutes, "\n  "))
+	}
+	fmt.Printf("routes of the code: %d\n", len(got))
 	return nil
 }

@@ -13,6 +13,7 @@ import {
   type ScanJob,
   type ScanStatus,
 } from "./format.ts";
+import { RoutesBox } from "./RoutesPanel.tsx";
 import s from "./scans.module.css";
 
 /** Scan and job status chips (designs: Scans, ScanDetail). */
@@ -114,8 +115,11 @@ export function JobFrame({
 export function JobCard({
   job,
   upload,
+  onRoutes,
 }: {
   job: ScanJob;
+  /** Opens the routes of the code. */
+  onRoutes: () => void;
   /**
    * The scan's upload, for a queued job, which may wait for its extraction:
    * undefined while it loads.
@@ -162,10 +166,17 @@ export function JobCard({
                   be missing, and none of them was marked as fixed.
                 </span>
               )}
+              {job.routes?.partial && (
+                <span className={s.jobHint}>
+                  Part of the JavaScript and TypeScript was not read for its routes, so some may be
+                  missing.
+                </span>
+              )}
             </>
           )}
         </div>
       )}
+      {job.status === "done" && job.routes && <RoutesBox routes={job.routes} onOpen={onRoutes} />}
       {job.status === "failed" && (
         <div className={s.failure}>
           <span className={s.failureLabel}>{failure?.label ?? "Failed"}</span>

@@ -65,7 +65,16 @@ const LOCKFILE = JSON.stringify({
     "node_modules/lodash": { version: "4.17.15" },
   },
 });
+// Routes of an Express application, without flaws (F-004).
+const APP_JS =
+  "const app = require('express')();\n" +
+  "const users = require('express').Router();\n" +
+  "users.get('/:id', (req, res) => res.json({ id: Number(req.params.id) }));\n" +
+  "app.use('/api/users', users);\n" +
+  "app.get(process.env.BASE + '/health', (req, res) => res.json({}));\n" +
+  "app.use('/admin', require('@acme/admin'));\n";
 const SOURCE = tarGz({
+  "shop/src/app.js": APP_JS,
   "shop/src/calc.js": "function handler(req) {\n  return eval(req.body.expr);\n}\n",
   "shop/src/files.js": FILES_JS,
   "shop/ci.env": CI_ENV,
@@ -144,7 +153,7 @@ test("an archive is uploaded, extracted and scanned with the three tools", async
   // Launching is allowed while the archive is extracted; wait for Ready to
   // check the extraction result too.
   await expect(sara.getByText("Ready", { exact: true })).toBeVisible({ timeout: 120_000 });
-  await expect(sara.getByText(/· 4 files · \d+ (B|KB) extracted$/)).toBeVisible();
+  await expect(sara.getByText(/· 5 files · \d+ (B|KB) extracted$/)).toBeVisible();
   await expect(sara.getByText("SAST · 3 tools · shop-src.tar.gz")).toBeVisible({ timeout: 90_000 });
   await expect(sara.getByText("offline database, updated 19 Dec 2026")).toBeVisible();
   await shot(sara, "scan-new-ready");
@@ -166,7 +175,25 @@ test("an archive is uploaded, extracted and scanned with the three tools", async
   const secrets = sara.getByRole("region", { name: "Trivy (secrets)" });
   await expect(secrets.getByText("1 finding")).toBeVisible({ timeout: 120_000 });
   await expect(sara.getByRole("button", { name: "Cancel scan" })).toHaveCount(0);
+  await expect(opengrep.getByText("3 routes in the code · 1 resolved")).toBeVisible();
   await shot(sara, "scan-done");
+});
+
+test("she sees the routes of the code", async () => {
+  await sara.getByRole("button", { name: "View routes" }).click();
+  const panel = sara.getByRole("dialog", { name: "Routes in the code" });
+  await expect(panel.getByRole("row")).toHaveText([
+    "MethodPathFile and lineResolved",
+    "GET/api/users/:idshop/src/app.js:3Resolved",
+    "GETprocess.env.BASE + '/health'shop/src/app.js:5Not resolvedThe path is not a fixed text",
+    "USE/admin (router from @acme/admin)shop/src/app.js:6Not resolvedIts code is not in the upload",
+  ]);
+  await expect(panel.getByText("Showing 1–3 of 3 routes")).toBeVisible();
+  await shot(sara, "scan-routes");
+  await panel.getByLabel("Show").selectOption("Not resolved");
+  await expect(panel.getByText("Showing 1–2 of 2 routes")).toBeVisible();
+  await panel.getByRole("button", { name: "Close panel" }).click();
+  await expect(panel).toHaveCount(0);
 });
 
 test("the project opens on the findings of the scan", async () => {

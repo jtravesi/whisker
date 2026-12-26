@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 import { Icon } from "./icons.tsx";
+import { cx } from "./ui.tsx";
 import s from "./SidePanel.module.css";
 
 /**
@@ -11,12 +12,15 @@ export function SidePanel({
   title,
   subtitle,
   footer,
+  wide = false,
   onClose,
   children,
 }: {
   title: string;
   subtitle: string;
   footer: ReactNode;
+  /** For a table. */
+  wide?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -27,7 +31,12 @@ export function SidePanel({
     if (el && !el.open) el.showModal();
   }, []);
   return (
-    <dialog ref={ref} className={s.panel} aria-labelledby={titleId} onClose={onClose}>
+    <dialog
+      ref={ref}
+      className={cx(s.panel, wide && s.wide)}
+      aria-labelledby={titleId}
+      onClose={onClose}
+    >
       <div className={s.inner}>
         <header className={s.head}>
           <div className={s.titles}>

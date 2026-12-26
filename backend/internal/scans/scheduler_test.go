@@ -18,6 +18,7 @@ import (
 	"github.com/jtravesi/whisker/backend/internal/db/sqlc"
 	"github.com/jtravesi/whisker/backend/internal/docker"
 	"github.com/jtravesi/whisker/backend/internal/jobs"
+	"github.com/jtravesi/whisker/backend/internal/projects"
 )
 
 // fakeTool is a scan tool whose Parse reads the finding count from stdout
@@ -62,6 +63,8 @@ func (t fakeTool) Parse(_ context.Context, _ ToolJob, res jobs.Result) (Outcome,
 		return Outcome{Findings: []Finding{sampleSecret()}}, nil
 	case "context", "no context":
 		return Outcome{Findings: contextFindings(out == "context")}, nil
+	case "routes":
+		return Outcome{Routes: sampleRoutes()}, nil
 	case "secrets around":
 		return Outcome{Findings: secretsAround()}, nil
 	}
@@ -452,6 +455,15 @@ func TestHideSecretLinesScales(t *testing.T) {
 		secret.File, secret.StartLine, secret.EndLine = code.File, 2*i+2, 2*i+2
 		fs = append(fs, code, secret)
 	}
+	// And as many routes as there can be, each in a file with secrets.
+	rs := make([]Route, MaxRoutes)
+	for i := range rs {
+		rs[i] = sampleRoutes().List[0]
+		rs[i].Texts = slices.Repeat([]CodeLines{{fmt.Sprintf("app/%d.py", i), 1, 9}}, MaxRoutePlaces)
+		secret := sampleSecret()
+		secret.File, secret.StartLine, secret.EndLine = rs[i].Texts[0].File, 5, 5
+		fs = append(fs, secret, secret)
+	}
 	rows := findingRows(j, fs, f.clock)
 	tx, err := f.pool.Begin(f.ctx) // never committed: they have no vulnerabilities
 	if err != nil {
@@ -461,7 +473,13 @@ func TestHideSecretLinesScales(t *testing.T) {
 	if err := rows.insert(f.ctx, sqlc.New(tx)); err != nil {
 		t.Fatal(err)
 	}
+	if err := storeRoutes(f.ctx, sqlc.New(tx), s.ID, rs); err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
+	if n, err := sqlc.New(tx).HideSecretRoutes(f.ctx, s.ID); err != nil || n != MaxRoutes {
+		t.Fatalf("%d routes hidden, %v", n, err)
+	}
 	n, err := sqlc.New(tx).HideSecretLines(f.ctx, s.ID)
 	if err != nil || n < 10000 {
 		t.Fatalf("%d hidden, %v", n, err)
@@ -473,6 +491,133 @@ func TestHideSecretLinesScales(t *testing.T) {
 		t.Errorf("took %s", took)
 	} else {
 		t.Logf("took %s for %d findings", took, n)
+	}
+}
+
+// sampleRoutes are 4 of 9 routes. The second one has its path in a line with a
+// secret of secretsAround, and the third one, between two of them.
+func sampleRoutes() *Routes {
+	at := func(file string, from, to int) []CodeLines { return []CodeLines{{file, from, to}} }
+	return &Routes{Total: 9, Resolved: 7, Partial: true, List: []Route{
+		{Method: "GET", Path: "/a/:id", File: "app/a.py", Line: 5, Code: at("app/b.py", 1, 9), Texts: at("app/a.py", 5, 5), Params: []FlowParam{{"id", "path"}}},
+		{Method: "POST", Path: "/x:key", File: "app/b.py", Line: 1, Code: at("app/b.py", 1, 9), Texts: append(at("app/b.py", 1, 1), at("app/a.py", 5, 6)...), Params: []FlowParam{{"key", "path"}, {"q", "query"}, {"b", "body"}}},
+		{Method: "USE", Path: "/b", File: "app/a.py", Line: 7, Reason: RouteCode, Texts: at("app/a.py", 7, 7)},
+		{Method: "ALL", Path: "x + 1", File: "app/a.py", Line: 6, Reason: RoutePath, Texts: at("app/b.py", 6, 6)},
+	}}
+}
+
+func TestRoutesOfTheCode(t *testing.T) {
+	outputs := map[string]string{"opengrep": "routes", "trivy-secrets": "secrets around"}
+	for _, first := range []string{"opengrep", "trivy-secrets"} {
+		t.Run(first+" first", func(t *testing.T) {
+			f := newSchedFixture(t, fakeTool{name: "opengrep", timeout: time.Minute}, fakeTool{name: "trivy-secrets", timeout: time.Minute})
+			f.svc.cfg.Available = append(slices.Clone(testTools), "trivy-secrets")
+			upload := f.upload(f.project, "ready")
+			s := f.launch(upload, "opengrep", "trivy-secrets")
+			claimed := []ToolJob{f.claim(), f.claim()}
+			if claimed[0].Tool != first {
+				slices.Reverse(claimed)
+			}
+			routes := func(resolved *bool, limit, offset int32) RoutesPage {
+				t.Helper()
+				page, err := f.svc.CodeRoutes(f.ctx, f.viewer, f.project, s.ID, resolved, limit, offset)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return page
+			}
+			for i, j := range claimed {
+				f.box.returns(stdout(outputs[j.Tool]), nil)
+				f.sched.Process(f.ctx, j)
+				// A secret can still be in one of them.
+				if page := routes(nil, 50, 0); i == 0 && first == "opengrep" && (page.State != RoutesPending || len(page.Routes) > 0 || page.Total > 0) {
+					t.Fatalf("before the secrets: %+v", page)
+				}
+			}
+			list := func(page RoutesPage) string {
+				text := fmt.Sprintf("%s %d", page.State, page.Total)
+				for _, r := range page.Routes {
+					text += fmt.Sprintf(", %s %q %v %s:%d %q %v %v", r.Method, r.Path, r.Hidden, r.File, r.Line, r.Reason, r.Code, r.Params)
+				}
+				return text
+			}
+			const (
+				a = `, GET "/a/:id" false app/a.py:5 "" [{app/b.py 1 9}] [{id path}]`
+				b = `, POST "" true app/b.py:1 "" [{app/b.py 1 9}] [{q query} {b body}]`
+				c = `, USE "/b" false app/a.py:7 "code" [] []`
+				d = `, ALL "x + 1" false app/a.py:6 "path" [] []`
+			)
+			for _, x := range []struct{ got, want string }{
+				{list(routes(nil, 50, 0)), "available 4" + a + b + c + d},
+				{list(routes(nil, 2, 1)), "available 4" + b + c},
+				{list(routes(new(true), 50, 0)), "available 2" + a + b},
+				{list(routes(new(false), 50, 1)), "available 2" + d},
+			} {
+				if x.got != x.want {
+					t.Errorf("got  %s\nwant %s", x.got, x.want)
+				}
+			}
+			totals := func() Routes {
+				for _, j := range f.get(s.ID).Jobs {
+					if j.Tool == "opengrep" && j.Routes != nil {
+						return *j.Routes
+					} else if j.Tool != "opengrep" && j.Routes != nil {
+						t.Errorf("routes of %s", j.Tool)
+					}
+				}
+				return Routes{}
+			}
+			if got := totals(); got.Total != 9 || got.Resolved != 7 || !got.Partial {
+				t.Errorf("totals: %+v", got)
+			}
+			_, err := f.svc.CodeRoutes(f.ctx, f.outsider, f.project, s.ID, nil, 50, 0)
+			wantErr(t, "outsider", err, projects.ErrNotFound)
+			_, err = f.svc.CodeRoutes(f.ctx, f.outsider, f.other, s.ID, nil, 50, 0)
+			wantErr(t, "through another project", err, ErrNotFound)
+
+			// They go with the code (SEC-43), and their number stays.
+			if n, err := f.q.DeleteProjectCode(f.ctx, sqlc.DeleteProjectCodeParams{ProjectID: f.project, Now: f.clock}); err != nil || n != 1 {
+				t.Fatalf("%d deleted, %v", n, err)
+			}
+			if got := list(routes(nil, 50, 0)); got != "deleted 0" {
+				t.Errorf("deleted: %s", got)
+			}
+			if got := totals(); got.Total != 9 {
+				t.Errorf("totals: %+v", got)
+			}
+			var left int
+			if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM scan_routes`).Scan(&left); err != nil || left != 0 {
+				t.Errorf("%d routes left, %v", left, err)
+			}
+		})
+	}
+}
+
+func TestCheckRoutes(t *testing.T) {
+	if err := CheckOutcome(Outcome{Routes: sampleRoutes()}); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Routes){
+		"few in total":    func(r *Routes) { r.Total = 3 },
+		"many resolved":   func(r *Routes) { r.Resolved = 10 },
+		"too many":        func(r *Routes) { r.List, r.Total = slices.Repeat(r.List, 2000), 8000 },
+		"method":          func(r *Routes) { r.List[0].Method = "get" },
+		"path":            func(r *Routes) { r.List[0].Path = strings.Repeat("a", MaxRoutePath+1) },
+		"not text":        func(r *Routes) { r.List[0].Path = "\xff" },
+		"file":            func(r *Routes) { r.List[0].File = "../a" },
+		"line":            func(r *Routes) { r.List[0].Line = 0 },
+		"reason":          func(r *Routes) { r.List[2].Reason = "x" },
+		"no code":         func(r *Routes) { r.List[0].Code = nil },
+		"code":            func(r *Routes) { r.List[0].Code[0].To = 0 },
+		"texts":           func(r *Routes) { r.List[0].Texts = slices.Repeat(r.List[0].Texts, MaxRoutePlaces+1) },
+		"parameter":       func(r *Routes) { r.List[0].Params[0].Name = "" },
+		"many parameters": func(r *Routes) { r.List[0].Params = slices.Repeat(r.List[0].Params, MaxRouteParams+1) },
+	} {
+		r := sampleRoutes()
+		change(r)
+		if err := CheckOutcome(Outcome{Routes: r}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }
 
