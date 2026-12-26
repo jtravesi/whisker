@@ -4,12 +4,17 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+whisker now signs in to the applications it tests: give a target one or two test users, check that their login works, and scan it as them. Each vulnerability says who can reach it. Linking the findings of the code with those of the running application starts in 0.5 of the [roadmap](docs/roadmap.md).
+
+**Upgrading from 0.3.0**: back up your database, get the new version, run `make up` and reload any open whisker tab. There are no settings you have to change with the `docker-compose.yml` of whisker; with your own, see `SECRETS_ENCRYPTION_KEY` and `ZAP_TIMEOUT` below. The first start builds the image of ZAP again, of about 2 GB. There is no way back to 0.3.0 without the backup. The license changes too.
+
 ### Added
 - **Sign-in hosts** of a target, for applications whose login is on another host, such as a company's single sign-on. They are part of the scope that a Manager authorises, and whisker never crawls or attacks them. Only the login test and gray box scans use them.
 - **Test users** of a target, on its page: up to two accounts made for testing, with seven ways to sign in (login page, login request, OAuth 2.0, HTTP authentication, token or cookie, client certificate and recorded script) and one-time codes. Their credentials are stored encrypted with `SECRETS_ENCRYPTION_KEY`, and nobody can read them again. If you change that key, they have to be typed again.
 - **Login test**: whisker signs in once as a test user, in up to 3 minutes, and says if it worked, or at which step it failed and why, with a picture of the last page. Start it from the target's page or when you save the test user. A failed one leads to the setting that fixes it. It needs 1.5 GB of memory while it runs.
 - **Gray box scans** from New scan or the API: ZAP scans a target signed in as one of its test users, once its login test passes. whisker keeps the session during the whole scan: it renews it before it ends, signs in again when it is lost, and repeats what was answered without it. If it cannot sign in, the scan fails and says why. The page of the scan shows the session as it goes. The credentials and the session are hidden in the results. For a single-page application, use the Login page method: with the ones that sign in without a browser, the scan may miss the pages behind the login, and whisker says so.
-
 - **Who found it**: vulnerabilities of a target say if they were found without signing in or as which test user, so what only an administrator can see is easy to spot. The findings lists have a filter for it, and another one for the scan mode.
 
 ### Changed
@@ -20,6 +25,14 @@ Notable changes to whisker, for the people who run it. The format follows [Keep 
 
 ### Fixed
 - A black box scan could fail with a tool error on a busy computer, because whisker thought that ZAP's browser had finished when it had not started yet.
+
+### Known limitations
+- A login with a CAPTCHA, a code by SMS or email, push approval or a passkey cannot be automated. Sign in by hand and paste the token or cookie, which whisker cannot renew.
+- Gray box scans do not check yet whether a user can see the data of another one. That arrives in 0.7.
+- ZAP follows links, forms and buttons. What nothing links to, or needs several steps with the right data, may be missed.
+- An application can lose the session and answer as if nothing had happened. whisker finds out in its next check, up to 15 seconds later, and says for how long some pages may have been tested without it.
+- A full scan acts as the test user, and can change or delete whatever that account can. Use accounts made for testing, in an environment for testing.
+- The limitations of 0.3.0 about WebSocket, applications that only listen on `127.0.0.1` and vulnerabilities solved by refusing access still apply, and so do those of 0.2.0 about dependencies, prebuilt images and the vulnerability database.
 
 ## [0.3.0] - 2026-12-25
 
@@ -104,7 +117,8 @@ First release. whisker scans the source code of a web application and shows ever
 - There are no prebuilt images: `make up` builds them on your machine.
 - The vulnerability database takes about 2 GB of disk, twice that while it is being replaced, and needs 4 GB free to download.
 
-[Unreleased]: https://github.com/jtravesi/whisker/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jtravesi/whisker/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jtravesi/whisker/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jtravesi/whisker/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jtravesi/whisker/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jtravesi/whisker/releases/tag/v0.1.0
