@@ -3964,6 +3964,12 @@ components:
               type: integer
               format: int64
               description: Files the tool could not analyse, e.g. syntax errors
+        flows_incomplete:
+          type: boolean
+          description: >-
+            The rules of `opengrep` that follow values did not finish, for lack of time or memory.
+            Some of their findings may be missing; those of the generic rules are complete. Absent
+            when they did.
         manifests:
           type: integer
           format: int64

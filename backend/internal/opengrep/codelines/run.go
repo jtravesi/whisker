@@ -31,17 +31,24 @@ type Config struct {
 	// MaxKept is the largest output of Opengrep that is kept, in memory, to
 	// add the lines. A larger one goes without them.
 	MaxKept int
-	// Deadline is when the lines have to be ready: past the time limit of
-	// the job, the results would be lost.
+	// Deadline is when all has to be ready: past the time limit of the job,
+	// the results would be lost.
 	Deadline time.Time
+	// FlowRules is the folder of the rules that follow values, which run
+	// apart from the others. Empty: there are none.
+	FlowRules string
+	// FlowMemory is what they may use, in MiB, when they go between files.
+	FlowMemory int
 }
 
 // maxTime is the most time to spend on the lines.
 const maxTime = 30 * time.Second
 
-// Run runs Opengrep with args, passes its output on as it comes and adds the
-// lines around its results. It returns Opengrep's exit code. An error means
-// that it did not run: what goes wrong with the lines is only logged.
+// Run runs Opengrep with args and passes its output on as it comes. Then it
+// adds what the rules that follow values find, and the lines around all the
+// results. It returns the exit code of the first run. An error means that it
+// did not run: what goes wrong with the rest is only logged, and the output
+// says whether those rules are missing.
 func Run(ctx context.Context, cfg Config, args []string, stdout, stderr io.Writer, log *slog.Logger) (int, error) {
 	kept := &keeper{limit: min(cfg.MaxOutput, cfg.MaxKept)}
 	cmd := exec.CommandContext(ctx, cfg.Tool, args...) //nolint:gosec // the image's program, with the worker's arguments
@@ -60,7 +67,33 @@ func Run(ctx context.Context, cfg Config, args []string, stdout, stderr io.Write
 		log.Warn("no lines around the results: the output is too large")
 		return 0, nil
 	}
-	missing, err := add(cfg, kept.buf.Bytes(), stdout)
+	var out parsed
+	if err := json.Unmarshal(kept.buf.Bytes(), &out); err != nil {
+		log.Warn("no lines around the results", "error", fmt.Errorf("decode opengrep output: %w", err))
+		return 0, nil
+	}
+	left := cfg.MaxOutput - kept.buf.Len()
+	kept.buf = bytes.Buffer{}
+	if cfg.FlowRules != "" {
+		killed, memErr := outOfMemory()
+		if killed > 0 {
+			return 128 + int(syscall.SIGKILL), nil // part of the first run is missing
+		}
+		f, err := flows(ctx, cfg, args, out, stderr)
+		if err != nil {
+			log.Warn("the rules that follow values did not finish", "error", err)
+		}
+		f.FirstInMemory = memErr == nil
+		n, err := writeFlows(f, left, stdout)
+		if err != nil {
+			return 1, err
+		}
+		if n > 0 {
+			left -= n
+			out.Results = append(out.Results, f.Results...)
+		}
+	}
+	missing, err := add(cfg, out.Results, left, stdout)
 	if err != nil {
 		log.Warn("no lines around the results", "error", err)
 	} else if missing > 0 {
@@ -84,29 +117,29 @@ func (k *keeper) Write(p []byte) (int, error) {
 	return k.buf.Write(p)
 }
 
-type result struct {
-	Path  string `json:"path"`
-	Start struct {
-		Line int `json:"line"`
-	} `json:"start"`
-	End struct {
-		Line int `json:"line"`
-	} `json:"end"`
+// writeFlows writes the line of the rules that follow values in at most left
+// bytes, and returns how many it took. Without the line, they are missing.
+func writeFlows(f Flows, left int, stdout io.Writer) (int, error) {
+	line, err := encodeFlows(f)
+	if err != nil {
+		return 0, err
+	}
+	if len(line)+1 > left {
+		return 0, nil
+	}
+	if _, err := stdout.Write(append([]byte("\n"), line...)); err != nil {
+		return 0, err
+	}
+	return len(line) + 1, nil
 }
 
-// add writes the line with the code around the results of Opengrep's output,
+// add writes the line with the code around the results in at most left bytes,
 // and returns how many are not in it.
-func add(cfg Config, tool []byte, stdout io.Writer) (int, error) {
-	var out struct {
-		Results []result `json:"results"`
-	}
-	if err := json.Unmarshal(tool, &out); err != nil {
-		return 0, fmt.Errorf("decode opengrep output: %w", err)
-	}
-	// With the line break that ends Opengrep's own.
-	left := cfg.MaxOutput - len(tool) - 1 - len(prefix) - len(suffix)
-	if len(out.Results) == 0 || left <= 0 {
-		return len(out.Results), nil
+func add(cfg Config, results []Result, left int, stdout io.Writer) (int, error) {
+	// With the line break that ends the one before.
+	left -= 1 + len(prefix) + len(suffix)
+	if len(results) == 0 || left <= 0 {
+		return len(results), nil
 	}
 	root, err := os.OpenRoot(cfg.Root)
 	if err != nil {
@@ -117,7 +150,7 @@ func add(cfg Config, tool []byte, stdout io.Writer) (int, error) {
 	// By file, to read each one once.
 	var files []string
 	byFile := map[string][]int{}
-	for i, r := range out.Results {
+	for i, r := range results {
 		if byFile[r.Path] == nil {
 			files = append(files, r.Path)
 		}
@@ -140,12 +173,13 @@ func add(cfg Config, tool []byte, stdout io.Writer) (int, error) {
 			continue // counted as missing
 		}
 		for _, i := range byFile[path] {
-			r := out.Results[i]
-			if r.Start.Line < 1 || r.End.Line < r.Start.Line || r.End.Line > len(f.starts) {
+			r := results[i]
+			if r.Start.Line < 1 || r.End.Line < r.Start.Line || r.End.Line > int64(len(f.starts)) {
 				continue
 			}
+			start, end := int(r.Start.Line), int(r.End.Line)
 			b, err := encode(Around{
-				Result: i, Before: f.lines(r.Start.Line-Lines, r.Start.Line-1), After: f.lines(r.End.Line+1, r.End.Line+Lines),
+				Result: i, Before: f.lines(start-Lines, start-1), After: f.lines(end+1, end+Lines),
 			})
 			if err != nil {
 				return 0, err
@@ -162,7 +196,7 @@ func add(cfg Config, tool []byte, stdout io.Writer) (int, error) {
 		}
 	}
 	_, _ = w.WriteString(suffix)
-	return len(out.Results) - written, w.Flush()
+	return len(results) - written, w.Flush()
 }
 
 func encode(a Around) ([]byte, error) {

@@ -2179,6 +2179,8 @@ export interface components {
                  */
                 errors: number;
             };
+            /** @description The rules of `opengrep` that follow values did not finish, for lack of time or memory. Some of their findings may be missing; those of the generic rules are complete. Absent when they did. */
+            flows_incomplete?: boolean;
             /**
              * Format: int64
              * @description Lockfiles and manifests `trivy-sca` read, once done

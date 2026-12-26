@@ -133,6 +133,9 @@ type Finding struct {
 	EndLine   int
 	EndCol    int
 	Snippet   string
+	// SameAs is what identifies it instead of its own rule and code, or nil.
+	// For CategorySAST only.
+	SameAs *Identity
 	// Context is the code around it, or nil. For CategorySAST only.
 	Context *CodeContext
 	// Dependency is set for CategorySCA only.
@@ -142,6 +145,13 @@ type Finding struct {
 	SecretType string
 	// HTTP is set for CategoryDAST only.
 	HTTP *HTTP
+}
+
+// Identity is the finding that another one takes the place of. The
+// vulnerability is still the same (F-011).
+type Identity struct {
+	RuleID, Snippet string
+	Line, Col       int
 }
 
 // CodeContext is the lines just before and after a finding's, without line
@@ -210,6 +220,9 @@ type Outcome struct {
 	// Unanalysed are the files the tool skipped or failed on, relative to
 	// the code root: the job fixes no vulnerability in them (F-011).
 	Unanalysed []string
+	// FlowsIncomplete: values were not followed between files, so what needs
+	// it may be missing. The files affected are in Unanalysed.
+	FlowsIncomplete bool
 	// Manifests and DatabaseUpdatedAt are set by dependency scans.
 	Manifests         *int
 	DatabaseUpdatedAt *time.Time
@@ -233,6 +246,18 @@ type Dynamic struct {
 	URLs int
 	// Rules that ran until the end: only they can fix a vulnerability (F-011).
 	Rules []string
+}
+
+// MemoryTolerant is a Tool with parts that it can do without.
+type MemoryTolerant interface {
+	// OutOfMemoryOK says that the result is good although a process of the
+	// job was killed for lack of memory.
+	OutOfMemoryOK(res jobs.Result) bool
+}
+
+func survives(t Tool, res jobs.Result) bool {
+	m, ok := t.(MemoryTolerant)
+	return ok && m.OutOfMemoryOK(res)
 }
 
 // Tool is a scan tool's adapter (architecture.md §4). Spec builds the
@@ -510,7 +535,7 @@ func (s *Scheduler) outcome(ctx context.Context, log *slog.Logger, t Tool, job T
 	case res.TimedOut:
 		log.WarnContext(ctx, "scan job timed out", "stderr", stderr)
 		return nil, JobFailTimeout
-	case res.OOMKilled && (job.Target == nil || res.ExitCode != 0):
+	case res.OOMKilled && (job.Target == nil || res.ExitCode != 0) && !survives(t, res):
 		log.WarnContext(ctx, "scan job ran out of memory", "stderr", stderr)
 		return nil, JobFailOutOfMemory
 	case res.StdoutTruncated:
@@ -676,6 +701,7 @@ func (s *Scheduler) record(ctx context.Context, log *slog.Logger, job ToolJob, r
 			params.FilesErrored = new(int32(files.Errored)) //nolint:gosec // checked by CheckOutcome
 		}
 		if out != nil {
+			params.FlowsIncomplete = out.FlowsIncomplete
 			if out.Manifests != nil {
 				params.Manifests = new(int32(*out.Manifests)) //nolint:gosec // checked by CheckOutcome
 			}
@@ -752,6 +778,9 @@ func findingRows(job ToolJob, fs []Finding, now time.Time) ([]sqlc.InsertFinding
 		items[i] = vulns.Item{
 			Category: f.Category, RuleID: f.RuleID, File: f.File, Line: f.StartLine, Col: f.StartCol,
 			Snippet: f.Snippet, SecretType: f.SecretType,
+		}
+		if s := f.SameAs; s != nil {
+			items[i].RuleID, items[i].Snippet, items[i].Line, items[i].Col = s.RuleID, s.Snippet, s.Line, s.Col
 		}
 		if d := f.Dependency; d != nil {
 			items[i].Ecosystem, items[i].Package, items[i].InstalledVersion = d.Ecosystem, d.Package, d.InstalledVersion

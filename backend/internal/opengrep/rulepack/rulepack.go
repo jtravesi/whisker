@@ -44,6 +44,9 @@ type Rule struct {
 	CVSS31      Score    `json:"cvss_v3_1"`
 	CVSS40      Score    `json:"cvss_v4_0"`
 	Languages   []string `json:"languages"`
+	// Flow: the rule follows a value from where it enters to where it does
+	// harm.
+	Flow bool `json:"flow,omitempty"`
 	// File is the rule's file, relative to the rules root.
 	File string `json:"file"`
 }
@@ -58,6 +61,8 @@ type rawRule struct {
 	Message   string         `yaml:"message"`
 	Severity  string         `yaml:"severity"`
 	Metadata  map[string]any `yaml:"metadata"`
+	Mode      string         `yaml:"mode"`
+	Options   map[string]any `yaml:"options"`
 }
 
 type metadata struct {
@@ -83,9 +88,17 @@ var (
 )
 
 var (
+	// flowOptions are what a taint rule needs to follow a value between
+	// functions and files, and only through those that keep it. Without them
+	// it would find less, or too much, in silence.
+	flowOptions = []string{"taint_intrafile", "interfile", "taint_assume_safe_functions"}
+
 	severities  = []string{"ERROR", "WARNING", "INFO"}
 	confidences = []string{"high", "medium", "low"}
 )
+
+// flowDir is where the rules that follow values are.
+const flowDir = "express/"
 
 // Build reads every rule file (*.yaml, *.yml) under root and checks it:
 // the required metadata, CWE IDs that view 1450 maps to the declared OWASP
@@ -189,6 +202,9 @@ func readFile(root fs.FS, p string, owasp *taxonomy.OWASP) ([]Rule, error) {
 			continue
 		}
 		r.File = p
+		if r.Flow != strings.HasPrefix(p, flowDir) {
+			errs = append(errs, fmt.Errorf("%s: rules with mode: taint go in %s, and only them", p, flowDir))
+		}
 		out = append(out, r)
 	}
 	return out, errors.Join(errs...)
@@ -232,7 +248,15 @@ func check(raw rawRule, owasp *taxonomy.OWASP) (Rule, error) {
 	r := Rule{
 		ID: raw.ID, Title: strings.TrimSpace(md.Title), Description: msg, OWASP: md.OWASP,
 		VulnClass: md.VulnClass, SinkType: md.SinkType, Verifier: md.Verifier, Confidence: md.Confidence,
-		Languages: raw.Languages,
+		Languages: raw.Languages, Flow: raw.Mode == "taint",
+	}
+	if raw.Mode != "" && !r.Flow {
+		bad("mode must be taint, or be left out")
+	}
+	for _, o := range flowOptions {
+		if on, _ := raw.Options[o].(bool); on != r.Flow {
+			bad("option %s goes with mode: taint, and only with it", o)
+		}
 	}
 	if r.Title == "" || len(r.Title) > maxTitle {
 		bad("title is required, at most %d bytes", maxTitle)

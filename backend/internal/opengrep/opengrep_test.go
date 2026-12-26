@@ -106,12 +106,12 @@ func TestSpec(t *testing.T) {
 		t.Fatalf("mounts: %+v", spec.Mounts)
 	}
 	if !slices.Equal(spec.Entrypoint, []string{"/usr/local/bin/opengrepscan"}) ||
-		!slices.Equal(spec.Cmd[:9], []string{"-root", "/src", "-timeout", "30m0s", "-max-output", "33554432", "-max-kept", "67108864", "--"}) {
+		!slices.Equal(spec.Cmd[:13], []string{"-root", "/src", "-timeout", "30m0s", "-max-output", "33554432", "-max-kept", "67108864", "-flow-rules", "/rules/express", "-flow-memory", "1536", "--"}) {
 		t.Fatalf("command: %v %v", spec.Entrypoint, spec.Cmd)
 	}
 	args := strings.Join(spec.Cmd, " ")
 	for _, want := range []string{
-		"scan --json --verbose", "--config /rules", "--no-rewrite-rule-ids", "--project-root /src",
+		"scan --json --verbose", "--config /rules/generic ", "--no-rewrite-rule-ids", "--project-root /src",
 		"--x-ignore-semgrepignore-files", "--disable-nosem", "--timeout 30 ", "--max-target-bytes 1048576",
 		"--max-memory 768", "--jobs 2", "--exclude node_modules",
 	} {
@@ -133,7 +133,7 @@ func TestParseRealOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := newTestTool(t).Parse(context.Background(), testJob(), jobResult(string(stdout)))
+	out, err := newTestTool(t).Parse(context.Background(), testJob(), jobResult(string(stdout)+"\n"+flowsDone))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,6 +214,152 @@ func TestParseDropsBadResults(t *testing.T) {
 			}
 			if len(out.Findings) != 1 || out.Findings[0].File != "app/a.py" {
 				t.Fatalf("findings: %+v", out.Findings)
+			}
+		})
+	}
+}
+
+// flowsDone is what the rules that follow values add when they find nothing.
+const flowsDone = `{"flows":{"done":true,"first_in_memory":true,"results":[],"failed":[]}}`
+
+func TestParseFlows(t *testing.T) {
+	const scanned = `"scanned":["/src/a.js","/src/lib/b.TS","/src/c.py"]`
+	parse := func(added string, results ...string) scans.Outcome {
+		t.Helper()
+		first := strings.Replace(fakeOutput(results...), `"scanned":["/src/a.py"]`, scanned, 1)
+		out, err := newTestTool(t).Parse(context.Background(), testJob(), jobResult(first+added))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := scans.CheckOutcome(out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	one := res("express-sqli", "/src/a.js", 1, 1, 1, 9, "db.query(a)")
+	more := `{"flows":{"done":true,"results":[` + res("express-xxe", "/src/lib/b.TS", 2, 1, 2, 9, "parse(x)") + `,` +
+		res("not-a-rule", "/src/a.js", 1, 1, 1, 2, "x") + `,` + res("express-xxe", "/etc/passwd", 1, 1, 1, 2, "x") +
+		`],"failed":["/src/bad.js","/etc/passwd"]}}`
+	out := parse("\n"+more+"\n"+`{"context":[{"r":1,"b":"before\n","a":""}]}`+"\n", one)
+	if len(out.Findings) != 2 || out.Findings[1].RuleID != "express-xxe" || out.Findings[1].File != "lib/b.TS" ||
+		out.Findings[1].Context == nil || out.Findings[1].Context.Before[0] != "before" {
+		t.Fatalf("findings: %+v", out.Findings)
+	}
+	if out.FlowsIncomplete || !slices.Equal(out.Unanalysed, []string{"bad.js"}) || out.Files.Errored != 1 {
+		t.Fatalf("complete: %v %q %+v", out.FlowsIncomplete, out.Unanalysed, out.Files)
+	}
+	// What they had found when they stopped is kept.
+	if out := parse("\n"+strings.Replace(more, `"done":true`, `"done":false`, 1), one); len(out.Findings) != 2 || !out.FlowsIncomplete {
+		t.Errorf("stopped: %+v", out)
+	}
+	for name, added := range map[string]string{
+		"no line":     "\n",
+		"not done":    "\n" + `{"flows":{"done":false}}`,
+		"cut":         "\n" + `{"flows":{"done":true,"results":[`,
+		"wrong types": "\n" + `{"flows":{"done":true,"results":{}}}`,
+	} {
+		out := parse(added, one)
+		if len(out.Findings) != 1 || !out.FlowsIncomplete || !slices.Equal(out.Unanalysed, []string{"a.js", "lib/b.TS"}) {
+			t.Errorf("%s: %+v", name, out)
+		}
+	}
+}
+
+// The rules that follow values never cost what the others found.
+func TestTooManyFlows(t *testing.T) {
+	hits := func(rule string, n int) string {
+		rs := make([]string, n)
+		for i := range rs {
+			rs[i] = res(rule, "/src/a.js", i+1, 1, i+1, 9, "x")
+		}
+		return strings.Join(rs, ",")
+	}
+	first := strings.Replace(fakeOutput(hits("js-code-injection-eval", scans.MaxFindings-1)), "a.py", "a.js", 1)
+	around := fmt.Sprintf(`{"context":[{"r":1,"b":"one\n","a":""},{"r":%d,"b":"","a":""}]}`, scans.MaxFindings)
+	for n, incomplete := range map[int]bool{1: false, 2: true} {
+		added := "\n" + `{"flows":{"done":true,"results":[` + hits("express-xxe", n) + `]}}` + "\n" + around + "\n"
+		out, err := newTestTool(t).Parse(context.Background(), testJob(), jobResult(first+added))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := scans.MaxFindings
+		if incomplete {
+			want--
+		}
+		if out.FlowsIncomplete != incomplete || len(out.Findings) != want {
+			t.Errorf("%d more: %d findings of %d, incomplete %v", n, len(out.Findings), want, out.FlowsIncomplete)
+		}
+	}
+}
+
+func TestMemoryOfTheFlows(t *testing.T) {
+	line := func(done, inMemory bool) string {
+		return fmt.Sprintf("%s\n"+`{"flows":{"done":%t,"first_in_memory":%t}}`, fakeOutput(), done, inMemory)
+	}
+	for name, c := range map[string]struct {
+		stdout string
+		code   int
+		want   bool
+	}{
+		"one of them was killed": {line(false, true), 0, true},
+		"the others, maybe":      {line(false, false), 0, false},
+		"some process of a done": {line(true, true), 0, false},
+		"the job was killed":     {line(false, true), 137, false},
+		"no line":                {fakeOutput(), 0, false},
+	} {
+		r := jobResult(c.stdout)
+		r.ExitCode = c.code
+		if got := newTestTool(t).OutOfMemoryOK(r); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// A flaw that both kinds of rules see is one finding.
+func TestMergeWithGenericRules(t *testing.T) {
+	const js = "/src/a.js"
+	generic := func(line int) string {
+		return res("js-sqli-string-building", js, line, 3, line, 50, fmt.Sprintf("  db.query('generic %d' + value + other + more)", line))
+	}
+	flow := func(line, col int) string { return res("express-sqli", js, line, col, line, col+10, "flow") }
+	// A call whose callback has another, in its third line.
+	outer := func(code string) string { return res("js-sqli-string-building", js, 1, 3, 4, 5, "  "+code) }
+	const callback = "db.query('a' + b, (e, r) => {\n    log(r)\n    db.query('c' + d)\n  })"
+	long := "db.query(" + strings.Repeat("\n", MaxSnippetLines) + "'a' + b)"
+	for name, c := range map[string]struct {
+		results []string
+		want    []string // rule, line and what it is the same as
+	}{
+		"inside it":         {[]string{generic(4), flow(4, 12)}, []string{"express-sqli 4 = js-sqli-string-building 4:3   db.query('generic 4' + value + other + more)"}},
+		"in any order":      {[]string{flow(4, 12), generic(4)}, []string{"express-sqli 4 = js-sqli-string-building 4:3   db.query('generic 4' + value + other + more)"}},
+		"another line":      {[]string{generic(4), flow(5, 12)}, []string{"js-sqli-string-building 4", "express-sqli 5"}},
+		"after it":          {[]string{generic(4), flow(4, 50)}, []string{"js-sqli-string-building 4", "express-sqli 4"}},
+		"another class":     {[]string{res("js-code-injection-eval", js, 4, 3, 4, 50, "x"), flow(4, 12)}, []string{"js-code-injection-eval 4", "express-sqli 4"}},
+		"another file":      {[]string{res("js-sqli-string-building", "/src/b.js", 4, 3, 4, 50, "x"), flow(4, 12)}, []string{"js-sqli-string-building 4", "express-sqli 4"}},
+		"two in one":        {[]string{generic(4), flow(4, 12), flow(4, 30)}, []string{"express-sqli 4 = js-sqli-string-building 4:3   db.query('generic 4' + value + other + more)", "express-sqli 4"}},
+		"in a callback":     {[]string{outer(callback), generic(3), flow(3, 14)}, []string{"js-sqli-string-building 1", "express-sqli 3 = js-sqli-string-building 3:3   db.query('generic 3' + value + other + more)"}},
+		"only the callback": {[]string{outer(callback), flow(3, 14)}, []string{"js-sqli-string-building 1", "express-sqli 3"}},
+		"before a callback": {[]string{outer(callback), flow(1, 12)}, []string{"express-sqli 1 = js-sqli-string-building 1:3   " + callback}},
+		"in more lines":     {[]string{outer("db.query(\n    'a' +\n    b)"), flow(3, 5)}, []string{"express-sqli 3 = js-sqli-string-building 1:3   db.query(\n    'a' +\n    b)"}},
+		"one in another":    {[]string{outer("db.query(\n\n  db.query('a' + b))"), generic(3), flow(3, 14)}, []string{"js-sqli-string-building 1", "express-sqli 3 = js-sqli-string-building 3:3   db.query('generic 3' + value + other + more)"}},
+		"too far to see":    {[]string{res("js-sqli-string-building", js, 1, 3, 30, 5, long), flow(MaxSnippetLines+1, 2)}, []string{"js-sqli-string-building 1", fmt.Sprintf("express-sqli %d", MaxSnippetLines+1)}},
+		"each with its own": {[]string{generic(4), generic(9), flow(9, 12)}, []string{"js-sqli-string-building 4", "express-sqli 9 = js-sqli-string-building 9:3   db.query('generic 9' + value + other + more)"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := newTestTool(t).Parse(context.Background(), testJob(), jobResult(fakeOutput(c.results...)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, f := range out.Findings {
+				s := fmt.Sprintf("%s %d", f.RuleID, f.StartLine)
+				if i := f.SameAs; i != nil {
+					s += fmt.Sprintf(" = %s %d:%d %s", i.RuleID, i.Line, i.Col, i.Snippet)
+				}
+				got = append(got, s)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("got %q, want %q", got, c.want)
 			}
 		})
 	}

@@ -88,7 +88,7 @@ describe("ScanNewPage", () => {
     expect(screen.queryByRole("navigation", { name: "Project sections" })).toBeNull();
     expect(screen.queryByRole("button", { name: "New scan" })).toBeNull();
     for (const name of [
-      /^Opengrep · code analysis\s*generic rules for JavaScript\/TypeScript, Python, Java, PHP and Go$/,
+      /^Opengrep · code analysis\s*rules for Express, and generic ones for JavaScript\/TypeScript, Python, Java, PHP and Go$/,
       /^Trivy · dependencies\s*offline database, updated 19 Dec 2026$/,
       /^Trivy · secrets\s*stored redacted, the full value is never kept$/,
     ]) {

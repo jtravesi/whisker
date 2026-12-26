@@ -285,12 +285,13 @@ F-004 in 0.1 also delivers the scan lifecycle that every tool uses (F-011 partia
 #### Acceptance criteria (0.5): Express rules, data flow and routes
 **Rules for JavaScript and TypeScript**
 - A second rule pack, `rules/express/`, for applications made with Express on Node.js. It follows a value from the request (`query`, `body`, `params`, headers, cookies and uploaded files) to a dangerous call, instead of looking only at the call.
-- It covers at least: SQL injection (CWE-89), NoSQL injection (CWE-943), command injection (CWE-78), code injection (CWE-95), path traversal (CWE-22), open redirect (CWE-601), SSRF (CWE-918), XXE (CWE-611), reflected XSS (CWE-79) and template injection (CWE-1336).
+- It covers at least: SQL injection (CWE-89), NoSQL injection (CWE-74), command injection (CWE-78), code injection (CWE-95), path traversal (CWE-22), open redirect (CWE-601), SSRF (CWE-918), XXE (CWE-611), reflected XSS (CWE-79) and template injection (CWE-94). NoSQL and template injection have more exact CWE IDs (943 and 1336), but view 1450 does not place them in the OWASP Top 10:2025 (F-013), so the rules use the closest ones that it does.
 - They follow the same rules as the generic ones: metadata, CVSS vectors and tests with code that they must and must not match. The tests include a value that is made safe before the call, such as a query with parameters or a number.
-- Both packs run in every scan with Opengrep. When a rule of each finds the same class of flaw (`vuln_class`) in the same lines, it is one vulnerability, and the Express finding is the one shown. A vulnerability that a generic rule found in an earlier version keeps its status, texts and history.
+- Both packs run in every scan with Opengrep. When a rule of each finds the same class of flaw (`vuln_class`) in the same lines, it is one vulnerability, and the Express finding is the one shown. A vulnerability that a generic rule found, in this or an earlier version, keeps its status, texts and history: it is recognised by the generic rule and its code (F-011).
 
 **Data flow**
 - The value is followed within a file, also through its functions, and from one file to another. A file that Opengrep leaves out of the analysis between files is still analysed on its own.
+- Following values is an extra, apart from the generic rules. If it does not finish, for lack of time or memory, the job is `done` with the rest of its findings, and the scan page says so. That scan fixes no vulnerability in the JavaScript and TypeScript files, because what is missing may still be there.
 - The finding keeps the path of the value: where it enters (source), up to 20 steps, and the dangerous call (sink), each with its file, line and code. They have the limits of snippets, and hide the same secrets (SEC-42). They are not part of what identifies a vulnerability.
 - When it can be read from the code, the finding also keeps the parameter: its name and whether it comes from the query, the body, the path, a header or a cookie. For `req.query.q` it is `q`, in the query.
 - Known limit, documented for users: a value that is stored first and used in another request is not followed.

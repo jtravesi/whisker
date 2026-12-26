@@ -156,6 +156,12 @@ export function JobCard({
             <>
               <span className={s.jobFiles}>{filesLine(job.files)}</span>
               {tool.filesHint && <span className={s.jobHint}>{tool.filesHint}</span>}
+              {job.flows_incomplete && (
+                <span className={s.jobHint}>
+                  The analysis between files did not finish. Flaws in JavaScript or TypeScript may
+                  be missing, and none of them was marked as fixed.
+                </span>
+              )}
             </>
           )}
         </div>

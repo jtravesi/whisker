@@ -201,6 +201,7 @@ type ScanJob struct {
 	StartError        *int32
 	Session           []byte
 	SignIn            []byte
+	FlowsIncomplete   bool
 }
 
 type Session struct {
